@@ -581,7 +581,8 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
 }
 #scale-modal .modal-body button,
 #landmark-modal .modal-body button,
-#legend-modal .modal-body button {
+#legend-modal .modal-body button,
+#scale-position-modal .modal-body button {
     padding: 10px 15px;
     background-color: #007acc;
     border: none;
@@ -594,8 +595,27 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
 }
 #scale-modal .modal-body button:hover,
 #landmark-modal .modal-body button:hover,
-#legend-modal .modal-body button:hover {
+#legend-modal .modal-body button:hover,
+#scale-position-modal .modal-body button:hover {
     background-color: #005fa3;
+}
+
+/* Modale de position de l'échelle : cases aux coins + boutons côte à côte */
+#scale-position-modal .modal-body button {
+    display: inline-block;
+    width: auto;
+}
+#scale-position-modal .modal-body label {
+    color: #eee;
+    background-color: #3f3f3f;
+    transition: background-color 0.15s;
+}
+#scale-position-modal .modal-body label:hover {
+    background-color: #4a4a4a;
+}
+#scale-position-modal .modal-body input[type="checkbox"] {
+    width: auto;
+    cursor: pointer;
 }
 
 #legend-modal .modal-body textarea {

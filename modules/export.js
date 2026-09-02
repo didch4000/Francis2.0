@@ -9,7 +9,7 @@
             this.layerManager = layerManager;
         }
 
-        async exportToPNG() {
+        async exportToPNG(scalePosition = 'bottom-left') {
             if (this.state.layers.length === 0) {
                 alert("Il n'y a rien à exporter.");
                 return;
@@ -159,15 +159,15 @@
                 }
             }
 
-            // Dessiner la barre d'échelle si disponible
-            if (this.state.scaleInfo.ratio > 0) {
-                this.drawScaleBar(tempCtx, tempCanvas);
+            // Dessiner la barre d'échelle si disponible et demandée
+            if (this.state.scaleInfo.ratio > 0 && scalePosition !== 'none') {
+                this.drawScaleBar(tempCtx, tempCanvas, scalePosition);
             }
 
             this.downloadCanvas(tempCanvas, 'plan_export.png');
         }
 
-        async exportToPDF(title, legendText) {
+        async exportToPDF(title, legendText, scalePosition = 'bottom-left') {
             if (this.state.layers.length === 0) {
                 alert("Il n'y a rien à exporter.");
                 return;
@@ -300,22 +300,53 @@
             }
 
             // Barre d'échelle avec fond blanc
-            if (this.state.scaleInfo.ratio > 0) {
-                this.drawScaleBarForPDF(tempCtx, tempCanvas);
+            if (this.state.scaleInfo.ratio > 0 && scalePosition !== 'none') {
+                this.drawScaleBarForPDF(tempCtx, tempCanvas, scalePosition);
             }
 
             // Génération du PDF
             this.generatePDF(tempCanvas, title, legendText);
         }
 
-        drawScaleBar(ctx, canvas) {
+        // Calcule les coordonnées de la barre d'échelle selon la position choisie
+        getScaleBarCoords(canvas, position) {
             const pixelsPerMeter = this.state.scaleInfo.ratio * 100;
             const barLengthMeters = 10;
             const barWidthPixels = barLengthMeters * pixelsPerMeter;
+            const margin = 40;
+
+            let x, y;
+            switch (position) {
+                case 'top-left':
+                    x = margin;
+                    y = margin + 40;
+                    break;
+                case 'top-right':
+                    x = canvas.width - margin - barWidthPixels;
+                    y = margin + 40;
+                    break;
+                case 'bottom-right':
+                    x = canvas.width - margin - barWidthPixels;
+                    y = canvas.height - margin;
+                    break;
+                case 'bottom-left':
+                default:
+                    x = margin;
+                    y = canvas.height - margin;
+                    break;
+            }
+            return { x, y, barWidthPixels };
+        }
+
+        drawScaleBar(ctx, canvas, position = 'bottom-left') {
+            // Réinitialiser la transformation pour que la position soit indépendante
+            // d'un éventuel décalage de rognage (contentBounds) appliqué au contexte
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+            const { x, y, barWidthPixels } = this.getScaleBarCoords(canvas, position);
+            const barLengthMeters = 10;
             const tickHeight = 10;
-            const x = 40;
-            const y = canvas.height - 40;
-            
+
             ctx.globalAlpha = 1.0;
             ctx.strokeStyle = 'black';
             ctx.fillStyle = 'black';
@@ -345,19 +376,20 @@
             }
         }
 
-        drawScaleBarForPDF(ctx, canvas) {
-            const pixelsPerMeter = this.state.scaleInfo.ratio * 100;
+        drawScaleBarForPDF(ctx, canvas, position = 'bottom-left') {
+            // Réinitialiser la transformation pour que la position soit indépendante
+            // d'un éventuel décalage de rognage (contentBounds) appliqué au contexte
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+            const { x, y, barWidthPixels } = this.getScaleBarCoords(canvas, position);
             const barLengthMeters = 10;
-            const barWidthPixels = barLengthMeters * pixelsPerMeter;
             const tickHeight = 10;
-            const x = 40;
-            const y = canvas.height - 40;
-            
+
             // Fond blanc pour la barre d'échelle
             const rectX = x - 10;
-            const rectY = y - 40; 
+            const rectY = y - 40;
             const rectWidth = barWidthPixels + 20;
-            const rectHeight = 80; 
+            const rectHeight = 80;
             ctx.fillStyle = 'white';
             ctx.fillRect(rectX, rectY, rectWidth, rectHeight);
 
@@ -380,7 +412,7 @@
             ctx.moveTo(x + barWidthPixels, y - tickHeight / 2);
             ctx.lineTo(x + barWidthPixels, y + tickHeight / 2);
             ctx.stroke();
-            
+
             if (this.state.scaleInfo.userDefinedScaleDenominator) {
                 const scaleText = `Échelle 1:${Math.round(this.state.scaleInfo.userDefinedScaleDenominator)}`;
                 ctx.textAlign = 'left';

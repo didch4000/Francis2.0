@@ -142,11 +142,11 @@
                 btn1_250.addEventListener('click', () => {
                     this.hideScaleChoiceModal();
                     // Calibration automatique basée sur la largeur TOTALE visuelle (traits inclus)
-                    // Largeur interne (86px) + Bordure gauche (2px) + Bordure droite (2px) = 90px
+                    // Largeur interne (72px) + Bordure gauche (2px) + Bordure droite (2px) = 76px
                     this.toolsManager.handleAutoCalibration({
-                        realDistanceMeters: 6,
+                        realDistanceMeters: 5,
                         scaleDenominator: 250,
-                        pixels: 90
+                        pixels: 76
                     });
                 });
             }
@@ -166,7 +166,7 @@
             
             switch (state) {
                 case 'start':
-                    guideMessage.innerHTML = '<h2>Bienvenue dans l\'éditeur de plans</h2><p><strong>1.</strong> Commencez par lire les <strong>Instructions de départ</strong> en cliquant sur le bouton en haut à droite.</p><p><strong>2.</strong> Ensuite, ajoutez une image de fond en utilisant le bouton 🖼️ dans la barre des calques en bas.</p>';
+                    guideMessage.innerHTML = '<h2>Bienvenue dans l\'éditeur de plans</h2><p><strong>1.</strong> Commencez par lire les <strong>Instructions de départ</strong> en cliquant sur le bouton en haut à gauche.</p><p><strong>2.</strong> Ensuite, ajoutez une image de fond en utilisant le bouton 🖼️ dans la barre des calques en bas.</p>';
                     guideMessage.style.display = 'block';
                     break;
                 case 'image_loaded':
@@ -898,6 +898,47 @@
 
         hideLegendModal() {
             document.getElementById('legend-modal').style.display = 'none';
+        }
+
+        showScalePositionModal(onValidate) {
+            const modal = document.getElementById('scale-position-modal');
+            if (!modal) {
+                // Fallback : position par défaut (bas à gauche)
+                onValidate('bottom-left');
+                return;
+            }
+
+            const checkboxes = modal.querySelectorAll('.scale-position-checkbox');
+            const submitBtn = document.getElementById('submit-scale-position-btn');
+            const cancelBtn = document.getElementById('cancel-scale-position-btn');
+
+            // Choix exclusif : une seule position possible par export.
+            // Cocher une case décoche automatiquement celle sélectionnée auparavant.
+            checkboxes.forEach(cb => {
+                cb.onchange = () => {
+                    if (cb.checked) {
+                        checkboxes.forEach(other => {
+                            if (other !== cb) other.checked = false;
+                        });
+                    }
+                };
+            });
+
+            submitBtn.onclick = () => {
+                const selected = [...checkboxes].filter(cb => cb.checked).map(cb => cb.dataset.position);
+                modal.style.display = 'none';
+                // Une seule position grâce à l'exclusion mutuelle ;
+                // si rien n'est coché, on retombe sur la position par défaut (bas à gauche)
+                onValidate(selected.length > 0 ? selected[0] : 'bottom-left');
+                submitBtn.onclick = null;
+            };
+
+            cancelBtn.onclick = () => {
+                modal.style.display = 'none';
+                cancelBtn.onclick = null;
+            };
+
+            modal.style.display = 'block';
         }
 
         // Gestion du zoom

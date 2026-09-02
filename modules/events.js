@@ -104,11 +104,16 @@
             });
 
             document.getElementById('btn-export-png').addEventListener('click', () => {
-                this.exportManager.exportToPNG();
+                this.uiManager.showScalePositionModal((position) => {
+                    this.exportManager.exportToPNG(position);
+                });
             });
 
             document.getElementById('btn-export-pdf').addEventListener('click', () => {
-                this.exportManager.promptForPDFExport();
+                this.uiManager.showScalePositionModal((position) => {
+                    this.exportManager.pendingScalePosition = position;
+                    this.exportManager.promptForPDFExport();
+                });
             });
 
             // Boutons de projet - Gestion déléguée au ToolsManager pour éviter les doublons
@@ -305,7 +310,7 @@
         setupModalEvents() {
             // Fermeture des modales
             const modals = [
-                'signs-modal', 'alignment-guide-modal', 'legend-modal', 'add-layer-modal'
+                'signs-modal', 'alignment-guide-modal', 'legend-modal', 'add-layer-modal', 'scale-position-modal'
                 // NOTE: 'landmark-modal' et 'vehicle-modal' sont gérées par leurs propres systèmes spécialisés
             ];
 
@@ -1563,10 +1568,11 @@ handleLoadingStateChange(isLoading) {
             submitLegendBtn.onclick = () => {
                 const legendText = legendTextarea.value;
                 this.uiManager.hideLegendModal();
-                this.exportManager.exportToPDF(title, legendText);
-                
+                this.exportManager.exportToPDF(title, legendText, this.exportManager.pendingScalePosition || 'bottom-left');
+
                 // Nettoyage après exécution
                 submitLegendBtn.onclick = null;
+                this.exportManager.pendingScalePosition = null;
             };
         }
 

@@ -179,7 +179,7 @@
             </div>
             <div id="guide-message">
                 <h2>Bienvenue dans l'éditeur de plans</h2>
-                <p><strong>1.</strong> Commencez par lire les <strong>Instructions de départ</strong> en cliquant sur le bouton en haut à droite.</p>
+                <p><strong>1.</strong> Commencez par lire les <strong>Instructions de départ</strong> en cliquant sur le bouton en haut à gauche.</p>
                 <p><strong>2.</strong> Ensuite, ajoutez une image de fond en utilisant le bouton 🖼️ dans la barre des calques en bas.</p>
             </div>
         </main>
@@ -239,9 +239,9 @@
                     <div class="scale-option" id="scale-choice-1-250" style="cursor: pointer; border: 1px solid #ccc; padding: 15px; border-radius: 5px; text-align: center; width: 45%;">
                         <div style="font-weight: bold; margin-bottom: 10px; color: #3498db; font-size: 1.2em;">1:250</div>
                         <div style="display: flex; align-items: center; justify-content: center; margin-bottom: 5px;">
-                            <div style="border-left: 2px solid #3498db; border-right: 2px solid #3498db; border-bottom: 2px solid #3498db; height: 10px; width: 86px; position: relative;"></div>
+                            <div style="border-left: 2px solid #3498db; border-right: 2px solid #3498db; border-bottom: 2px solid #3498db; height: 10px; width: 72px; position: relative;"></div>
                         </div>
-                        <div style="color: #3498db; font-size: 0.9em;">6 m</div>
+                        <div style="color: #3498db; font-size: 0.9em;">5 m</div>
                         <div style="font-size: 0.8em; color: #666; margin-top: 10px;">Cliquez pour une calibration automatique (1:250)</div>
                     </div>
                 </div>
@@ -377,6 +377,45 @@
                     <span class="icon">📋</span>
                     <span>Coller depuis le presse-papiers</span>
                 </button>
+            </main>
+        </div>
+    </div>
+
+    <!-- Fenêtre modale pour la position de l'échelle lors de l'export -->
+    <div id="scale-position-modal" class="modal">
+        <div class="modal-content" style="max-width: 460px; height: auto;">
+            <header class="modal-header">
+                <h2>Position de l'échelle</h2>
+                <span class="close-button" id="close-scale-position-modal">×</span>
+            </header>
+            <main class="modal-body">
+                <p>Choisissez l'emplacement de la barre d'échelle sur l'export :</p>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+                    <label style="display: flex; align-items: center; gap: 8px; border: 1px solid #ccc; border-radius: 5px; padding: 10px; cursor: pointer;">
+                        <input type="checkbox" class="scale-position-checkbox" data-position="top-left">
+                        <span>Haut à gauche</span>
+                    </label>
+                    <label style="display: flex; align-items: center; gap: 8px; border: 1px solid #ccc; border-radius: 5px; padding: 10px; cursor: pointer; justify-content: flex-end;">
+                        <span>Haut à droite</span>
+                        <input type="checkbox" class="scale-position-checkbox" data-position="top-right">
+                    </label>
+                    <label style="display: flex; align-items: center; gap: 8px; border: 1px solid #ccc; border-radius: 5px; padding: 10px; cursor: pointer;">
+                        <input type="checkbox" class="scale-position-checkbox" data-position="bottom-left" checked>
+                        <span>Bas à gauche</span>
+                    </label>
+                    <label style="display: flex; align-items: center; gap: 8px; border: 1px solid #ccc; border-radius: 5px; padding: 10px; cursor: pointer; justify-content: flex-end;">
+                        <span>Bas à droite</span>
+                        <input type="checkbox" class="scale-position-checkbox" data-position="bottom-right">
+                    </label>
+                </div>
+                <label style="display: flex; align-items: center; gap: 8px; border: 1px solid #ccc; border-radius: 5px; padding: 10px; cursor: pointer;">
+                    <input type="checkbox" class="scale-position-checkbox" data-position="none">
+                    <span>Sans échelle</span>
+                </label>
+                <div style="display: flex; gap: 10px; margin-top: 15px;">
+                    <button id="submit-scale-position-btn" class="submit-button" style="flex: 1;">Valider</button>
+                    <button id="cancel-scale-position-btn" class="cancel-button" style="flex: 1;">Annuler</button>
+                </div>
             </main>
         </div>
     </div>
