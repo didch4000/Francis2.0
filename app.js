@@ -95,6 +95,11 @@
             // ✅ FIX : Ajouter LayerTransformManager pour gérer les poignées de redimensionnement
             const layerTransformManager = new window.PlanEditor.LayerTransformManager(state, layerManager, eventManager);
 
+            // 🎓 Mode guidé pour primo-utilisateurs (inactif en mode libre)
+            const guideManager = window.PlanEditor.GuideManager
+                ? new window.PlanEditor.GuideManager(state)
+                : null;
+
             console.log('✅ Managers créés');
 
             // Exposer les instances pour que les autres modules puissent y accéder
@@ -108,7 +113,8 @@
                 eventManager,
                 projectionManager,
                 projectManager,
-                layerTransformManager
+                layerTransformManager,
+                guideManager
             };
 
             console.log('✅ Instances exposées globalement');
@@ -119,10 +125,16 @@
                 
                 uiManager.init();
                 console.log('✅ UI initialisée');
-                
+
                 eventManager.init();
                 console.log('✅ Events initialisés');
-                
+
+                // 🎓 Démarrage du guide (modale de choix du mode 1re visite)
+                if (guideManager) {
+                    guideManager.init();
+                    console.log('✅ Guide initialisé');
+                }
+
                 console.log('✅ Application initialisée avec succès');
             };
 

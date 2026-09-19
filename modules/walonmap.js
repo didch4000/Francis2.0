@@ -1,0 +1,2326 @@
+// modules/walonmap.js - Visionneuse Walonmap intégrée
+// Version 3.15 - FIX distorsion des grands rendus : le plafonnement à 4096 px
+// était appliqué indépendamment en largeur et hauteur — une bbox dépassant le
+// plafond des deux côtés avec des facteurs différents était demandée
+// déformée (pixels non carrés) et le plaquage (affine à pixels carrés)
+// déplaçait le contenu (mesuré : ~192 px à 1:250 sur cadre 1920×730 — la
+// preview divergeait de l'import, dont la bbox ne dépassait pas le plafond).
+// Le facteur est désormais unique (proportionnel) aux 3 sites de fetch :
+// render() visionneuse, renderPreview(), importPreview().
+// Version 3.14 - Abandon de la règle « ligne de base dans la moitié
+// inférieure du cadre » : baselineRotation rend le tracé horizontalement
+// (angle brut A -> B) et l'utilisateur choisit l'orientation avec
+// « Pivoter 180° » (la ligne est visible dans la preview). Le cadre de la
+// preview correspond exactement à la zone d'affichage de l'éditeur.
+// Version 3.13 - La preview matérialise À NOUVEAU la ligne de base tracée
+// (superposition pointillée rouge, positionPreviewLigne : suit l'image au
+// glisser, à l'échelle et au redimensionnement). Depuis la v3.10 la ligne
+// était invisible dans la preview : l'utilisateur cadrait à l'aveugle et
+// pouvait croire la ligne en haut de cadre alors que son glisser l'avait
+// déplacée ailleurs (cas réel : glisser de +244 px vers le bas, ligne à 88 %
+// du cadre au lieu du tiers supérieur). L'import restait fidèle à la preview
+// — le décalage ressenti venait du cadrage à l'aveugle. Ajout aussi d'un
+// journal console (🌍 [WALONMAP] Import) traçant l'état au moment de la
+// validation.
+// Version 3.12 - CORRECTION du décalage preview <-> import sur le fond IGN
+// (WMTS) : l'affine de plaquage reçoit désormais l'origine de la MOSAÏQUE de
+// tuiles (coin grille de col0/row0) et non le coin de la bbox — le pixel
+// (0,0) de la mosaïque représente ce coin grille ; l'ancien code décalait tout
+// rendu IGN de la fraction de tuile (mesuré 158 m à 1:200, jusqu'à ~1,7 km à
+// petite échelle), différemment pour la preview et pour l'import (bbox
+// différentes) — d'où une zone importée très éloignée de celle encadrée.
+// Diagnostic : test-ign-warp-fragment.html (tuiles stubbées, frontières
+// mesurées), test-frame-real-fragment.html (pixel preview vs payload vs
+// calque éditeur, services réels)
+// Version 3.11 - Bouton « Pivoter 180° » dans la preview (vue réorientée par
+// ligne de base) : baselineRotation choisit une des deux orientations
+// possibles, ce bouton propose l'autre — contenu sous le cadre conservé
+// (framedCenter), glisser remis à zéro, re-rendu à rotation+π ; le canvas
+// tourné garde ses dimensions (|cos|/|sin| inchangées) et l'import (fond,
+// PICC, orthophoto, px de la ligne de base) suit automatiquement la nouvelle
+// rotation
+// Version 3.10 - La preview n'affiche PLUS la ligne de base tracée (le fond
+// seul, exactement ce qui sera importé) ; la ligne n'apparaît qu'une fois
+// importée, dessinée par l'éditeur sur le calque dessin. pv.baselinePx reste
+// calculé pour les harnais de test.
+// Version 3.9 - La ligne de base est GRAVÉE dans le canvas de la preview
+// (même transformation que le contenu : collage garanti), extrémités
+// matérialisées ; la couche SVG superposée est supprimée
+// Version 3.8 - Ouverture de la preview sur le cadre AFFICHÉ au moment du
+// tracé (currentImage.bbox), pas sur this.bbox (vue cible d'un rendu en vol) :
+// centre, points captés et aperçu du tracé utilisent le même repère
+// Version 3.7 - La ligne de base tracée est affichée dans la preview (SVG
+// superposé à l'image, coordonnées en px de l'image rendue : suit le glisser
+// et les re-rendus) — worldToCanvasPx généralise la transformation aux
+// canvas d'affichage tournés. Position juste : les clics du tracé visent
+// l'image AFFICHÉE (currentImage.bbox) et non la bbox d'un rendu en vol,
+// et le layout de la preview est réappliqué au chargement effectif de
+// l'image (imgSize dépend de naturalWidth, connu seulement alors)
+// Version 3.6 - La ligne de base tracée est importée avec la vue : reproduite
+// comme l'élément ligne de base de l'éditeur sur le calque dessin (point zéro
+// inclus, ajout de véhicules et repères débloqué) — payload.baseline en px
+// de l'image exportée, appliqué par finishWalonmapImport
+// Version 3.5 - Adresse trouvée : la case du thème « Voirie » est désormais
+// décochée elle aussi dans le menu PICC (setPiccThemeChecked ne mettait à jour
+// que les cases des sous-catégories, la case du thème restait cochée)
+// Version 3.4 - L'import couvre exactement le contenu encadré : le glisser
+// éventuel de la preview (au-delà comme en-deçà de la réserve de panoramique)
+// est désormais pris en compte (framedCenter) — l'ancien code pouvait importer
+// l'ancien centre, voire toute la scène
+// Version 3.3 - Fond correct aux échelles d'import supérieures au 1:250 : les
+// fonds SPW ne rendent rien au-delà (réponse blanche), le rendu est demandé à
+// la limite puis agrandi côté client
+// Version 3.2 - Adresse trouvée : vue 1:500 ; export avec ligne de base
+// optionnelle (image tournée, orientation choisie pour placer le tracé dans
+// la partie inférieure, coins re-rendus : aucune partie transparente) et
+// calque PICC séparé sur fond transparent (le fond seul ne contient pas le
+// PICC ; thèmes sélectionnés ; même rotation et emplacement que le fond)
+//
+// 🗺️ FONCTIONNALITÉS:
+// ===================
+// • Vue initiale TOUJOURS : commune de Sprimont au 1:100 000, plein cadre,
+//   sur le fond IGN cartoweb.be (l'URL de partage éventuelle n'est plus utilisée)
+// • Panoramique fluide : chaque rendu couvre 2x la vue (réserve de déplacement) ;
+//   glisser dans cette réserve repositionne l'image affichée instantanément,
+//   sans rechargement — la carte ne disparaît plus jamais pendant un déplacement
+// • Bascule automatique vers le Fond léger SPW + PICC dès le zoom 1:10 000
+//   (le fond IGN y est trop peu détaillé), et retour à l'IGN seul en dézoomant ;
+//   tout choix manuel (sélecteur de fond ou PICC) désactive la bascule du PICC
+// • Thèmes PICC sélectionnables (menu ▾ arbre, comme sur walonmap.be)
+// • Fonds de plan : Cartoweb IGN, Fond SPW, Fond léger, Orthophoto 2023
+// • Recherche d'adresse via le géocodeur SPW (geocodeWS) → centrage au 1:500
+//   sur le fond léger avec le PICC affiché (Voirie décochée par défaut) ; le
+//   dézoomage suit ensuite la bascule automatique, retour IGN seul
+// • Déplacement (glisser) et zoom (boutons +/-, molette)
+// • "Utiliser comme fond" : propose de tracer une ligne de base (façade, bord
+//   de voirie…) ; si l'utilisateur la trace, l'image importée est tournée pour
+//   rendre cette ligne parallèle au bord inférieur (sinon import direct). Dans
+//   les deux cas, une PREVIEW s'ouvre : la vue réorientée est rendue à
+//   l'échelle finale choisie (presets 1:100 … 1:1000, 96 DPI) dans un cadre aux
+//   dimensions exactes de la zone d'affichage de l'éditeur ; l'utilisateur
+//   glisse l'image pour cadrer la zone, puis valide : l'éditeur reçoit le fond
+//   calibré (Lambert 72) et crée directement le calque de dessin (étapes
+//   "Orienter le plan" et "Définir la zone" sautées)
+//
+// ℹ️ NOTE: le site geoportail.wallonie.be interdit l'affichage en iframe
+// (son code accède à window.parent et plante hors de son domaine). Cette
+// visionneuse s'appuie donc sur leurs services cartographiques publics.
+//
+// ℹ️ NOTE: le fond cartoweb.be est servi en WMTS (tuiles 256 px sur la grille
+// Lambert 2008 du NGI) : chaque vue est recomposée en une seule image après
+// reprojection LB72 → LB08 (décalage quasi constant de ~500 km, validé < 2 m).
+
+(function() {
+    'use strict';
+
+    const ARCGIS = 'https://geoservices.wallonie.be/arcgis/rest/services';
+
+    // Géocodeur SPW (retourne des coordonnées Lambert 72)
+    const GEOCODE_API = 'https://geoservices.wallonie.be/geocodeWS/searchAll';
+
+    // Fonds de plan disponibles. L'identifiant legacy "b212" des partages = FDC_SPW.
+    // "ign" est servi en WMTS par le NGI (voir ci-dessous), les autres en ArcGIS export.
+    // maxScale : limite de rendu du service. Les fonds SPW ne dessinent plus
+    // RIEN au-delà du 1:250 (borne inclusive, vérifié 2026-09-15 : à 1:249 et
+    // en dessous, réponse entièrement blanche) ; aux échelles d'import plus
+    // grandes (1:100, 1:200 de la preview), le rendu est donc demandé au
+    // 1:250 puis agrandi côté client. PICC et orthophoto : pas de limite.
+    const BASEMAPS = {
+        ign:   { label: 'Cartoweb IGN', wmts: true },
+        spw:   { label: 'Fond SPW',       url: `${ARCGIS}/DONNEES_BASE/FDC_SPW/MapServer/export`,       opaque: true, maxScale: 250 },
+        leger: { label: 'Fond léger',     url: `${ARCGIS}/FDC/FDC_SPW_LEGER/MapServer/export`,          opaque: true, maxScale: 250 },
+        ortho: { label: 'Orthophoto 2023', url: `${ARCGIS}/IMAGERIE/ORTHO_2023_ETE/MapServer/export`,   opaque: true, format: 'jpg' }
+    };
+
+    // Superpositions transparentes affichables par-dessus le fond
+    const OVERLAYS = {
+        picc: { label: 'PICC', url: `${ARCGIS}/TOPOGRAPHIE/PICC_VDIFF/MapServer/export` }
+    };
+
+    // Services rendus NATIVEMENT en Lambert 2008 (EPSG:3812) : on les demande
+    // en 3812 et on replaque l'image côté client via l'affine exacte. Demandés
+    // en 31370, ils subiraient la reprojection implicite du serveur, décalée de
+    // plusieurs mètres par rapport aux couches natives LB72 (FDC_SPW, ortho).
+    const LB08_SERVICES = new Set([OVERLAYS.picc.url, BASEMAPS.leger.url]);
+
+    // Arbre des données PICC (comme l'arbre de couches de walonmap.be) : groupes
+    // racine du service PICC_VDIFF avec leurs sous-catégories, pour le paramètre
+    // "layers=show:". Source: GetCapabilities du service, vérifié le 2026-09-12.
+    const PICC_TREE = [
+        {
+            id: 8, label: 'Bâti (bâtiments et ouvrages)', children: [
+                { id: 11, label: 'Bâtiment — emprise' },
+                { id: 9,  label: 'Bâtiment — bord' },
+                { id: 12, label: 'Ouvrage — emprise' },
+                { id: 10, label: 'Ouvrage — bord' }
+            ]
+        },
+        {
+            id: 18, label: 'Voirie', children: [
+                { id: 24, label: 'Surfaces' },
+                { id: 21, label: 'Axes' },
+                { id: 22, label: 'Axes (1:5 000 à 1:50 000)' },
+                { id: 23, label: 'Axes (au-delà du 1:50 000)' },
+                { id: 20, label: 'Lignes' },
+                { id: 19, label: 'Nœuds' }
+            ]
+        },
+        {
+            id: 25, label: 'Voies ferrées', children: [
+                { id: 26, label: 'Lignes' }
+            ]
+        },
+        {
+            id: 27, label: 'Hydrographie', children: [
+                { id: 30, label: 'Emprises' },
+                { id: 29, label: 'Bords' },
+                { id: 28, label: 'Axes' }
+            ]
+        },
+        {
+            id: 13, label: 'Occupation du sol', children: [
+                { id: 17, label: 'Surfaces' },
+                { id: 15, label: 'Lignes' },
+                { id: 16, label: 'Bords' },
+                { id: 14, label: 'Points' }
+            ]
+        },
+        {
+            id: 31, label: 'Relief', children: [
+                { id: 32, label: 'Courbes de niveau' }
+            ]
+        },
+        {
+            id: 3, label: 'Équipement', children: [
+                { id: 7, label: 'Surfaces' },
+                { id: 6, label: 'Axes' },
+                { id: 5, label: 'Lignes' },
+                { id: 4, label: 'Points' }
+            ]
+        },
+        { id: 0, label: 'Toponymie (noms de lieux)', children: [] },
+        { id: 1, label: 'Adresses (dès le 1:1 000)', children: [] },
+        { id: 2, label: 'Symbologie (dès le 1:2 500)', children: [] }
+    ];
+    // Toutes les couches terminales (les thèmes sans enfant sont eux-mêmes des feuilles)
+    const PICC_ALL_LEAVES = PICC_TREE.flatMap(t => t.children.length ? t.children.map(c => c.id) : [t.id]);
+
+    // Thème "Voirie" du service PICC : décoché par défaut sur une vue adresse
+    // (surfaces et axes trop envahissants au 1:500)
+    const PICC_VOIRIE_ID = 18;
+
+    // ========== FOND IGN CARTOWEB.BE (WMTS) ==========
+    // Le NGI ne publie pas de grille Lambert 72 : on utilise sa grille Lambert 2008
+    // ("3812"), très proche d'un décalage de (+500 km, +500 km) du réseau LB72.
+    // Niveaux officiels (ScaleDenominator × 0,28 mm/px) et dimensions des matrices,
+    // issus du GetCapabilities https://cartoweb.wmts.ngi.be/1.0.0/WMTSCapabilities.xml
+    const IGN_TILE_URL = (z, row, col) =>
+        `https://cartoweb.wmts.ngi.be/1.0.0/topo/default/3812/${z}/${row}/${col}.png`;
+    const IGN_GRID_TOPLEFT = { x: 450000, y: 800000 }; // coin nord-ouest de la grille, en LB08
+    const IGN_TILE_PX = 256;
+    const IGN_LODS = [
+        { z: 0,  res: 1058.3333333, cols: 2,    rows: 2 },
+        { z: 1,  res: 529.1666667,  cols: 3,    rows: 3 },
+        { z: 2,  res: 211.6666667,  cols: 7,    rows: 6 },
+        { z: 3,  res: 132.2916667,  cols: 11,   rows: 9 },
+        { z: 4,  res: 66.1458333,   cols: 21,   rows: 17 },
+        { z: 5,  res: 26.4583333,   cols: 53,   rows: 42 },
+        { z: 6,  res: 13.2291667,   cols: 105,  rows: 84 },
+        { z: 7,  res: 6.6145833,    cols: 209,  rows: 167 },
+        { z: 8,  res: 2.6458333,    cols: 522,  rows: 417 },
+        { z: 9,  res: 1.3229167,    cols: 1043, rows: 833 },
+        { z: 10, res: 0.6614583,    cols: 2085, rows: 1666 }
+    ];
+
+    // Reprojection LB72 (EPSG:31370) -> LB08 (EPSG:3812) :
+    // Lambert 72 inverse -> géocentrique BD72 -> Helmert 7 paramètres -> ETRS89
+    // -> Lambert 2008 directe. Constantes précalculées ; chaîne validée sur des
+    // points de contrôle (Place des Guillemins, Sprimont) à moins de 2 m.
+    const lb72ToLb08 = (() => {
+        const D2R = Math.PI / 180;
+        const setup = (a, f, lat1, lat2, lat0, lon0, fe, fn) => {
+            const e = Math.sqrt(2 * f - f * f);
+            const m = phi => Math.cos(phi) / Math.sqrt(1 - e * e * Math.sin(phi) ** 2);
+            const t = phi => Math.tan(Math.PI / 4 - phi / 2) /
+                (((1 - e * Math.sin(phi)) / (1 + e * Math.sin(phi))) ** (e / 2));
+            const p1 = lat1 * D2R, p2 = lat2 * D2R;
+            const n = (Math.log(m(p1)) - Math.log(m(p2))) / (Math.log(t(p1)) - Math.log(t(p2)));
+            const F = m(p1) / (n * t(p1) ** n);
+            return { a, e, n, F, t, rho0: a * F * t(lat0 * D2R) ** n, lon0: lon0 * D2R, fe, fn };
+        };
+        // Belge 1972 / Lambert 72 (EPSG:31370) et ETRS89 / Lambert 2008 (EPSG:3812)
+        const lb72 = setup(6378388, 1 / 297, 49.8333339, 51.1666672333333, 90, 4.36748666666667, 150000.013, 5400088.438);
+        const lb08 = setup(6378137, 1 / 298.257222101, 49.8333333333333, 51.1666666666667, 50.797815, 4.35921583333333, 649328, 665262);
+        // BD72 -> WGS84 (paramètres EPSG, convention "position vector")
+        const T = [-106.8686, 52.2978, -103.7239, 0.3366, -0.457, 1.8422, -1.2747];
+        const ARC = D2R / 3600;
+        return (x, y) => {
+            // LB72 -> géographiques BD72 (itération sur la latitude)
+            const dy = lb72.fn + lb72.rho0 - y;
+            const rho = Math.sign(lb72.n) * Math.hypot(x - lb72.fe, dy);
+            const tPhi = (rho / (lb72.a * lb72.F)) ** (1 / lb72.n);
+            let phi = Math.PI / 2 - 2 * Math.atan(tPhi);
+            for (let i = 0; i < 8; i++) {
+                phi = Math.PI / 2 - 2 * Math.atan(tPhi *
+                    (((1 - lb72.e * Math.sin(phi)) / (1 + lb72.e * Math.sin(phi))) ** (lb72.e / 2)));
+            }
+            const lam = lb72.lon0 + Math.atan2(x - lb72.fe, dy) / lb72.n;
+            // BD72 géographiques -> ETRS89 (Helmert via les cartésiennes,
+            // convention "position vector" de +towgs84 : rotations opposées
+            // au sens horaire — une inversion coûte ~60 m sur le terrain)
+            const s72 = Math.sin(phi), c72 = Math.cos(phi);
+            const N72 = lb72.a / Math.sqrt(1 - lb72.e ** 2 * s72 ** 2);
+            let X = N72 * c72 * Math.cos(lam);
+            let Y = N72 * c72 * Math.sin(lam);
+            let Z = N72 * (1 - lb72.e ** 2) * s72;
+            const k = 1 + T[6] * 1e-6, rx = T[3] * ARC, ry = T[4] * ARC, rz = T[5] * ARC;
+            const X2 = T[0] + k * (X - rz * Y + ry * Z);
+            const Y2 = T[1] + k * (rz * X + Y - rx * Z);
+            const Z2 = T[2] + k * (-ry * X + rx * Y + Z);
+            // ETRS89 cartésiennes -> Lambert 2008
+            const e08 = lb08.e, pEq = Math.hypot(X2, Y2);
+            let ph = Math.atan2(Z2, pEq * (1 - e08 ** 2));
+            for (let i = 0; i < 8; i++) {
+                const N = lb08.a / Math.sqrt(1 - e08 ** 2 * Math.sin(ph) ** 2);
+                const h = pEq / Math.cos(ph) - N;
+                ph = Math.atan2(Z2, pEq * (1 - e08 ** 2 * N / (N + h)));
+            }
+            const lam2 = Math.atan2(Y2, X2);
+            const rho08 = lb08.a * lb08.F * (Math.tan(Math.PI / 4 - ph / 2) /
+                (((1 - e08 * Math.sin(ph)) / (1 + e08 * Math.sin(ph))) ** (e08 / 2))) ** lb08.n;
+            const th = lb08.n * (lam2 - lb08.lon0);
+            return { x: lb08.fe + rho08 * Math.sin(th), y: lb08.fn + lb08.rho0 - rho08 * Math.cos(th) };
+        };
+    })();
+
+    // Limites de déplacement en Lambert 72 (EPSG:31370) pour ne pas "se perdre"
+    const LIMITS = { xmin: 2000, ymin: 2000, xmax: 300000, ymax: 250000 };
+    const MAX_WIDTH_M = 300000;  // vue la plus large (~toute la Wallonie)
+    const PX_PER_CM = 37.7952755906; // résolution de référence de l'application (96 DPI)
+
+    // Niveaux de zoom de Walonmap : échelles et résolutions officielles du schéma de
+    // tuilage du service FDC_SPW (tileInfo.lods, 96 DPI), du plus dézoomé au plus zoomé.
+    const ZOOM_LEVELS = [
+        { scale: 1500000, resolution: 396.87579375158754 },
+        { scale: 1250000, resolution: 330.72982812632296 },
+        { scale: 1000000, resolution: 264.5838625010584 },
+        { scale: 750000, resolution: 198.43789687579377 },
+        { scale: 500000, resolution: 132.2919312505292 },
+        { scale: 250000, resolution: 66.1459656252646 },
+        { scale: 100000, resolution: 26.458386250105836 },
+        { scale: 75000, resolution: 19.843789687579378 },
+        { scale: 50000, resolution: 13.229193125052918 },
+        { scale: 25000, resolution: 6.614596562526459 },
+        { scale: 15000, resolution: 3.9687579375158752 },
+        { scale: 10000, resolution: 2.6458386250105836 },
+        { scale: 5000, resolution: 1.3229193125052918 },
+        { scale: 2500, resolution: 0.6614596562526459 },
+        { scale: 1000, resolution: 0.26458386250105836 },
+        { scale: 500, resolution: 0.13229193125052918 },
+        { scale: 250, resolution: 0.06614596562526459 }
+    ];
+    const SEARCH_MIN_CHARS = 3;
+    const SEARCH_DEBOUNCE_MS = 400;
+    // Vue appliquée lors d'un centrage sur une adresse : niveau 1:500
+    const ADDRESS_ZOOM_INDEX = 15;
+
+    // Vue par défaut : commune de Sprimont (centre issu du géocodeur SPW)
+    const DEFAULT_CENTER = { x: 241772.87, y: 133555.38 };
+    const DEFAULT_ZOOM_INDEX = 6; // 1:100 000
+
+    // Bascule automatique de fond : Cartoweb IGN jusqu'à 1:15 000, puis Fond
+    // léger SPW dès le 1:10 000 (index 11 dans ZOOM_LEVELS) et retour en dézoomant
+    const IGN_TO_LEGER_INDEX = 11;
+
+    // Réserve de panoramique : chaque rendu couvre la vue + 50 % de chaque côté,
+    // pour qu'un glisser court reste dans l'image déjà chargée (pan sans latence)
+    const PAN_MARGIN = 0.5;
+
+    // Preview d'import : échelles finales proposées (défaut 1:200, dernier
+    // choix mémorisé dans le stockage local)
+    const PREVIEW_SCALES = [100, 200, 250, 500, 1000];
+    const PREVIEW_DEFAULT_SCALE = 200;
+    const PREVIEW_SCALE_STORAGE = 'walonmap.importScale';
+    // Réserve de panoramique de la preview (marge de chaque côté, comme
+    // PAN_MARGIN) : l'aperçu couvre 2x le cadre pour glisser sans recharger
+    const PREVIEW_INFLATE = 0.5;
+
+    // NOTE: pas d'option "signal" dans les fetchs (l'annulation des rendus
+    // périmètres repose sur le compteur fetchSeq : tout rendu obsolète est
+    // ignoré à l'application — certains environnements refusent l'option).
+
+    class WalonmapViewer {
+        constructor(eventManager) {
+            this.eventManager = eventManager;
+            this.state = eventManager.state;
+            this.initialized = false;
+            this.bbox = null;          // {xmin, ymin, xmax, ymax} en EPSG:31370
+            this.currentImage = null;  // {stack, widthPx, heightPx, bbox} dernier rendu réussi
+            this.fetchSeq = 0;         // séquence pour ignorer les réponses obsolètes
+            this.renderTimer = null;   // anti-rebond pour la molette / le redimensionnement
+            this.activeBasemap = 'ign';
+            this.autoLeger = false;    // le fond léger a-t-il été choisi par la bascule auto ?
+            this.activeOverlays = new Set();
+            this.searchTimer = null;
+            this.searchSeq = 0;
+            this.piccLeaves = null;    // Set des sous-catégories PICC cochées
+            this.piccManual = false;   // l'utilisateur a-t-il choisi lui-même le PICC ?
+            this._urls = [];           // objectURL des images affichées (à révoquer)
+            this._rendering = false;   // un rendu est-il en cours ?
+            // Ligne de base : phase 'idle' | 'prompt' (proposition) | 'draw'
+            // (tracé en cours), points a/b en Lambert 72
+            this.baseline = { phase: 'idle', a: null, b: null };
+            this.baselineCursor = null; // curseur (coords client) pour l'aperçu du tracé
+            // Ligne tracée pour l'import en cours (points a/b en Lambert 72),
+            // reproduite comme ligne de base de l'éditeur ; null sinon
+            this.tracedBaseline = null;
+            // Preview d'import : {rotation, scaleDenominator, frameW, frameH,
+            // center, offset, maxOffset, displayScale, imgSize, display, seq,
+            // urls, busy, imgLoaded, drag} — null si fermée
+            this.preview = null;
+        }
+
+        // ========== INITIALISATION ==========
+
+        init() {
+            if (this.initialized) return;
+
+            this.buildPiccMenu();
+
+            document.getElementById('btn-webview-zoom-in').addEventListener('click', () => {
+                this.zoomToLevel(this.getZoomIndex() + 1);
+            });
+
+            document.getElementById('btn-webview-zoom-out').addEventListener('click', () => {
+                this.zoomToLevel(this.getZoomIndex() - 1);
+            });
+
+            document.getElementById('btn-webview-import').addEventListener('click', () => {
+                if (this.baseline.phase !== 'idle') return; // tracé en cours : le bandeau pilote la suite
+                this.proposeBaseline();
+            });
+
+            // Ligne de base : proposition, tracé, annulation
+            document.getElementById('btn-webview-baseline-trace').addEventListener('click', () => {
+                this.startBaselineDraw();
+            });
+            document.getElementById('btn-webview-baseline-skip').addEventListener('click', () => {
+                this.cancelBaseline();
+                this.openPreview(0);
+            });
+            document.getElementById('btn-webview-baseline-cancel').addEventListener('click', () => {
+                this.cancelBaseline();
+            });
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && this.baseline.phase !== 'idle') this.cancelBaseline();
+            });
+
+            // Preview d'import : validation, annulation, échelle, glisser
+            document.getElementById('btn-webview-preview-import').addEventListener('click', () => {
+                this.importPreview();
+            });
+            document.getElementById('btn-webview-preview-cancel').addEventListener('click', () => {
+                this.closePreview();
+            });
+            document.getElementById('webview-preview-topbar').addEventListener('click', (e) => {
+                const btn = e.target.closest('.webview-scale-btn');
+                if (btn && this.preview) this.setPreviewScale(parseInt(btn.dataset.scale, 10));
+            });
+            document.getElementById('btn-webview-preview-flip').addEventListener('click', () => {
+                if (this.preview) this.flipPreviewRotation();
+            });
+            const previewStage = document.getElementById('webview-preview-stage');
+            previewStage.addEventListener('pointerdown', (e) => this.startPreviewDrag(e));
+            previewStage.addEventListener('pointermove', (e) => this.movePreviewDrag(e));
+            previewStage.addEventListener('pointerup', (e) => this.endPreviewDrag(e));
+            previewStage.addEventListener('pointercancel', (e) => this.endPreviewDrag(e));
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && this.preview) this.closePreview();
+            });
+
+            // Sélecteur de fond de plan (un choix manuel désactive la bascule auto)
+            document.getElementById('webview-basemap-select').addEventListener('change', (e) => {
+                this.activeBasemap = e.target.value;
+                this.autoLeger = false;
+                this.render();
+            });
+
+            // Superpositions
+            // PICC : case globale (on/off) + menu arbre des sous-catégories
+            document.getElementById('webview-layer-picc').addEventListener('change', (e) => {
+                this.piccManual = true;
+                if (e.target.checked && (!this.piccLeaves || !this.piccLeaves.size)) {
+                    this.setAllPiccThemes(true); // re-coche tout si sélection vide
+                    return;
+                }
+                // La case est la source de vérité : décocher masque le PICC
+                if (e.target.checked) this.activeOverlays.add('picc');
+                else this.activeOverlays.delete('picc');
+                this.updatePiccMenuDisabled();
+                this.render();
+            });
+            document.getElementById('btn-webview-picc-menu').addEventListener('click', () => {
+                const menu = document.getElementById('webview-picc-menu');
+                menu.style.display = menu.style.display === 'none' ? 'flex' : 'none';
+            });
+            document.getElementById('btn-webview-picc-all').addEventListener('click', () => {
+                this.setAllPiccThemes(true);
+            });
+            document.getElementById('btn-webview-picc-none').addEventListener('click', () => {
+                this.setAllPiccThemes(false);
+            });
+            // Fermer le menu PICC pour tout clic en dehors de son bloc
+            document.addEventListener('pointerdown', (e) => {
+                if (!e.target.closest('.webview-picc-wrap')) this.hidePiccMenu();
+            });
+            this.updatePiccMenuDisabled();
+
+            // Recherche d'adresse
+            const searchInput = document.getElementById('webview-search-input');
+            searchInput.addEventListener('input', () => {
+                clearTimeout(this.searchTimer);
+                const q = searchInput.value.trim();
+                if (q.length < SEARCH_MIN_CHARS) {
+                    this.hideSearchResults();
+                    return;
+                }
+                this.searchTimer = setTimeout(() => this.runSearch(q), SEARCH_DEBOUNCE_MS);
+            });
+            searchInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    clearTimeout(this.searchTimer);
+                    const q = searchInput.value.trim();
+                    if (q.length >= SEARCH_MIN_CHARS) this.runSearch(q);
+                } else if (e.key === 'Escape') {
+                    this.hideSearchResults();
+                }
+            });
+            // Fermer la liste de résultats si on clique ailleurs sur la carte
+            document.getElementById('webview-map-area').addEventListener('pointerdown', () => {
+                this.hideSearchResults();
+                this.hidePiccMenu();
+            });
+
+            const mapArea = document.getElementById('webview-map-area');
+            const stack = document.getElementById('webview-image-stack');
+
+            // Déplacement : Pointer Events (souris + tactile)
+            let drag = null;
+            mapArea.addEventListener('pointerdown', (e) => {
+                if (e.target.closest('.webview-overlay, .webview-badge, #webview-baseline-bar')) return; // ne pas dragger via les overlays
+                // Mode tracé de la ligne de base : un clic pose un point
+                // (pas de panoramique, le zoom molette/boutons reste actif)
+                if (this.baseline.phase === 'draw') {
+                    if (e.button === 0) this.addBaselinePoint(e.clientX, e.clientY);
+                    return;
+                }
+                drag = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
+                mapArea.classList.add('panning');
+                mapArea.setPointerCapture(e.pointerId);
+            });
+            mapArea.addEventListener('pointermove', (e) => {
+                // Aperçu de la ligne de base jusqu'au curseur
+                if (this.baseline.phase === 'draw' && this.baseline.a) {
+                    this.baselineCursor = { x: e.clientX, y: e.clientY };
+                    this.drawBaselineOverlay();
+                }
+                if (!drag) return;
+                drag.dx = e.clientX - drag.x;
+                drag.dy = e.clientY - drag.y;
+                stack.style.transform = `translate(${drag.dx}px, ${drag.dy}px)`;
+            });
+            const endDrag = (e) => {
+                if (!drag) return;
+                const { dx, dy } = drag;
+                drag = null;
+                mapArea.classList.remove('panning');
+                stack.style.transform = '';
+                if (dx || dy) this.panByPixels(dx, dy);
+            };
+            mapArea.addEventListener('pointerup', endDrag);
+            mapArea.addEventListener('pointercancel', endDrag);
+
+            // Zoom à la molette : un niveau Walonmap par cran, ancré sur le curseur
+            // (molette vers le bas = dézoomer = niveau précédent)
+            mapArea.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                const rect = mapArea.getBoundingClientRect();
+                const px = e.clientX - rect.left;
+                const py = e.clientY - rect.top;
+                this.zoomToLevel(this.getZoomIndex() + (e.deltaY > 0 ? -1 : 1), px, py);
+            }, { passive: false });
+
+            // Nouveau rendu si la fenêtre est redimensionnée (preview ouverte :
+            // simple repositionnement, le cadre garde ses dimensions mesurées)
+            window.addEventListener('resize', () => {
+                if (this.preview) { this.applyPreviewLayout(); return; }
+                if (this.isVisible()) this.scheduleRender();
+            });
+
+            this.initialized = true;
+        }
+
+        // ========== AFFICHAGE / MASQUAGE ==========
+
+        isVisible() {
+            return document.getElementById('webview-container').style.display !== 'none';
+        }
+
+        async show() {
+            this.init();
+            document.getElementById('webview-container').style.display = 'flex';
+
+            if (!this.bbox) this.initializeView();
+            this.render();
+        }
+
+        hide() {
+            this.closePreview(); // aucune preview orpheline par-dessus la visionneuse masquée
+            document.getElementById('webview-container').style.display = 'none';
+            this.hideSearchResults();
+        }
+
+        // Vue initiale : commune de Sprimont au 1:100 000, ajustée au ratio réel
+        // de la zone d'affichage pour la remplir entièrement (pixels carrés)
+        initializeView() {
+            const { widthPx, heightPx } = this.getMapAreaSize();
+            this.bbox = this.aspectAdjustedBox(
+                DEFAULT_CENTER.x, DEFAULT_CENTER.y,
+                ZOOM_LEVELS[DEFAULT_ZOOM_INDEX].resolution * widthPx, widthPx, heightPx
+            );
+        }
+
+        // ========== COUCHES ==========
+
+        // Liste ordonnée (fond d'abord) des couches actives {id, def, isBasemap}
+        getActiveLayers() {
+            const layers = [{ id: `base:${this.activeBasemap}`, def: BASEMAPS[this.activeBasemap], isBasemap: true }];
+            this.activeOverlays.forEach(id => layers.push({ id: `ovl:${id}`, def: OVERLAYS[id], isBasemap: false }));
+            return layers;
+        }
+
+        toggleOverlay(id, checked) {
+            if (checked) this.activeOverlays.add(id);
+            else this.activeOverlays.delete(id);
+            this.render();
+        }
+
+        // ========== THÈMES PICC (menu arbre façon walonmap.be) ==========
+
+        // Construire le contenu du menu : thèmes dépliables avec sous-catégories
+        // (cases tri-états) + boutons Tout/Aucun
+        buildPiccMenu() {
+            const menu = document.getElementById('webview-picc-menu');
+            menu.innerHTML = '';
+
+            const title = document.createElement('div');
+            title.className = 'webview-picc-menu-title';
+            title.textContent = 'Données PICC à afficher';
+            menu.appendChild(title);
+
+            PICC_TREE.forEach(theme => {
+                const block = document.createElement('div');
+                block.className = 'webview-picc-block';
+
+                const row = document.createElement('div');
+                row.className = 'webview-picc-row';
+
+                const cb = document.createElement('input');
+                cb.type = 'checkbox';
+                cb.className = 'webview-picc-theme';
+                cb.value = String(theme.id);
+                cb.checked = true;
+                row.appendChild(cb);
+
+                const name = document.createElement('span');
+                name.className = 'webview-picc-name';
+                name.textContent = theme.label;
+                row.appendChild(name);
+
+                block.appendChild(row);
+
+                if (theme.children.length) {
+                    // Thème avec sous-catégories : flèche d'expansion + cases feuilles
+                    const expander = document.createElement('button');
+                    expander.type = 'button';
+                    expander.className = 'webview-picc-expand';
+                    expander.title = 'Afficher les sous-catégories';
+                    expander.textContent = '▸';
+                    row.appendChild(expander);
+
+                    const kids = document.createElement('div');
+                    kids.className = 'webview-picc-children';
+                    kids.style.display = 'none';
+                    theme.children.forEach(child => {
+                        const lab = document.createElement('label');
+                        const lc = document.createElement('input');
+                        lc.type = 'checkbox';
+                        lc.className = 'webview-picc-leaf';
+                        lc.value = String(child.id);
+                        lc.checked = true;
+                        lab.appendChild(lc);
+                        lab.appendChild(document.createTextNode(child.label));
+                        kids.appendChild(lab);
+                    });
+                    block.appendChild(kids);
+
+                    expander.addEventListener('click', () => {
+                        const open = kids.style.display !== 'none';
+                        kids.style.display = open ? 'none' : 'block';
+                        expander.textContent = open ? '▸' : '▾';
+                    });
+                    // Case de thème = toutes les sous-catégories d'un coup
+                    cb.addEventListener('change', () => {
+                        kids.querySelectorAll('.webview-picc-leaf')
+                            .forEach(k => { k.checked = cb.checked; });
+                        this.onPiccSelectionChanged();
+                    });
+                    kids.addEventListener('change', (e) => {
+                        if (e.target.classList.contains('webview-picc-leaf')) {
+                            this.onPiccSelectionChanged();
+                        }
+                    });
+                } else {
+                    // Thème sans sous-catégorie : sa case est directement une feuille
+                    cb.addEventListener('change', () => this.onPiccSelectionChanged());
+                }
+
+                menu.appendChild(block);
+            });
+
+            const actions = document.createElement('div');
+            actions.className = 'webview-picc-menu-actions';
+            const mkBtn = (id, text) => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.id = id;
+                b.textContent = text;
+                return b;
+            };
+            actions.appendChild(mkBtn('btn-webview-picc-all', 'Tout cocher'));
+            actions.appendChild(mkBtn('btn-webview-picc-none', 'Tout décocher'));
+            menu.appendChild(actions);
+
+            this.piccLeaves = new Set(PICC_ALL_LEAVES);
+        }
+
+        hidePiccMenu() {
+            const menu = document.getElementById('webview-picc-menu');
+            if (menu) menu.style.display = 'none';
+        }
+
+        // Recalculer l'état global depuis les cases du menu : sélection de feuilles,
+        // tri-état des thèmes, case PICC et superposition associée
+        onPiccSelectionChanged() {
+            const menu = document.getElementById('webview-picc-menu');
+            const leaves = new Set();
+            menu.querySelectorAll('.webview-picc-leaf:checked')
+                .forEach(cb => leaves.add(Number(cb.value)));
+            menu.querySelectorAll('.webview-picc-theme').forEach(cb => {
+                const theme = PICC_TREE.find(t => t.id === Number(cb.value));
+                if (theme && !theme.children.length && cb.checked) leaves.add(theme.id);
+            });
+            // Tri-état des thèmes : cochés (tout), intermédiaires (partiel), vides
+            menu.querySelectorAll('.webview-picc-theme').forEach(cb => {
+                const theme = PICC_TREE.find(t => t.id === Number(cb.value));
+                if (!theme || !theme.children.length) return;
+                const onCount = theme.children.filter(c => leaves.has(c.id)).length;
+                cb.checked = onCount === theme.children.length;
+                cb.indeterminate = onCount > 0 && onCount < theme.children.length;
+            });
+            this.piccLeaves = leaves;
+            this.piccManual = true;
+            this.setPiccVisible(leaves.size > 0);
+        }
+
+        setAllPiccThemes(checked) {
+            document.querySelectorAll('#webview-picc-menu .webview-picc-theme, #webview-picc-menu .webview-picc-leaf')
+                .forEach(cb => { cb.checked = checked; cb.indeterminate = false; });
+            this.piccLeaves = new Set(checked ? PICC_ALL_LEAVES : []);
+            this.piccManual = true;
+            this.setPiccVisible(checked);
+        }
+
+        // Cocher/décocher un thème entier (et ses sous-catégories), menu compris
+        setPiccThemeChecked(themeId, checked) {
+            const theme = PICC_TREE.find(t => t.id === themeId);
+            if (!theme) return;
+            // Feuilles du thème (le thème sans enfant est lui-même une feuille)
+            const leafIds = theme.children.length ? theme.children.map(c => c.id) : [theme.id];
+            leafIds.forEach(id => checked ? this.piccLeaves.add(id) : this.piccLeaves.delete(id));
+            // La case du thème elle-même suit : sa valeur est l'id du groupe,
+            // absent de leafIds dès qu'il a des sous-catégories (l'omettre
+            // laissait « Voirie » cochée alors que ses feuilles étaient
+            // décochées après un centrage adresse)
+            const domIds = [...leafIds, theme.id];
+            document.querySelectorAll(
+                '#webview-picc-menu .webview-picc-theme, #webview-picc-menu .webview-picc-leaf'
+            ).forEach(cb => {
+                if (domIds.includes(Number(cb.value))) {
+                    cb.checked = checked;
+                    cb.indeterminate = false;
+                }
+            });
+        }
+
+        // Afficher/masquer le PICC : case + superposition (auto ou menu)
+        setPiccVisible(visible) {
+            document.getElementById('webview-layer-picc').checked = visible;
+            if (visible) this.activeOverlays.add('picc');
+            else this.activeOverlays.delete('picc');
+            this.updatePiccMenuDisabled();
+            if (this.isVisible()) this.render();
+        }
+
+        // Grise le menu des thèmes PICC tant que la case PICC est décochée
+        updatePiccMenuDisabled() {
+            const off = !document.getElementById('webview-layer-picc').checked;
+            document.getElementById('webview-picc-menu').classList.toggle('disabled', off);
+            document.getElementById('btn-webview-picc-menu').classList.toggle('disabled', off);
+        }
+
+        // Sous-catégories à demander au service ([] = tout le PICC)
+        getPiccLeafIds() {
+            if (!this.piccLeaves || this.piccLeaves.size >= PICC_ALL_LEAVES.length) return [];
+            return [...this.piccLeaves].sort((a, b) => a - b);
+        }
+
+        // Créer/réutiliser les <img> de la pile dans le bon ordre, retirer les obsolètes
+        syncStackImages(layerIds) {
+            const stack = document.getElementById('webview-image-stack');
+            layerIds.forEach(id => {
+                let img = stack.querySelector(`img[data-layer-id="${id}"]`);
+                if (!img) {
+                    img = document.createElement('img');
+                    img.dataset.layerId = id;
+                    img.alt = '';
+                    img.draggable = false;
+                    stack.appendChild(img);
+                }
+            });
+            stack.querySelectorAll('img[data-layer-id]').forEach(img => {
+                if (!layerIds.includes(img.dataset.layerId)) img.remove();
+            });
+            // Réordonner (le fond doit rester en bas)
+            layerIds.forEach(id => {
+                const img = stack.querySelector(`img[data-layer-id="${id}"]`);
+                stack.appendChild(img);
+            });
+            return layerIds.map(id => stack.querySelector(`img[data-layer-id="${id}"]`));
+        }
+
+        // ========== RENDU DE LA CARTE ==========
+
+        getMapAreaSize() {
+            const el = document.getElementById('webview-map-area');
+            return {
+                widthPx: Math.max(64, Math.round(el.clientWidth)),
+                heightPx: Math.max(64, Math.round(el.clientHeight))
+            };
+        }
+
+        // Boîte ajustée au ratio de la vue pour des pixels carrés (m/m identique en X et Y)
+        aspectAdjustedBox(centerX, centerY, widthM, widthPx, heightPx) {
+            let xmin = centerX - widthM / 2;
+            let xmax = centerX + widthM / 2;
+            const metersPerPx = widthM / widthPx;
+            const heightM = metersPerPx * heightPx;
+            let ymin = centerY - heightM / 2;
+            let ymax = centerY + heightM / 2;
+            return this.clampBox({ xmin, ymin, xmax, ymax });
+        }
+
+        clampBox(bbox) {
+            // Ramener la boîte dans les limites sans en changer la taille
+            let { xmin, ymin, xmax, ymax } = bbox;
+            const w = xmax - xmin;
+            const h = ymax - ymin;
+            xmin = Math.min(Math.max(xmin, LIMITS.xmin), LIMITS.xmax - w);
+            xmax = xmin + w;
+            ymin = Math.min(Math.max(ymin, LIMITS.ymin), LIMITS.ymax - h);
+            ymax = ymin + h;
+            return { xmin, ymin, xmax, ymax };
+        }
+
+        buildExportUrl(layer, bbox, outW, outH) {
+            const layerDef = layer.def;
+            const { xmin, ymin, xmax, ymax } = bbox;
+            const params = new URLSearchParams({
+                bbox: `${xmin},${ymin},${xmax},${ymax}`,
+                bboxSR: '31370',
+                size: `${outW},${outH}`,
+                format: layerDef.format || 'png32',
+                f: 'image'
+            });
+            if (!layerDef.opaque) params.set('transparent', 'true');
+            return `${layerDef.url}?${params.toString()}`;
+        }
+
+        // Taille de demande respectant la limite de rendu du service
+        // (def.maxScale, fonds SPW uniquement) : si l'échelle dérivée de la
+        // demande (bbox / taille, 96 DPI) dépasse la limite, le rendu est
+        // demandé exactement à la limite puis agrandi au format demandé par
+        // l'appelant — c'est tout le détail que le service possède. Retourne
+        // null quand la demande tient dans la plage de rendu du service.
+        clampedServiceSize(def, bboxWm, outW, outH) {
+            if (!def.maxScale) return null;
+            const denom = bboxWm * PX_PER_CM * 100 / outW; // échelle dérivée
+            if (denom >= def.maxScale) return null;
+            const f = denom / def.maxScale; // < 1 ; floor => dérivée >= maxScale
+            return {
+                w: Math.max(2, Math.floor(outW * f)),
+                h: Math.max(2, Math.floor(outH * f))
+            };
+        }
+
+        // Image unique d'un service ArcGIS export -> dataURL (une relance en cas
+        // d'échec : le service renvoie parfois une erreur transitoire).
+        // Les services natifs LB08 (PICC, léger) passent par fetchReprojectedLb08.
+        // Service limité en très grand zoom (fond SPW, blanc au-delà du 1:250) :
+        // rendu demandé à la limite puis agrandi au format demandé.
+        async fetchExportImage(layer, bbox, outW, outH, signal) {
+            if (LB08_SERVICES.has(layer.def.url)) {
+                return this.fetchReprojectedLb08(layer, bbox, outW, outH, signal);
+            }
+            const clamped = this.clampedServiceSize(layer.def, bbox.xmax - bbox.xmin, outW, outH);
+            const fetchW = clamped ? clamped.w : outW;
+            const fetchH = clamped ? clamped.h : outH;
+            for (let attempt = 1; ; attempt++) {
+                try {
+                    const resp = await fetch(this.buildExportUrl(layer, bbox, fetchW, fetchH));
+                    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                    const dataUrl = await this.blobToDataUrl(await resp.blob());
+                    if (!clamped) return dataUrl;
+                    const img = await this.loadImg(dataUrl);
+                    const out = document.createElement('canvas');
+                    out.width = outW;
+                    out.height = outH;
+                    const ctx = out.getContext('2d');
+                    ctx.imageSmoothingEnabled = true;
+                    ctx.imageSmoothingQuality = 'high';
+                    ctx.drawImage(img, 0, 0, outW, outH);
+                    return await this.canvasToUrl(out);
+                } catch (e) {
+                    if ((signal && signal.aborted) || attempt >= 2) throw e;
+                    await new Promise(r => setTimeout(r, 700));
+                }
+            }
+        }
+
+        // Couche native LB08 (PICC, léger) : demandée en EPSG:3812 (rendu natif
+        // du serveur, sans reprojection implicite décalée) puis plaquée sur la
+        // vue orientée LB72 par l'affine exacte des coins (voir setWarpTransform)
+        async fetchReprojectedLb08(layer, bbox, outW, outH) {
+            const corners = [
+                lb72ToLb08(bbox.xmin, bbox.ymax), lb72ToLb08(bbox.xmax, bbox.ymax),
+                lb72ToLb08(bbox.xmax, bbox.ymin), lb72ToLb08(bbox.xmin, bbox.ymin)
+            ];
+            const minX = Math.min(corners[0].x, corners[3].x);
+            const maxX = Math.max(corners[1].x, corners[2].x);
+            const minY = Math.min(corners[2].y, corners[3].y);
+            const maxY = Math.max(corners[0].y, corners[1].y);
+            // Service limité en très grand zoom (fond léger, blanc au-delà du
+            // 1:250) : taille plafonnée à la limite ; l'affine de plaquage
+            // (setWarpTransform, résolution dérivée de src.width) agrandit
+            // ensuite la réponse au format de la vue
+            const clamped = this.clampedServiceSize(layer.def, maxX - minX, outW, outH);
+            const sizeW = clamped ? clamped.w : outW;
+            const sizeH = clamped ? clamped.h : outH;
+            const params = new URLSearchParams({
+                bbox: `${minX},${minY},${maxX},${maxY}`,
+                bboxSR: '3812',
+                imageSR: '3812',
+                size: `${sizeW},${sizeH}`,
+                format: 'png32',
+                f: 'image'
+            });
+            // Superposition (PICC) sur fond transparent ; les fonds (léger)
+            // restent opaques — même règle que buildExportUrl
+            if (!layer.def.opaque) params.set('transparent', 'true');
+            if (layer.id === 'ovl:picc') {
+                const showIds = this.getPiccLeafIds();
+                if (showIds.length) params.set('layers', `show:${showIds.join(',')}`);
+            }
+            for (let attempt = 1; ; attempt++) {
+                try {
+                    const resp = await fetch(`${layer.def.url}?${params.toString()}`);
+                    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                    const img = await this.loadImg(await this.blobToDataUrl(await resp.blob()));
+                    const src = document.createElement('canvas');
+                    src.width = img.naturalWidth;
+                    src.height = img.naturalHeight;
+                    src.getContext('2d').drawImage(img, 0, 0);
+                    const out = document.createElement('canvas');
+                    out.width = outW;
+                    out.height = outH;
+                    const ctx = out.getContext('2d');
+                    ctx.imageSmoothingEnabled = true;
+                    ctx.imageSmoothingQuality = 'high';
+                    this.setWarpTransform(ctx, corners, outW, outH, minX, maxY, (maxX - minX) / src.width);
+                    ctx.drawImage(src, 0, 0);
+                    return await this.canvasToUrl(out);
+                } catch (e) {
+                    if ((signal && signal.aborted) || attempt >= 2) throw e;
+                    await new Promise(r => setTimeout(r, 700));
+                }
+            }
+        }
+
+
+        // Affine exacte source (repère px linéaire en LB08, origine (x0,y0), y
+        // vers le bas, résolution res m/px) -> canvas : coin NW -> (0,0),
+        // coin NE -> (widthPx,0), coin SW -> (0,heightPx). Sert au fond IGN
+        // (mosaïque WMTS) et aux couches LB08 natives (PICC, léger).
+        setWarpTransform(ctx, corners, widthPx, heightPx, x0, y0, res) {
+            const u = p => (p.x - x0) / res;
+            const v = p => (y0 - p.y) / res;
+            const u0 = u(corners[0]), v0 = v(corners[0]);
+            const U1 = u(corners[1]) - u0, V1 = v(corners[1]) - v0; // bord haut (NW -> NE)
+            const U3 = u(corners[3]) - u0, V3 = v(corners[3]) - v0; // bord gauche (NW -> SW)
+            const det = U1 * V3 - U3 * V1;
+            if (!Number.isFinite(det) || Math.abs(det) < 1e-9) {
+                throw new Error('vue dégénérée');
+            }
+            const a = widthPx * V3 / det;
+            const c = -widthPx * U3 / det;
+            const b = -heightPx * V1 / det;
+            const d = heightPx * U1 / det;
+            ctx.setTransform(a, b, c, d, -(a * u0 + c * v0), -(b * u0 + d * v0));
+        }
+
+        blobToDataUrl(blob) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = reject;
+                reader.readAsDataURL(blob);
+            });
+        }
+
+        // ========== RENDU DU FOND IGN CARTOWEB.BE (WMTS) ==========
+
+        // Niveau de tuilage dont la résolution est la plus proche de la vue
+        pickIgnLod(mPerPx) {
+            let best = IGN_LODS[0], bestScore = Infinity;
+            for (const lod of IGN_LODS) {
+                const score = Math.abs(Math.log2(mPerPx / lod.res));
+                if (score < bestScore - 1e-9 ||
+                    (Math.abs(score - bestScore) < 1e-9 && lod.res < best.res)) {
+                    bestScore = score;
+                    best = lod;
+                }
+            }
+            return best;
+        }
+
+        // Recompose la vue en tuiles WMTS IGN (grille Lambert 2008) et la
+        // reprojète en Lambert 72 : la mosaïque est dessinée sur un canvas via
+        // l'affine définie par les coins de la bbox projetés en LB08.
+        async renderIgnLayer(bbox, outW, outH) {
+            const { xmin, ymin, xmax, ymax } = bbox;
+
+            // Coins (LB72) de la bbox projetés en LB08
+            const p08 = [
+                lb72ToLb08(xmin, ymax), lb72ToLb08(xmax, ymax),
+                lb72ToLb08(xmax, ymin), lb72ToLb08(xmin, ymin)
+            ];
+            const mx0 = Math.min(p08[0].x, p08[3].x), mx1 = Math.max(p08[1].x, p08[2].x);
+            const my0 = Math.min(p08[2].y, p08[3].y), my1 = Math.max(p08[0].y, p08[1].y);
+
+            const mPerPx = (xmax - xmin) / outW;
+            const lod = this.pickIgnLod(mPerPx);
+            const span = lod.res * IGN_TILE_PX;
+            const clampCol = v => Math.max(0, Math.min(lod.cols - 1, v));
+            const clampRow = v => Math.max(0, Math.min(lod.rows - 1, v));
+            const col0 = clampCol(Math.floor((mx0 - IGN_GRID_TOPLEFT.x) / span));
+            const col1 = clampCol(Math.floor((mx1 - IGN_GRID_TOPLEFT.x) / span));
+            const row0 = clampRow(Math.floor((IGN_GRID_TOPLEFT.y - my1) / span));
+            const row1 = clampRow(Math.floor((IGN_GRID_TOPLEFT.y - my0) / span));
+
+            // Mosaïque des tuiles couvrantes (une case manquante reste blanche)
+            const mosaic = document.createElement('canvas');
+            mosaic.width = (col1 - col0 + 1) * IGN_TILE_PX;
+            mosaic.height = (row1 - row0 + 1) * IGN_TILE_PX;
+            const mctx = mosaic.getContext('2d');
+            let fetched = 0;
+            const jobs = [];
+            for (let row = row0; row <= row1; row++) {
+                for (let col = col0; col <= col1; col++) {
+                    jobs.push((async () => {
+                        try {
+                            const resp = await fetch(IGN_TILE_URL(lod.z, row, col));
+                            if (!resp.ok) return;
+                            const img = await this.loadImg(await this.blobToDataUrl(await resp.blob()));
+                            mctx.drawImage(img, (col - col0) * IGN_TILE_PX, (row - row0) * IGN_TILE_PX);
+                            fetched++;
+                        } catch (e) { /* tuile manquante : laisser à blanc */ }
+                    })());
+                }
+            }
+            await Promise.all(jobs);
+            if (!fetched) throw new Error('aucune tuile reçue');
+
+            // Canvas final de la vue : affine exacte mosaïque (px LOD) -> canvas
+            // (voir setWarpTransform). L'origine de l'affine est le coin de la
+            // TUILE col0/row0 (origine de la mosaïque), pas le coin de la bbox :
+            // le pixel (0,0) de la mosaïque représente ce coin grille — passer
+            // mx0/my1 décalerait tout le rendu de la fraction de tuile (jusqu'à
+            // une tuile entière), différemment pour chaque bbox demandée
+            // (d'où un décalage preview <-> import sur le fond IGN)
+            const gridX0 = IGN_GRID_TOPLEFT.x + col0 * span;
+            const gridY0top = IGN_GRID_TOPLEFT.y - row0 * span;
+            const out = document.createElement('canvas');
+            out.width = outW;
+            out.height = outH;
+            const ctx = out.getContext('2d');
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            this.setWarpTransform(ctx, p08, outW, outH, gridX0, gridY0top, lod.res);
+            ctx.drawImage(mosaic, 0, 0);
+            return this.canvasToUrl(out);
+        }
+
+
+        loadImg(src) {
+            return new Promise((resolve, reject) => {
+                const img = new Image();
+                img.onload = () => resolve(img);
+                img.onerror = reject;
+                img.src = src;
+            });
+        }
+
+        scheduleRender() {
+            clearTimeout(this.renderTimer);
+            this.renderTimer = setTimeout(() => this.render(), 180);
+        }
+
+        async render() {
+            const { widthPx, heightPx } = this.getMapAreaSize();
+
+            // Ajuster la hauteur au ratio réel de la zone (après redimensionnement)
+            if (this.bbox) {
+                const w = this.bbox.xmax - this.bbox.xmin;
+                this.bbox = this.aspectAdjustedBox(
+                    (this.bbox.xmin + this.bbox.xmax) / 2,
+                    (this.bbox.ymin + this.bbox.ymax) / 2,
+                    w, widthPx, heightPx
+                );
+            }
+
+            // Panoramique dans la réserve de l'image affichée : repositionner
+            // l'image affichée sans rechargement — à condition que les couches
+            // demandées soient exactement celles du rendu affiché (un changement
+            // de fond ou de PICC force un rendu complet)
+            const layers = this.getActiveLayers();
+            const layersKey = this.getLayersKey(layers);
+            const res = (this.bbox.xmax - this.bbox.xmin) / widthPx;
+            const ci = this.currentImage;
+            if (!this._rendering && ci && ci.fullBbox && ci.layersKey === layersKey &&
+                Math.abs(ci.res - res) < 1e-9 &&
+                this.bbox.xmin >= ci.fullBbox.xmin && this.bbox.xmax <= ci.fullBbox.xmax &&
+                this.bbox.ymin >= ci.fullBbox.ymin && this.bbox.ymax <= ci.fullBbox.ymax) {
+                ci.bbox = { ...this.bbox };
+                this.applyImageOffset();
+                this.updateScaleInfo(widthPx);
+                if (this.baseline.phase !== 'idle') this.drawBaselineOverlay();
+                return;
+            }
+
+            const seq = ++this.fetchSeq;
+
+            // Rendu avec réserve de panoramique : l'image couvre 2x la vue, pour
+            // que le glisser suivant reste dans l'image déjà chargée
+            const bbW = this.bbox.xmax - this.bbox.xmin;
+            const bbH = this.bbox.ymax - this.bbox.ymin;
+            const fullBbox = this.clampBox({
+                xmin: this.bbox.xmin - bbW * PAN_MARGIN,
+                xmax: this.bbox.xmax + bbW * PAN_MARGIN,
+                ymin: this.bbox.ymin - bbH * PAN_MARGIN,
+                ymax: this.bbox.ymax + bbH * PAN_MARGIN
+            });
+            // Plafonnement PROPORTIONNEL (même facteur largeur/hauteur) pour
+            // des pixels carrés — réduire chaque côté indépendamment déformerait
+            // le rendu (cf. setWarpTransform / affines des coins)
+            const capF = Math.min(1, 4096 / Math.max(
+                (fullBbox.xmax - fullBbox.xmin) / (bbW / widthPx),
+                (fullBbox.ymax - fullBbox.ymin) / (bbH / heightPx)));
+            const outW = Math.max(2, Math.round((fullBbox.xmax - fullBbox.xmin) / (bbW / widthPx) * capF));
+            const outH = Math.max(2, Math.round((fullBbox.ymax - fullBbox.ymin) / (bbH / heightPx) * capF));
+
+            // Annuler les fetchs du rendu précédent encore en vol : le service
+            // ArcGIS (PICC) reçoit une seule demande, celle du cadrage courant
+            if (this.renderAbort) this.renderAbort.abort();
+            const abort = this.renderAbort = new AbortController();
+            this._rendering = true;
+
+            const imgs = this.syncStackImages(layers.map(l => l.id));
+
+            this.setLoading(true);
+            try {
+                const results = await Promise.all(layers.map(async (layer) => {
+                    try {
+                        const dataUrl = layer.def.wmts
+                            ? await this.renderIgnLayer(fullBbox, outW, outH)
+                            : await this.fetchExportImage(layer, fullBbox, outW, outH);
+                        return { ok: true, dataUrl };
+                    } catch (e) {
+                        if (!abort.signal.aborted) {
+                            console.warn(`🌍 [WALONMAP] Couche "${layer.def.label}" indisponible:`, e);
+                        }
+                        return { ok: false };
+                    }
+                }));
+                if (seq !== this.fetchSeq) return; // rendu obsolète
+
+                // Libérer les URL du rendu précédent, puis empiler les nouvelles
+                this.revokeUrls();
+                const stack = [];
+                let basemapOk = false;
+                results.forEach((r, i) => {
+                    if (r.ok) {
+                        this._urls.push(r.dataUrl);
+                        stack.push({ id: imgs[i].dataset.layerId, url: r.dataUrl });
+                        imgs[i].src = r.dataUrl;
+                        imgs[i].style.display = '';
+                        if (layers[i].isBasemap) basemapOk = true;
+                    } else if (!layers[i].isBasemap) {
+                        // Superposition indisponible : masquer l'image périmée
+                        imgs[i].style.display = 'none';
+                    }
+                });
+
+                if (!basemapOk) {
+                    this.showError('Impossible de charger la carte. Vérifiez votre connexion internet.');
+                    return;
+                }
+
+                this.hideError();
+                this.currentImage = {
+                    stack, widthPx, heightPx,
+                    bbox: { ...this.bbox }, fullBbox, res, outW, outH, layersKey
+                };
+                this.applyImageOffset();
+                this.updateScaleInfo(widthPx);
+                if (this.baseline.phase !== 'idle') this.drawBaselineOverlay();
+
+                // Le layout a pu bouger pendant le chargement (redimensionnement,
+                // polices…) : re-rendre une fois aux dimensions réelles
+                const now = this.getMapAreaSize();
+                if (now.widthPx !== widthPx || now.heightPx !== heightPx) this.scheduleRender();
+            } finally {
+                if (seq === this.fetchSeq) {
+                    this.setLoading(false);
+                    this._rendering = false;
+                }
+            }
+        }
+
+        // Empreinte des couches demandées (fond actif, PICC on/off, thèmes
+        // cochés) : si elle change, un rendu complet est obligatoire même si
+        // la vue reste dans la réserve de panoramique
+        getLayersKey(layers) {
+            return layers.map(l => l.id).join('|') + '#PICC:' + this.getPiccLeafIds().join(',');
+        }
+
+        // Positionne les images (rendues avec leur réserve de panoramique) pour
+        // que fullBbox couvre exactement la bonne zone de la vue courante
+        applyImageOffset() {
+            const ci = this.currentImage;
+            if (!ci || !ci.fullBbox) return;
+            const f = ci.fullBbox;
+            const W = this.bbox.xmax - this.bbox.xmin;
+            const H = this.bbox.ymax - this.bbox.ymin;
+            const left = ((f.xmin - this.bbox.xmin) / W) * 100;
+            const top = ((this.bbox.ymax - f.ymax) / H) * 100;
+            const width = ((f.xmax - f.xmin) / W) * 100;
+            const height = ((f.ymax - f.ymin) / H) * 100;
+            document.querySelectorAll('#webview-image-stack img').forEach(img => {
+                img.style.left = left + '%';
+                img.style.top = top + '%';
+                img.style.width = width + '%';
+                img.style.height = height + '%';
+            });
+        }
+
+        revokeUrls() {
+            this._urls.forEach(u => URL.revokeObjectURL(u));
+            this._urls = [];
+        }
+
+        canvasToUrl(canvas) {
+            return new Promise((res, rej) =>
+                canvas.toBlob(b => b ? res(URL.createObjectURL(b)) : rej(new Error('toBlob')), 'image/png'));
+        }
+
+        setLoading(loading) {
+            document.getElementById('webview-loading').style.display = loading ? 'flex' : 'none';
+        }
+
+        showError(message) {
+            const el = document.getElementById('webview-error');
+            el.textContent = message;
+            el.style.display = 'flex';
+        }
+
+        hideError() {
+            document.getElementById('webview-error').style.display = 'none';
+        }
+
+        // Barre d'échelle graphique (comme sur Walonmap) : une barre de longueur
+        // ronde (série 1-2-5) représentant une distance réelle, + échelle numérique.
+        updateScaleInfo(widthPx) {
+            const wM = this.bbox.xmax - this.bbox.xmin;
+            const mPerPx = wM / widthPx;
+
+            // Distance « ronde » visant ~110 px de barre
+            const targetM = mPerPx * 110;
+            const pow10 = Math.pow(10, Math.floor(Math.log10(targetM)));
+            let nice = pow10;
+            for (const mult of [5, 2, 1]) {
+                if (mult * pow10 <= targetM) { nice = mult * pow10; break; }
+            }
+            const barPx = Math.max(24, Math.round(nice / mPerPx));
+
+            document.getElementById('webview-scalebar-label').textContent =
+                nice >= 1000 ? `${nice / 1000} km` : `${nice} m`;
+            document.getElementById('webview-scalebar-bar').style.width = `${barPx}px`;
+
+            // Échelle équivalente de l'affichage (96 DPI de référence)
+            const denominator = Math.round(mPerPx * PX_PER_CM * 100);
+            document.getElementById('webview-scale-denominator').textContent =
+                `Échelle écran ≈ 1:${denominator.toLocaleString('fr-FR')}`;
+        }
+
+        // ========== INTERACTIONS ==========
+
+        panByPixels(dxPx, dyPx) {
+            const { widthPx, heightPx } = this.getMapAreaSize();
+            const mPerPxX = (this.bbox.xmax - this.bbox.xmin) / widthPx;
+            const mPerPxY = (this.bbox.ymax - this.bbox.ymin) / heightPx;
+            this.bbox = this.clampBox({
+                xmin: this.bbox.xmin - dxPx * mPerPxX,
+                xmax: this.bbox.xmax - dxPx * mPerPxX,
+                ymin: this.bbox.ymin + dyPx * mPerPxY,
+                ymax: this.bbox.ymax + dyPx * mPerPxY
+            });
+            this.render();
+        }
+
+        // Niveau Walonmap le plus proche de la vue actuelle
+        getZoomIndex() {
+            const { widthPx } = this.getMapAreaSize();
+            const res = (this.bbox.xmax - this.bbox.xmin) / widthPx;
+            let best = 0, bestDiff = Infinity;
+            ZOOM_LEVELS.forEach((level, i) => {
+                const d = Math.abs(level.resolution - res);
+                if (d < bestDiff) { bestDiff = d; best = i; }
+            });
+            return best;
+        }
+
+        // Zoom vers un niveau Walonmap exact, ancré sur un point de l'écran (ou le centre)
+        zoomToLevel(index, px = null, py = null) {
+            const { widthPx, heightPx } = this.getMapAreaSize();
+
+            // Ne pas descendre sous la plus large vue affichable dans les limites Lambert 72
+            while (index < ZOOM_LEVELS.length - 1 && ZOOM_LEVELS[index].resolution * widthPx > MAX_WIDTH_M) {
+                index++;
+            }
+            index = Math.max(0, Math.min(ZOOM_LEVELS.length - 1, index));
+
+            this.applyBasemapAutoSwitch(index);
+
+            const cx = px === null ? widthPx / 2 : px;
+            const cy = py === null ? heightPx / 2 : py;
+            const mPerPxX = (this.bbox.xmax - this.bbox.xmin) / widthPx;
+            const mPerPxY = (this.bbox.ymax - this.bbox.ymin) / heightPx;
+
+            // Point de la carte restant sous le point d'ancrage
+            const ax = this.bbox.xmin + cx * mPerPxX;
+            const ay = this.bbox.ymax - cy * mPerPxY;
+            const res = ZOOM_LEVELS[index].resolution;
+
+            this.bbox = this.clampBox({
+                xmin: ax - cx * res,
+                xmax: ax + (widthPx - cx) * res,
+                ymin: ay - (heightPx - cy) * res,
+                ymax: ay + cy * res
+            });
+            this.scheduleRender();
+        }
+
+        // Bascule auto du fond : IGN -> Fond léger dès 1:10 000 (le fond IGN n'est
+        // plus assez détaillé), retour à l'IGN en dézoomant tant que la bascule
+        // n'a pas été contredite par un choix manuel. À chaque passage, le PICC
+        // suit (affiché sur le fond léger, masqué sur l'IGN) sauf si l'utilisateur
+        // a déjà exprimé son propre choix.
+        applyBasemapAutoSwitch(index) {
+            if (this.activeBasemap === 'ign' && index >= IGN_TO_LEGER_INDEX) {
+                this.activeBasemap = 'leger';
+                this.autoLeger = true;
+                this.syncBasemapSelect();
+                if (!this.piccManual) this.setPiccVisible(true);
+            } else if (this.activeBasemap === 'leger' && this.autoLeger && index < IGN_TO_LEGER_INDEX) {
+                this.activeBasemap = 'ign';
+                this.autoLeger = false;
+                this.syncBasemapSelect();
+                if (!this.piccManual) this.setPiccVisible(false);
+            }
+        }
+
+        syncBasemapSelect() {
+            const select = document.getElementById('webview-basemap-select');
+            if (select) select.value = this.activeBasemap;
+        }
+
+        // ========== RECHERCHE D'ADRESSE ==========
+
+        async runSearch(query) {
+            const seq = ++this.searchSeq;
+            try {
+                const url = `${GEOCODE_API}?${new URLSearchParams({ address: query, geom: 'true' })}`;
+                const resp = await fetch(url);
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const data = await resp.json();
+                if (seq !== this.searchSeq) return;
+                const candidates = (data.candidates || [])
+                    .filter(c => c.geotag && c.geotag.geometry && Array.isArray(c.geotag.geometry.coordinates))
+                    .slice(0, 8);
+                this.showSearchResults(candidates);
+            } catch (e) {
+                console.warn('🌍 [WALONMAP] Recherche impossible:', e);
+                if (seq === this.searchSeq) this.showSearchResults([]);
+            }
+        }
+
+        showSearchResults(candidates) {
+            const box = document.getElementById('webview-search-results');
+            box.innerHTML = '';
+            if (!candidates.length) {
+                box.innerHTML = '<div class="webview-search-empty">Aucun résultat</div>';
+            } else {
+                candidates.forEach(c => {
+                    const item = document.createElement('div');
+                    item.className = 'webview-search-item';
+                    item.textContent = c.geotag.name;
+                    item.addEventListener('click', () => {
+                        this.goToCandidate(c);
+                        this.hideSearchResults();
+                    });
+                    box.appendChild(item);
+                });
+            }
+            box.style.display = 'block';
+        }
+
+        hideSearchResults() {
+            const box = document.getElementById('webview-search-results');
+            if (box) box.style.display = 'none';
+        }
+
+        // Centrage sur une adresse choisie : vue fixe au 1:1000, fond léger et
+        // PICC affichés (thème Voirie décoché par défaut). Mêmes réglages que
+        // la bascule automatique du zoom mais forcés même après un choix manuel ;
+        // les drapeaux "auto" sont réarmés pour que le dézoomage suivant
+        // redevienne IGN seul (PICC masqué).
+        goToCandidate(candidate) {
+            const [x, y] = candidate.geotag.geometry.coordinates;
+            if (![x, y].every(Number.isFinite)) return;
+
+            // Signal pour le mode guidé (modules/guide.js) : adresse choisie
+            document.dispatchEvent(new CustomEvent('walonmap-address-selected'));
+
+            const { widthPx, heightPx } = this.getMapAreaSize();
+            this.bbox = this.aspectAdjustedBox(
+                x, y, ZOOM_LEVELS[ADDRESS_ZOOM_INDEX].resolution * widthPx, widthPx, heightPx
+            );
+            this.activeBasemap = 'leger';
+            this.autoLeger = true;
+            this.syncBasemapSelect();
+            // Sélection PICC vide : tout recocher pour un affichage complet
+            if (!this.piccLeaves || !this.piccLeaves.size) {
+                document.querySelectorAll(
+                    '#webview-picc-menu .webview-picc-theme, #webview-picc-menu .webview-picc-leaf'
+                ).forEach(cb => { cb.checked = true; cb.indeterminate = false; });
+                this.piccLeaves = new Set(PICC_ALL_LEAVES);
+            }
+            this.setPiccThemeChecked(PICC_VOIRIE_ID, false); // Voirie décochée par défaut
+            this.piccManual = false;
+            this.setPiccVisible(true); // case + superposition + rendu
+        }
+
+        // ========== LIGNE DE BASE (export tourné) ==========
+
+        // Conversion coords client (pointer event) -> monde (Lambert 72).
+        // Pendant un tracé de ligne de base, viser l'image AFFICHÉE : après un
+        // zoom ou un déplacement, this.bbox est déjà la vue cible alors que
+        // l'image rendue (currentImage) montre encore l'ancienne le temps du
+        // chargement — un clic converti via this.bbox poserait le point à
+        // côté de l'élément visé, et la ligne de base de la preview serait
+        // décalée d'autant.
+        clientToWorld(clientX, clientY) {
+            const rect = document.getElementById('webview-map-area').getBoundingClientRect();
+            const { widthPx, heightPx } = this.getMapAreaSize();
+            const view = (this.baseline.phase === 'draw' && this.currentImage && this.currentImage.bbox)
+                ? this.currentImage.bbox : this.bbox;
+            return {
+                x: view.xmin + (clientX - rect.left) / widthPx * (view.xmax - view.xmin),
+                y: view.ymax - (clientY - rect.top) / heightPx * (view.ymax - view.ymin)
+            };
+        }
+
+        // Conversion monde -> px locaux de la zone carte (= canvas de tracé).
+        // Même repère que clientToWorld : l'image AFFICHÉE pendant un tracé.
+        worldToLocal(p) {
+            const { widthPx, heightPx } = this.getMapAreaSize();
+            const view = (this.baseline.phase === 'draw' && this.currentImage && this.currentImage.bbox)
+                ? this.currentImage.bbox : this.bbox;
+            return {
+                x: (p.x - view.xmin) / (view.xmax - view.xmin) * widthPx,
+                y: (view.ymax - p.y) / (view.ymax - view.ymin) * heightPx
+            };
+        }
+
+        // Bandeau de proposition du tracé (bouton "Utiliser comme fond")
+        proposeBaseline() {
+            if (!this.currentImage) {
+                alert("Aucune carte affichée à importer. Attendez la fin du chargement.");
+                return;
+            }
+            this.baseline = { phase: 'prompt', a: null, b: null };
+            this.baselineCursor = null;
+            this.tracedBaseline = null; // un nouvel import repart sans ligne tracée
+            document.getElementById('webview-baseline-msg').textContent =
+                "Voulez-vous tracer une ligne de base (façade, bord de voirie…) ? Le plan sera tourné pour la rendre horizontale.";
+            document.getElementById('btn-webview-baseline-trace').style.display = '';
+            document.getElementById('btn-webview-baseline-skip').style.display = '';
+            document.getElementById('btn-webview-baseline-cancel').style.display = 'none';
+            document.getElementById('webview-baseline-bar').style.display = 'flex';
+        }
+
+        startBaselineDraw() {
+            this.baseline.phase = 'draw';
+            this.baseline.a = null;
+            this.baseline.b = null;
+            this.baselineCursor = null;
+            document.getElementById('webview-baseline-msg').textContent =
+                'Cliquez le premier point de la ligne de base…';
+            document.getElementById('btn-webview-baseline-trace').style.display = 'none';
+            document.getElementById('btn-webview-baseline-skip').style.display = 'none';
+            document.getElementById('btn-webview-baseline-cancel').style.display = '';
+            document.getElementById('webview-map-area').classList.add('drawing-baseline');
+            this.drawBaselineOverlay();
+        }
+
+        cancelBaseline() {
+            this.baseline = { phase: 'idle', a: null, b: null };
+            this.baselineCursor = null;
+            document.getElementById('webview-baseline-bar').style.display = 'none';
+            document.getElementById('webview-map-area').classList.remove('drawing-baseline');
+            const canvas = document.getElementById('webview-baseline-canvas');
+            canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+        }
+
+        addBaselinePoint(clientX, clientY) {
+            const world = this.clientToWorld(clientX, clientY);
+            if (!this.baseline.a) {
+                this.baseline.a = world;
+                document.getElementById('webview-baseline-msg').textContent =
+                    'Cliquez le deuxième point de la ligne de base (Échap pour annuler).';
+            } else {
+                // Points trop proches : angle instable, clic ignoré
+                const area = document.getElementById('webview-map-area');
+                const a = this.worldToLocal(this.baseline.a);
+                const rect = area.getBoundingClientRect();
+                if (Math.hypot(clientX - rect.left - a.x, clientY - rect.top - a.y) < 4) return;
+                this.baseline.b = world;
+                // Mémoriser la ligne tracée (coords monde) : l'import la
+                // reproduira comme ligne de base de l'éditeur
+                this.tracedBaseline = { a: { ...this.baseline.a }, b: { ...world } };
+                const rotation = this.baselineRotation();
+                this.cancelBaseline();
+                this.openPreview(rotation);
+                return;
+            }
+            this.drawBaselineOverlay();
+        }
+
+        // Orientation d'export rendant la ligne de base horizontale : l'angle
+        // BRUT du tracé (A -> B). L'ancienne règle qui choisissait entre α et
+        // α+180° pour placer le tracé dans la partie inférieure du cadre est
+        // abandonnée : la ligne étant désormais visible dans la preview, c'est
+        // l'utilisateur qui choisit son orientation avec « Pivoter 180° ».
+        baselineRotation() {
+            const { a, b } = this.baseline;
+            return Math.atan2(b.y - a.y, b.x - a.x);
+        }
+
+        // Tracé par-dessus la carte : points cliqués + aperçu jusqu'au curseur
+        drawBaselineOverlay() {
+            if (this.baseline.phase !== 'draw') return;
+            const canvas = document.getElementById('webview-baseline-canvas');
+            const area = document.getElementById('webview-map-area');
+            const w = area.clientWidth, h = area.clientHeight;
+            if (!w || !h) return;
+            if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, w, h);
+            const rect = area.getBoundingClientRect();
+            const p1 = this.baseline.a ? this.worldToLocal(this.baseline.a) : null;
+            const p2 = this.baseline.b ? this.worldToLocal(this.baseline.b) :
+                (this.baselineCursor ? { x: this.baselineCursor.x - rect.left, y: this.baselineCursor.y - rect.top } : null);
+            ctx.strokeStyle = '#ffb000';
+            if (p1 && p2) {
+                ctx.lineWidth = 3;
+                ctx.setLineDash([9, 6]);
+                ctx.beginPath();
+                ctx.moveTo(p1.x, p1.y);
+                ctx.lineTo(p2.x, p2.y);
+                ctx.stroke();
+                ctx.setLineDash([]);
+            }
+            for (const p of [p1, this.baseline.b ? p2 : null]) {
+                if (!p) continue;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, 5, 0, 2 * Math.PI);
+                ctx.fillStyle = '#ffb000';
+                ctx.fill();
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = '#fff';
+                ctx.stroke();
+            }
+        }
+
+        // Géométrie d'un export tourné de `rotation` rad (convention canvas)
+        // à partir de la vue rect ({widthPx, heightPx, bbox}) : dimensions du
+        // canvas cible (boîte englobante du rectangle tourné) et bbox monde
+        // correspondante, autour du même centre. La rotation canvas (horaire
+        // à l'écran, y vers le bas) correspond dans le plan Lambert 72 (y vers
+        // le haut) à : X' = cx + dX·cos(a) + dY·sin(a) ; Y' = cy − dX·sin(a) + dY·cos(a)
+        rotationGeometry(rect, rotation) {
+            const cos = Math.cos(rotation), sin = Math.sin(rotation);
+            const outW = Math.max(2, Math.round(rect.widthPx * Math.abs(cos) + rect.heightPx * Math.abs(sin)));
+            const outH = Math.max(2, Math.round(rect.widthPx * Math.abs(sin) + rect.heightPx * Math.abs(cos)));
+            const cx = (rect.bbox.xmin + rect.bbox.xmax) / 2;
+            const cy = (rect.bbox.ymin + rect.bbox.ymax) / 2;
+            const hw = (rect.bbox.xmax - rect.bbox.xmin) / 2;
+            const hh = (rect.bbox.ymax - rect.bbox.ymin) / 2;
+            const xs = [], ys = [];
+            for (const [dx, dy] of [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]]) {
+                xs.push(cx + dx * cos + dy * sin);
+                ys.push(cy - dx * sin + dy * cos);
+            }
+            return {
+                outW, outH,
+                bbox: { xmin: Math.min(...xs), xmax: Math.max(...xs), ymin: Math.min(...ys), ymax: Math.max(...ys) }
+            };
+        }
+
+        // ========== IMPORT COMME IMAGE DE FOND ==========
+
+        // Canvas d'export tourné + contexte positionné (centre nouveau ->
+        // rotation -> centre d'origine) pour dessiner dans les coordonnées px
+        // de la vue droite
+        rotatedExportCanvas(rect, rotation) {
+            const geo = this.rotationGeometry(rect, rotation);
+            const canvas = document.createElement('canvas');
+            canvas.width = geo.outW;
+            canvas.height = geo.outH;
+            const ctx = canvas.getContext('2d');
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.translate(geo.outW / 2, geo.outH / 2);
+            if (rotation) ctx.rotate(rotation);
+            ctx.translate(-rect.widthPx / 2, -rect.heightPx / 2);
+            return { canvas, ctx, geo };
+        }
+
+        // Variante aux dimensions EXACTES du rect (pas son AABB comme
+        // rotatedExportCanvas), même transform centre -> rotation -> centre :
+        // le contenu coïncide alors pixel à pixel avec le recadrage central
+        // d'un canvas tourné plus grand (l'aperçu). Sert à l'import (fond,
+        // PICC) et à la transformation de l'orthophoto, tous aux dimensions
+        // du cadre.
+        frameRotatedCanvas(rect, rotation) {
+            const canvas = document.createElement('canvas');
+            canvas.width = rect.widthPx;
+            canvas.height = rect.heightPx;
+            const ctx = canvas.getContext('2d');
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.translate(rect.widthPx / 2, rect.heightPx / 2);
+            if (rotation) ctx.rotate(rotation);
+            ctx.translate(-rect.widthPx / 2, -rect.heightPx / 2);
+            return { canvas, ctx };
+        }
+
+        // Rectangle source droit (nord en haut) couvrant TOUT ce qu'affiche le
+        // canvas tourné : c'est l'AABB du canvas ramené dans le repère non
+        // tourné (inverse de la rotation d'affichage appliquée à chaque coin).
+        // Chaque pixel du canvas — angles compris — correspond à un point monde
+        // de cette bbox : rendue fraîchement à la même résolution puis dessinée
+        // tournée, elle supprime les coins transparents de l'export.
+        fillSourceRect(rect, rotation) {
+            const mPerPxX = (rect.bbox.xmax - rect.bbox.xmin) / rect.widthPx;
+            const mPerPxY = (rect.bbox.ymax - rect.bbox.ymin) / rect.heightPx;
+            const cos = Math.cos(rotation), sin = Math.sin(rotation);
+            // Dimensions px du canvas tourné (AABB de la vue)
+            const cW = rect.widthPx * Math.abs(cos) + rect.heightPx * Math.abs(sin);
+            const cH = rect.widthPx * Math.abs(sin) + rect.heightPx * Math.abs(cos);
+            const cx = (rect.bbox.xmin + rect.bbox.xmax) / 2;
+            const cy = (rect.bbox.ymin + rect.bbox.ymax) / 2;
+            let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+            for (const [du, dv] of [[-cW / 2, -cH / 2], [cW / 2, -cH / 2], [cW / 2, cH / 2], [-cW / 2, cH / 2]]) {
+                // Coin canvas -> monde : inverse de (Δu,Δv) = (ΔX·cos+ΔY·sin, ΔX·sin−ΔY·cos)/m
+                const dx = du * mPerPxX, dy = dv * mPerPxY;
+                const x = dx * cos + dy * sin, y = dx * sin - dy * cos;
+                xmin = Math.min(xmin, x); xmax = Math.max(xmax, x);
+                ymin = Math.min(ymin, y); ymax = Math.max(ymax, y);
+            }
+            const bbox = { xmin: cx + xmin, xmax: cx + xmax, ymin: cy + ymin, ymax: cy + ymax };
+            return {
+                bbox,
+                widthPx: Math.max(2, Math.round((bbox.xmax - bbox.xmin) / mPerPxX)),
+                heightPx: Math.max(2, Math.round((bbox.ymax - bbox.ymin) / mPerPxY)),
+                // Placement de l'image source dans les coordonnées px de la vue
+                offsetX: (bbox.xmin - rect.bbox.xmin) / mPerPxX,
+                offsetY: (rect.bbox.ymax - bbox.ymax) / mPerPxY,
+                width: (bbox.xmax - bbox.xmin) / mPerPxX,
+                height: (bbox.ymax - bbox.ymin) / mPerPxY
+            };
+        }
+
+        // ========== PREVIEW D'IMPORT ==========
+        //
+        // Ouverte par "Utiliser comme fond" (avec ou sans rotation de ligne de
+        // base) : la vue réorientée est rendue FRAÎCHEMENT à l'échelle finale
+        // choisie (mPerPx = S / (100·PX_PER_CM), 96 DPI), dans un cadre aux
+        // dimensions exactes de la zone d'affichage de l'éditeur
+        // (#canvas-container). L'utilisateur glisse l'image pour cadrer la
+        // zone, puis valide : l'éditeur reçoit une image calibrée (largeur
+        // monde = frameW·mPerPx -> échelle exacte, zoom d'affichage 1) et crée
+        // directement le calque de dessin — les étapes "Orienter le plan" et
+        // "Définir la zone" du workflow classique sont sautées.
+
+        openPreview(rotation = 0) {
+            if (!this.currentImage) {
+                alert("Aucune carte affichée à importer. Attendez la fin du chargement.");
+                return;
+            }
+            // Cadre = zone d'affichage de l'éditeur. L'overlay est en position
+            // fixed : le conteneur de l'éditeur reste mesurable dessous.
+            const container = document.getElementById('canvas-container');
+            const frameW = container ? container.clientWidth : 0;
+            const frameH = container ? container.clientHeight : 0;
+            if (frameW < 200 || frameH < 200) {
+                alert("Impossible de mesurer la zone d'affichage de l'éditeur.");
+                return;
+            }
+            // Échelle finale : dernier choix validé, sinon le défaut
+            let scale = PREVIEW_DEFAULT_SCALE;
+            try {
+                const saved = parseInt(localStorage.getItem(PREVIEW_SCALE_STORAGE), 10);
+                if (PREVIEW_SCALES.includes(saved)) scale = saved;
+            } catch (e) { /* stockage indisponible : défaut */ }
+
+            this.preview = {
+                rotation,
+                scaleDenominator: scale,
+                frameW, frameH,
+                // Centre initial = ce que l'utilisateur voyait en traçant :
+                // l'image AFFICHÉE (currentImage.bbox). this.bbox peut déjà être
+                // la vue cible d'un rendu en vol (zoom/déplacement juste avant le
+                // tracé) — l'ouvrir sur la cible déplacerait la ligne par
+                // rapport aux points visés à l'écran.
+                center: (() => {
+                    const view = (this.currentImage && this.currentImage.bbox)
+                        ? this.currentImage.bbox : this.bbox;
+                    return {
+                        x: (view.xmin + view.xmax) / 2,
+                        y: (view.ymin + view.ymax) / 2
+                    };
+                })(),
+                offset: { x: 0, y: 0 },   // glisser courant (px écran)
+                maxOffset: { x: 0, y: 0 },
+                displayScale: 0,
+                imgSize: null,
+                display: null,            // géométrie de l'aperçu AFFICHÉ (pour le recentrage)
+                seq: 0,                   // garde anti-obsolescence (indépendant de fetchSeq)
+                urls: [],                 // objectURL affichées (à révoquer)
+                busy: false,              // import en cours
+                imgLoaded: false,
+                drag: null
+            };
+            document.querySelectorAll('.webview-scale-btn').forEach(b => {
+                b.classList.toggle('active', parseInt(b.dataset.scale, 10) === scale);
+            });
+            document.getElementById('btn-webview-preview-import').disabled = true;
+            // Bascule 180° réservée à la vue réorientée (ligne de base tracée) :
+            // baselineRotation choisit une des deux orientations possibles, ce
+            // bouton propose l'autre
+            document.getElementById('btn-webview-preview-flip').style.display =
+                this.tracedBaseline ? '' : 'none';
+            document.getElementById('webview-preview-status').style.display = 'none';
+            const fondEl = document.getElementById('webview-preview-fond');
+            const piccEl = document.getElementById('webview-preview-picc');
+            fondEl.removeAttribute('src');
+            piccEl.removeAttribute('src');
+            fondEl.style.display = 'none';
+            piccEl.style.display = 'none';
+            document.getElementById('webview-preview-ligne').style.display = 'none';
+            document.getElementById('webview-preview').style.display = 'flex';
+            this.applyPreviewLayout();
+            this.renderPreview();
+        }
+
+        // Ferme la preview et rend la main à la visionneuse (état intact :
+        // baseline déjà annulée, currentImage et pile affichée conservés)
+        closePreview() {
+            if (!this.preview) return;
+            this.preview = null; // invalide aussi les rendus en vol (gardes de séquence)
+            document.getElementById('webview-preview').style.display = 'none';
+            document.getElementById('webview-preview-loading').style.display = 'none';
+            document.getElementById('webview-preview-status').style.display = 'none';
+            document.getElementById('webview-preview-fond').removeAttribute('src');
+            document.getElementById('webview-preview-picc').removeAttribute('src');
+            document.getElementById('webview-preview-ligne').style.display = 'none';
+        }
+
+        revokePreviewUrls() {
+            if (!this.preview) return;
+            this.preview.urls.forEach(u => URL.revokeObjectURL(u));
+            this.preview.urls = [];
+        }
+
+        previewAlive(pv, seq) {
+            return this.preview === pv && pv.seq === seq;
+        }
+
+        // Rend l'aperçu : rendu frais du fond (+ PICC) sur une bbox couvrant 2x
+        // le cadre, tourné de l'angle de la ligne de base, à la résolution de
+        // l'échelle finale choisie. Un rendu obsolète (glisser recentré, changement
+        // d'échelle, fermeture) est ignoré à l'application (garde previewAlive).
+        async renderPreview() {
+            const pv = this.preview;
+            if (!pv) return;
+            const seq = ++pv.seq;
+            const loading = document.getElementById('webview-preview-loading');
+            loading.style.display = 'flex';
+
+            const mPerPx = pv.scaleDenominator / (100 * PX_PER_CM);
+            // Cadre : rect monde NON tourné (pixels carrés) centré sur le centre.
+            // Pas de clampBox : il décalerait le centre (le service renvoie du
+            // vide hors emprise de données, ce qui est inoffensif ici).
+            const frameRect = {
+                widthPx: pv.frameW,
+                heightPx: pv.frameH,
+                bbox: {
+                    xmin: pv.center.x - (pv.frameW * mPerPx) / 2,
+                    xmax: pv.center.x + (pv.frameW * mPerPx) / 2,
+                    ymin: pv.center.y - (pv.frameH * mPerPx) / 2,
+                    ymax: pv.center.y + (pv.frameH * mPerPx) / 2
+                }
+            };
+            // Réserve de panoramique : l'image couvre 2x le cadre (comme la
+            // fullBbox de la visionneuse)
+            const inflW = pv.frameW * (1 + 2 * PREVIEW_INFLATE);
+            const inflH = pv.frameH * (1 + 2 * PREVIEW_INFLATE);
+            const inflatedRect = {
+                widthPx: inflW,
+                heightPx: inflH,
+                bbox: {
+                    xmin: pv.center.x - (inflW * mPerPx) / 2,
+                    xmax: pv.center.x + (inflW * mPerPx) / 2,
+                    ymin: pv.center.y - (inflH * mPerPx) / 2,
+                    ymax: pv.center.y + (inflH * mPerPx) / 2
+                }
+            };
+            const source = this.fillSourceRect(inflatedRect, pv.rotation);
+            // Taille servie plafonnée à 4096 px comme les rendus de la
+            // visionneuse (aperçu seul : l'import refait un rendu exact).
+            // Plafonnement PROPORTIONNEL (même facteur largeur/hauteur) :
+            // réduire chaque côté indépendamment déformerait l'image demandée
+            // (pixels non carrés) et décalerait le contenu plaqué
+            const capF = Math.min(1, 4096 / Math.max(source.widthPx, source.heightPx));
+            source.fetchedW = Math.max(2, Math.floor(source.widthPx * capF));
+            source.fetchedH = Math.max(2, Math.floor(source.heightPx * capF));
+
+            const basemap = this.getActiveLayers().find(l => l.isBasemap);
+            const wantPicc = this.piccLeaves && this.piccLeaves.size > 0;
+
+            try {
+                const [fondUrl, piccUrl] = await Promise.all([
+                    basemap.def.wmts
+                        ? this.renderIgnLayer(source.bbox, source.fetchedW, source.fetchedH)
+                        : this.fetchExportImage(basemap, source.bbox, source.fetchedW, source.fetchedH),
+                    wantPicc
+                        ? this.fetchReprojectedLb08({ id: 'ovl:picc', def: OVERLAYS.picc },
+                            source.bbox, source.fetchedW, source.fetchedH)
+                            .catch(e => {
+                                console.warn('🌍 [WALONMAP] PICC indisponible pour la preview:', e);
+                                return null;
+                            })
+                        : Promise.resolve(null)
+                ]);
+                if (!this.previewAlive(pv, seq)) return;
+
+                // Canvas d'affichage tourné (dimensions = AABB du rect gonflé) ;
+                // le cadre correspond à sa zone centrale. Placement nominal de
+                // l'image source (ses dimensions servies peuvent être brides).
+                const drawRotated = async (url) => {
+                    const { canvas, ctx } = this.rotatedExportCanvas(inflatedRect, pv.rotation);
+                    ctx.drawImage(await this.loadImg(url), source.offsetX, source.offsetY, source.width, source.height);
+                    return canvas;
+                };
+                const fondCanvas = await drawRotated(fondUrl);
+                if (!this.previewAlive(pv, seq)) return;
+                const piccCanvas = piccUrl ? await drawRotated(piccUrl) : null;
+                if (!this.previewAlive(pv, seq)) return;
+
+                // Ligne de base tracée : coordonnées px DANS le canvas
+                // d'affichage tourné (AABB du rect gonflé), conservées pour les
+                // harnais de test — SANS affichage : depuis la v3.10 la preview
+                // montre le fond seul (la ligne n'apparaît qu'une fois
+                // importée, dessinée par l'éditeur sur le calque dessin).
+                pv.baselinePx = null;
+                if (this.tracedBaseline) {
+                    const geo = this.rotationGeometry(inflatedRect, pv.rotation);
+                    pv.baselinePx = {
+                        w: geo.outW, h: geo.outH,
+                        p1: this.worldToCanvasPx(this.tracedBaseline.a, inflatedRect, pv.rotation, mPerPx, geo.outW, geo.outH),
+                        p2: this.worldToCanvasPx(this.tracedBaseline.b, inflatedRect, pv.rotation, mPerPx, geo.outW, geo.outH)
+                    };
+                }
+
+                // Publier : révoquer les objectURL précédentes, puis les nouvelles
+                this.revokePreviewUrls();
+                const fondObjUrl = await this.canvasToUrl(fondCanvas);
+                if (!this.previewAlive(pv, seq)) { URL.revokeObjectURL(fondObjUrl); return; }
+                pv.urls.push(fondObjUrl);
+                const fondEl = document.getElementById('webview-preview-fond');
+                fondEl.src = fondObjUrl;
+                fondEl.style.display = '';
+                // Le décodage de l'image est asynchrone : imgSize dépend de
+                // naturalWidth, connu seulement à ce moment — réappliquer le
+                // layout au chargement (la ligne est gravée dans l'image, elle
+                // suit mécaniquement)
+                fondEl.onload = () => {
+                    if (this.preview !== pv) return;
+                    this.applyPreviewLayout();
+                };
+                const piccEl = document.getElementById('webview-preview-picc');
+                if (piccCanvas) {
+                    const piccObjUrl = await this.canvasToUrl(piccCanvas);
+                    if (!this.previewAlive(pv, seq)) { URL.revokeObjectURL(piccObjUrl); return; }
+                    pv.urls.push(piccObjUrl);
+                    piccEl.src = piccObjUrl;
+                    piccEl.style.display = '';
+                } else {
+                    piccEl.removeAttribute('src');
+                    piccEl.style.display = 'none';
+                }
+
+                pv.imgLoaded = true;
+                pv.display = { frameRect, mPerPx }; // géométrie cohérente avec l'image affichée
+                document.getElementById('btn-webview-preview-import').disabled = false;
+                document.getElementById('webview-preview-status').style.display = 'none';
+                this.applyPreviewLayout();
+                // Dimensions réelles de la zone qui sera importée
+                const fmt = v => v.toLocaleString('fr-FR', { maximumFractionDigits: 1 });
+                document.getElementById('webview-preview-dims').textContent =
+                    `Zone à importer : ${fmt(pv.frameW * mPerPx)} m × ${fmt(pv.frameH * mPerPx)} m (1:${pv.scaleDenominator})`;
+            } catch (e) {
+                console.error("🌍 [WALONMAP] Erreur de préparation de l'aperçu:", e);
+                if (this.previewAlive(pv, seq)) {
+                    // Pas de repli sur la pile affichée : elle est à la résolution
+                    // de la visionneuse, pas à celle de l'échelle finale demandée
+                    const status = document.getElementById('webview-preview-status');
+                    status.textContent = "Impossible de charger l'aperçu. Vérifiez votre connexion internet, puis déplacez l'image ou changez d'échelle pour réessayer.";
+                    status.style.display = 'block';
+                    document.getElementById('btn-webview-preview-import').disabled = true;
+                }
+            } finally {
+                if (this.previewAlive(pv, seq)) {
+                    loading.style.display = 'none';
+                }
+            }
+        }
+
+        // Dimensionne le cadre et les images d'après la stage affichée ;
+        // appelé à l'ouverture, après chaque rendu et au redimensionnement
+        applyPreviewLayout() {
+            const pv = this.preview;
+            if (!pv) return;
+            const stage = document.getElementById('webview-preview-stage');
+            const stageW = stage.clientWidth, stageH = stage.clientHeight;
+            if (!stageW || !stageH) return;
+            // Marge de 24 px de chaque côté autour du cadre
+            pv.displayScale = Math.min((stageW - 48) / pv.frameW, (stageH - 48) / pv.frameH);
+            const frameW = pv.frameW * pv.displayScale;
+            const frameH = pv.frameH * pv.displayScale;
+            const frame = document.getElementById('webview-preview-frame');
+            frame.style.width = `${frameW}px`;
+            frame.style.height = `${frameH}px`;
+            frame.style.left = `${(stageW - frameW) / 2}px`;
+            frame.style.top = `${(stageH - frameH) / 2}px`;
+
+            const fondEl = document.getElementById('webview-preview-fond');
+            if (!fondEl.naturalWidth) return; // images pas encore rendues
+            pv.imgSize = {
+                w: fondEl.naturalWidth * pv.displayScale,
+                h: fondEl.naturalHeight * pv.displayScale
+            };
+            // Limites du glisser : l'image doit toujours couvrir le cadre
+            pv.maxOffset = {
+                x: Math.max(0, (pv.imgSize.w - frameW) / 2),
+                y: Math.max(0, (pv.imgSize.h - frameH) / 2)
+            };
+            pv.offset.x = Math.min(pv.maxOffset.x, Math.max(-pv.maxOffset.x, pv.offset.x));
+            pv.offset.y = Math.min(pv.maxOffset.y, Math.max(-pv.maxOffset.y, pv.offset.y));
+            this.positionPreviewImages();
+        }
+
+        positionPreviewImages() {
+            const pv = this.preview;
+            if (!pv || !pv.imgSize) return;
+            const stage = document.getElementById('webview-preview-stage');
+            const cx = stage.clientWidth / 2 + pv.offset.x;
+            const cy = stage.clientHeight / 2 + pv.offset.y;
+            for (const id of ['webview-preview-fond', 'webview-preview-picc']) {
+                const el = document.getElementById(id);
+                el.style.left = `${cx - pv.imgSize.w / 2}px`;
+                el.style.top = `${cy - pv.imgSize.h / 2}px`;
+                el.style.width = `${pv.imgSize.w}px`;
+                el.style.height = `${pv.imgSize.h}px`;
+            }
+            this.positionPreviewLigne();
+        }
+
+        // Superpose la ligne de base tracée à l'image affichée : l'utilisateur
+        // voit exactement où se trouve la ligne pendant le cadrage (elle était
+        // invisible depuis la v3.10, d'où des cadrages à l'aveugle). Les px
+        // canvas (pv.baselinePx, recalculés à chaque rendu) sont convertis en
+        // fractions de l'image affichée — la ligne suit glisser, échelle et
+        // redimensionnement.
+        positionPreviewLigne() {
+            const pv = this.preview;
+            const ligne = document.getElementById('webview-preview-ligne');
+            if (!ligne) return;
+            if (!pv || !pv.imgSize || !pv.baselinePx || !pv.imgLoaded) {
+                ligne.style.display = 'none';
+                return;
+            }
+            const bp = pv.baselinePx;
+            this.applyPreviewLigne(ligne, bp.p1.x / bp.w, bp.p2.x / bp.w, bp.p1.y / bp.h);
+            // Diagnostic (position de la ligne dans la preview)
+            const sig = `${bp.w}x${bp.h}|${bp.p1.x.toFixed(0)},${bp.p1.y.toFixed(0)}|${ligne.style.top}|${ligne.style.left}|${ligne.style.width}`;
+            if (sig !== this._ligneSig) {
+                this._ligneSig = sig;
+                console.log('🌍 [WALONMAP] Ligne preview :', JSON.stringify({
+                    bp: { w: bp.w, h: bp.h, p1: { x: +bp.p1.x.toFixed(1), y: +bp.p1.y.toFixed(1) } },
+                    img: { w: +pv.imgSize.w.toFixed(1), h: +pv.imgSize.h.toFixed(1) },
+                    off: { x: +pv.offset.x.toFixed(0), y: +pv.offset.y.toFixed(0) },
+                    ds: +pv.displayScale.toFixed(4),
+                    style: { top: ligne.style.top, left: ligne.style.left, width: ligne.style.width }
+                }));
+            }
+        }
+
+        // Applique la position de la ligne (fractions de l'image affichée)
+        applyPreviewLigne(ligne, fx1, fx2, fy) {
+            const pv = this.preview;
+            if (!pv || !pv.imgSize) return;
+            const stage = document.getElementById('webview-preview-stage');
+            const cx = stage.clientWidth / 2 + pv.offset.x;
+            const cy = stage.clientHeight / 2 + pv.offset.y;
+            const left = cx - pv.imgSize.w / 2 + Math.min(fx1, fx2) * pv.imgSize.w;
+            const width = Math.abs(fx2 - fx1) * pv.imgSize.w;
+            const top = cy - pv.imgSize.h / 2 + fy * pv.imgSize.h;
+            ligne.style.display = '';
+            ligne.style.left = `${left}px`;
+            ligne.style.width = `${width}px`;
+            ligne.style.top = `${top}px`;
+        }
+
+        // --- Glisser de l'image (styles seuls : aucun fetch tant que la réserve
+        // de panoramique suffit, comme applyImageOffset pour la visionneuse) ---
+
+        startPreviewDrag(e) {
+            const pv = this.preview;
+            if (!pv || e.button !== 0) return;
+            e.preventDefault();
+            pv.drag = { x: e.clientX, y: e.clientY, ox: pv.offset.x, oy: pv.offset.y };
+            const stage = document.getElementById('webview-preview-stage');
+            stage.classList.add('dragging');
+            try { stage.setPointerCapture(e.pointerId); } catch (err) { /* la stage reste la cible des pointermove */ }
+        }
+
+        movePreviewDrag(e) {
+            const pv = this.preview;
+            if (!pv || !pv.drag) return;
+            pv.offset.x = Math.min(pv.maxOffset.x, Math.max(-pv.maxOffset.x, pv.drag.ox + e.clientX - pv.drag.x));
+            pv.offset.y = Math.min(pv.maxOffset.y, Math.max(-pv.maxOffset.y, pv.drag.oy + e.clientY - pv.drag.y));
+            this.positionPreviewImages();
+        }
+
+        endPreviewDrag(e) {
+            const pv = this.preview;
+            if (!pv || !pv.drag) return;
+            pv.drag = null;
+            document.getElementById('webview-preview-stage').classList.remove('dragging');
+            // Réserve épuisée (au-delà de 70 % de la marge) : recentrer le rendu
+            if (Math.abs(pv.offset.x) > 0.7 * pv.maxOffset.x ||
+                Math.abs(pv.offset.y) > 0.7 * pv.maxOffset.y) {
+                this.recenterPreview();
+            }
+        }
+
+        // Centre monde (Lambert 72) du contenu actuellement sous le cadre :
+        // part de la géométrie de l'aperçu AFFICHÉ (pv.display, instantané du
+        // dernier rendu) et du glisser courant (pv.offset) pour coïncider avec
+        // ce que voit l'utilisateur. Sert au recentrage comme à l'import.
+        framedCenter() {
+            const pv = this.preview;
+            const { frameRect, mPerPx } = pv.display;
+            const cos = Math.cos(pv.rotation), sin = Math.sin(pv.rotation);
+            const inflW = pv.frameW * (1 + 2 * PREVIEW_INFLATE);
+            const inflH = pv.frameH * (1 + 2 * PREVIEW_INFLATE);
+            // Canvas d'affichage (AABB du rect gonflé tourné, cf. rotatedExportCanvas)
+            // — dimensions ARRONDIES comme rotationGeometry les calcule : le
+            // canvas réel affiché a ces dimensions entières, le centre du cadre
+            // doit s'y rapporter au pixel près
+            const canvasW = Math.round(inflW * Math.abs(cos) + inflH * Math.abs(sin));
+            const canvasH = Math.round(inflW * Math.abs(sin) + inflH * Math.abs(cos));
+            // Centre du cadre en px canvas : centre du canvas décalé du glisser
+            const du = canvasW / 2 - pv.offset.x / pv.displayScale;
+            const dv = canvasH / 2 - pv.offset.y / pv.displayScale;
+            // -> px du rect gonflé (rotation inverse du vecteur au centre du
+            // canvas ; y écran vers le bas) — inverse exact du transform de
+            // rotatedExportCanvas : p = centre + R(α)·((x,y) − centre_gonflé)
+            const rx = du - canvasW / 2, ry = dv - canvasH / 2;
+            const x = inflW / 2 + rx * cos + ry * sin;
+            const y = inflH / 2 - rx * sin + ry * cos;
+            // -> px du cadre (le rect gonflé est centré sur le cadre)
+            const fx = x - (inflW - pv.frameW) / 2;
+            const fy = y - (inflH - pv.frameH) / 2;
+            // -> monde (Lambert 72)
+            return {
+                x: frameRect.bbox.xmin + fx * mPerPx,
+                y: frameRect.bbox.ymax - fy * mPerPx
+            };
+        }
+
+        // Recentre le rendu sur le contenu actuellement sous le cadre, puis
+        // re-rend à la même échelle.
+        recenterPreview() {
+            const pv = this.preview;
+            if (!pv || pv.busy || !pv.display || !pv.displayScale) return;
+            pv.center = this.framedCenter();
+            pv.offset = { x: 0, y: 0 };
+            this.renderPreview();
+        }
+
+        // Choisit l'échelle finale (presets) et re-rend l'aperçu ; mémorisé
+        // pour la prochaine importation
+        setPreviewScale(scale) {
+            const pv = this.preview;
+            if (!pv || pv.busy || !PREVIEW_SCALES.includes(scale) || pv.scaleDenominator === scale) return;
+            pv.scaleDenominator = scale;
+            pv.imgLoaded = false; // l'aperçu affiché n'est plus à la bonne échelle
+            document.getElementById('btn-webview-preview-import').disabled = true;
+            document.querySelectorAll('.webview-scale-btn').forEach(b => {
+                b.classList.toggle('active', parseInt(b.dataset.scale, 10) === scale);
+            });
+            try { localStorage.setItem(PREVIEW_SCALE_STORAGE, String(scale)); } catch (e) { /* ignore */ }
+            this.renderPreview();
+        }
+
+        // Bascule l'orientation de l'aperçu de 180° : après un tracé de ligne
+        // de base, baselineRotation choisit une des deux orientations possibles
+        // (α ou α+180°, tracé placé dans la partie inférieure) ; ce bouton
+        // propose l'autre. Le contenu sous le cadre est conservé : recentrage
+        // d'abord sur ce qu'il encadre (framedCenter), glisser remis à zéro,
+        // puis re-rendu — les dimensions du canvas tourné sont inchangées
+        // (|cos| et |sin| identiques à α+180°), la géométrie du cadre suit
+        // (applyPreviewLayout au chargement de l'image rendue).
+        flipPreviewRotation() {
+            const pv = this.preview;
+            if (!pv || pv.busy || !this.tracedBaseline) return;
+            if (pv.display && pv.displayScale) pv.center = this.framedCenter();
+            pv.offset = { x: 0, y: 0 };
+            pv.rotation = (pv.rotation + Math.PI) % (2 * Math.PI);
+            pv.imgLoaded = false; // l'aperçu affiché ne correspond plus à l'orientation
+            document.getElementById('btn-webview-preview-import').disabled = true;
+            this.renderPreview();
+        }
+
+        // Coordonnées px DANS un canvas rendu tourné d'un point monde : le
+        // rendu étant tourné, repasser par le transform — monde -> px du rect
+        // droit (nord en haut) -> rotation (cf. frameRotatedCanvas et
+        // rotatedExportCanvas). outW/outH = dimensions du canvas cible (celles
+        // du rect si non tourné, son AABB sinon). Sert à la ligne de base
+        // tracée : reproduction côté éditeur et affichage dans la preview.
+        worldToCanvasPx(p, rect, rotation, mPerPx, outW, outH) {
+            const sx = (p.x - rect.bbox.xmin) / mPerPx;
+            const sy = (rect.bbox.ymax - p.y) / mPerPx;
+            const cos = Math.cos(rotation), sin = Math.sin(rotation);
+            const dx = sx - rect.widthPx / 2, dy = sy - rect.heightPx / 2;
+            return {
+                x: outW / 2 + dx * cos - dy * sin,
+                y: outH / 2 + dx * sin + dy * cos
+            };
+        }
+
+        // Variante cadre : canvas aux dimensions EXACTES du rect
+        // (frameRotatedCanvas, l'image exportée vers l'éditeur)
+        worldToFramePx(p, frameRect, rotation, mPerPx) {
+            return this.worldToCanvasPx(p, frameRect, rotation, mPerPx,
+                frameRect.widthPx, frameRect.heightPx);
+        }
+
+        // Validation : rendu EXACT du cadre (sans la réserve d'aperçu, donc en
+        // pratique jamais brides par le plafond 4096), calques fond + PICC
+        // tournés par la même transformation, puis envoi à l'éditeur
+        async importPreview() {
+            const pv = this.preview;
+            if (!pv || !pv.imgLoaded || pv.busy) return;
+            pv.busy = true;
+            const seq = ++pv.seq; // invalide un éventuel rendu d'aperçu en vol
+            const loading = document.getElementById('webview-preview-loading');
+            loading.style.display = 'flex';
+            try {
+                const { rotation } = pv;
+                const mPerPx = pv.scaleDenominator / (100 * PX_PER_CM);
+                // Centre réellement encadré : le glisser éventuel décale
+                // l'image SOUS le cadre sans recentrer le rendu (il n'est
+                // recalculé qu'au-delà de 70 % de la réserve) — l'import doit
+                // couvrir ce que montre le cadre, pas l'ancien centre
+                const center = (pv.display && pv.display.frameRect) ? this.framedCenter() : pv.center;
+                // Diagnostic (bug décalage preview/import) : état au moment
+                // de la validation, à comparer avec ce que montrait le cadre
+                console.log('🌍 [WALONMAP] Import :', JSON.stringify({
+                    echelle: pv.scaleDenominator,
+                    rotationDeg: +(rotation * 180 / Math.PI).toFixed(1),
+                    centreRendu: { x: +pv.center.x.toFixed(2), y: +pv.center.y.toFixed(2) },
+                    centreEncadre: { x: +center.x.toFixed(2), y: +center.y.toFixed(2) },
+                    glisserPx: { x: +pv.offset.x.toFixed(0), y: +pv.offset.y.toFixed(0) },
+                    cadre: { w: pv.frameW, h: pv.frameH },
+                    baseline: this.tracedBaseline ? {
+                        a: { x: +this.tracedBaseline.a.x.toFixed(2), y: +this.tracedBaseline.a.y.toFixed(2) },
+                        b: { x: +this.tracedBaseline.b.x.toFixed(2), y: +this.tracedBaseline.b.y.toFixed(2) }
+                    } : null
+                }));
+                // Rect du cadre (droit, pixels carrés) reconstruit depuis le
+                // centre encadré : toujours cohérent avec center + échelle
+                const frameRect = {
+                    widthPx: pv.frameW,
+                    heightPx: pv.frameH,
+                    bbox: {
+                        xmin: center.x - (pv.frameW * mPerPx) / 2,
+                        xmax: center.x + (pv.frameW * mPerPx) / 2,
+                        ymin: center.y - (pv.frameH * mPerPx) / 2,
+                        ymax: center.y + (pv.frameH * mPerPx) / 2
+                    }
+                };
+                const source = this.fillSourceRect(frameRect, rotation);
+                // Plafonnement PROPORTIONNEL (cf. renderPreview)
+                const capF = Math.min(1, 4096 / Math.max(source.widthPx, source.heightPx));
+                source.fetchedW = Math.max(2, Math.floor(source.widthPx * capF));
+                source.fetchedH = Math.max(2, Math.floor(source.heightPx * capF));
+
+                const basemap = this.getActiveLayers().find(l => l.isBasemap);
+                const fondUrl = basemap.def.wmts
+                    ? await this.renderIgnLayer(source.bbox, source.fetchedW, source.fetchedH)
+                    : await this.fetchExportImage(basemap, source.bbox, source.fetchedW, source.fetchedH);
+                if (!this.previewAlive(pv, seq)) return;
+                const fondImg = await this.loadImg(fondUrl);
+                if (!this.previewAlive(pv, seq)) return;
+                const fond = this.frameRotatedCanvas(frameRect, rotation);
+                fond.ctx.drawImage(fondImg, source.offsetX, source.offsetY, source.width, source.height);
+
+                // bbox = rect droit du cadre : sa largeur monde divisée par la
+                // largeur px de l'image redonne exactement l'échelle choisie —
+                // la calibration de l'éditeur est alors exacte, zoom d'affichage 1
+                const payload = {
+                    dataUrl: fond.canvas.toDataURL('image/png'),
+                    widthPx: pv.frameW,
+                    heightPx: pv.frameH,
+                    bbox: frameRect.bbox,
+                    basemap: this.activeBasemap,
+                    finalScaleDenominator: pv.scaleDenominator,
+                    skipWorkflow: true
+                };
+
+                // Ligne de base tracée dans la visionneuse : coordonnées px
+                // DANS l'image exportée, pour reproduction côté éditeur
+                if (this.tracedBaseline) {
+                    payload.baseline = {
+                        start: this.worldToFramePx(this.tracedBaseline.a, frameRect, rotation, mPerPx),
+                        end: this.worldToFramePx(this.tracedBaseline.b, frameRect, rotation, mPerPx)
+                    };
+                }
+
+                // Calque PICC sur fond transparent (thèmes sélectionnés ;
+                // sélection vide -> pas de calque), tourné comme le fond.
+                // Échec (réseau) -> calque simplement omis.
+                if (this.piccLeaves && this.piccLeaves.size > 0) {
+                    try {
+                        const piccUrl = await this.fetchReprojectedLb08(
+                            { id: 'ovl:picc', def: OVERLAYS.picc }, source.bbox, source.fetchedW, source.fetchedH);
+                        if (!this.previewAlive(pv, seq)) return;
+                        const piccImg = await this.loadImg(piccUrl);
+                        if (!this.previewAlive(pv, seq)) return;
+                        const picc = this.frameRotatedCanvas(frameRect, rotation);
+                        picc.ctx.drawImage(piccImg, source.offsetX, source.offsetY, source.width, source.height);
+                        payload.piccDataUrl = picc.canvas.toDataURL('image/png');
+                    } catch (e) {
+                        console.warn('🌍 [WALONMAP] Calque PICC non chargé:', e);
+                    }
+                }
+
+                if (rotation) {
+                    // L'orthophoto est demandée par l'éditeur sur la bbox source
+                    // (droite, élargie par la rotation) puis reçoit la même
+                    // transformation (orthoTransform) : les calques restent
+                    // superposables, sans partie transparente. Sans rotation :
+                    // pas de transformation, l'ortho est fetchée directement sur
+                    // la bbox du cadre aux dimensions px du cadre.
+                    payload.orthoSource = {
+                        bbox: source.bbox,
+                        widthPx: source.fetchedW,
+                        heightPx: source.fetchedH
+                    };
+                    payload.orthoTransform = (img) => {
+                        const t = this.frameRotatedCanvas(frameRect, rotation);
+                        t.ctx.drawImage(img, source.offsetX, source.offsetY, source.width, source.height);
+                        return t.canvas.toDataURL('image/png');
+                    };
+                }
+
+                this.closePreview();
+                this.hide();
+                this.eventManager.importWalonmapBackground(payload);
+            } catch (e) {
+                console.error("🌍 [WALONMAP] Erreur de préparation de l'image:", e);
+                if (this.previewAlive(pv, seq)) {
+                    const status = document.getElementById('webview-preview-status');
+                    status.textContent = "Erreur lors de la préparation de l'image. Réessayez.";
+                    status.style.display = 'block';
+                }
+            } finally {
+                if (this.previewAlive(pv, seq)) {
+                    pv.busy = false;
+                    loading.style.display = 'none';
+                }
+            }
+        }
+    }
+
+    // Exposer dans le namespace global
+    window.PlanEditor.WalonmapViewer = WalonmapViewer;
+    window.PlanEditor.WALONMAP_VERSION = '3.15';
+    console.log('🌍 [WALONMAP] modules/walonmap.js v3.15 — plafond 4096 px proportionnel (fix distorsion grands rendus)');
+
+})();

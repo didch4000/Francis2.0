@@ -675,6 +675,7 @@
                 opacity: 1.0,
                 locked: false,
                 scaleDenominator: options.scaleDenominator || null,
+                linkGroup: options.linkGroup || null, // 🔗 Groupe de calques transformés ensemble (ex. fond Walonmap + ortho)
                 pixelRatio: options.pixelRatio || 1,
                 backgroundImage: image ? image.src : null, // Sauvegarder la source de l'image de fond
                 hasWhiteBackground: false, // 🟦 Fond blanc pour le calque de dessin
@@ -828,14 +829,35 @@
 
         setLayerAngle(id, angle) {
             const layer = this.state.layers.find(l => l.id === id);
-            if (layer) {
-                layer.angle = angle;
-                layer.wrapper.style.transform = `translate(${layer.x}px, ${layer.y}px) rotateZ(${layer.angle}deg)`;
+            if (!layer) return;
 
-                // ✅ FIX : Mettre à jour les positions des poignées lors de la rotation
-                if (layer.resizeHandles && layer.resizeHandles.length > 0) {
-                    document.dispatchEvent(new CustomEvent('update-handles-positions', { detail: { layerId: id } }));
-                }
+            this.applyLayerAngle(layer, angle);
+
+            // 🔗 Calques liés (ex. vue Walonmap + orthophoto) : même angle
+            // et même position (les rotations CSS tournent autour du centre de
+            // chaque calque, identiques ici) pour que les 2 vues restent superposées
+            if (layer.linkGroup) {
+                let synced = false;
+                this.state.layers.forEach(l => {
+                    if (l.id !== layer.id && l.linkGroup === layer.linkGroup) {
+                        l.x = layer.x;
+                        l.y = layer.y;
+                        this.applyLayerAngle(l, angle);
+                        synced = true;
+                    }
+                });
+                // Rafraîchir le panneau pour afficher le nouvel angle sur les calques liés
+                if (synced) document.dispatchEvent(new CustomEvent('update-layers-panel'));
+            }
+        }
+
+        applyLayerAngle(layer, angle) {
+            layer.angle = angle;
+            layer.wrapper.style.transform = `translate(${layer.x}px, ${layer.y}px) rotateZ(${layer.angle}deg)`;
+
+            // ✅ FIX : Mettre à jour les positions des poignées lors de la rotation
+            if (layer.resizeHandles && layer.resizeHandles.length > 0) {
+                document.dispatchEvent(new CustomEvent('update-handles-positions', { detail: { layerId: layer.id } }));
             }
         }
 

@@ -1,0 +1,767 @@
+// modules/guide.js - Mode guidé pour primo-utilisateurs
+// Version 1.8 - Étape « Barre des calques » scindée en trois bulles (intro,
+// Vue du ciel, Calque de dessin) ; cible par fonction (elem) + placement
+// « dessus » pour ancrer la bulle au-dessus d'une ligne de calque
+// Version 1.7 - « Sauvegarder votre projet » devient une phase de la
+// checklist (8 phases) ; l'étape export n'a plus de bulle (halo seul)
+// Version 1.6 - Nouvelle étape « Sauvegardez votre projet » entre le dessin
+// et l'export : halo sur 💾 (avance aussi au clic de sauvegarde) ; l'avance
+// automatique après 3 outils mène désormais à cette étape
+// Version 1.5 - Suppression du voile assombrissant (spotlight) : l'interface
+// reste utilisable telle quelle, la mise en évidence repose uniquement sur
+// le halo pulsant des éléments ciblés
+// Version 1.4 - Checklist repositionnée sous le bord réel de la barre
+// d'outils (hauteur variable avec flex-wrap) : ne recouvre plus les boutons
+// « Exporter en PNG/PDF »
+// Version 1.3 - Étape « Dessinez le croquis » : liste d'outils cochables
+// retirée de la checklist (suivi interne conservé pour suggérer l'export
+// après 3 outils) + bulle reformulée
+// Version 1.2 - Étape « Importer cette vue » renommée « Centrer la vue » ;
+// retrait de la mention « placez-la dans le tiers supérieur » à l'étape
+// « Cadrer la zone »
+// Version 1.1 - Étape « Cadrer la zone » : texte documentant le bouton
+// « Pivoter 180° » de la preview + halo sur les deux boutons (setHalo accepte
+// une liste de sélecteurs, les éléments masqués étant ignorés)
+// Version 1.0 - Parcours déclaratif d'étapes (spotlight + bulle ancrée +
+// checklist + halo + toasts + révélation progressive), greffé sur les
+// événements existants de l'application. Mode libre = guide inactif.
+//
+// Principe :
+// • Chaque étape = { id, titre, texte, cible DOM, blocante?, optionnelle?,
+//     complétion par événement/clic ou bouton "Continuer/Passer" }.
+// • Aucune logique métier dupliquée : le guide écoute workflow-state-changed,
+//   walonmap-address-selected et les clics sur les boutons existants.
+// • Pendant les étapes d'import (1-7), les outils de dessin sont grisés
+//   (révélation progressive) ; un clic dessus affiche un rappel doux.
+// • Persistance localStorage ('francis.guide') : mode + étape + outils cochés.
+// • Échap = passer les étapes optionnelles ; bouton "?" permanent pour
+//   changer de mode ou relancer le parcours.
+(function() {
+    'use strict';
+
+    const STORAGE_KEY = 'francis.guide';
+
+    // Outils de dessin suivis en arrière-plan (étape « croquis ») : après
+    // l'utilisation de 3 outils différents, le guide suggère l'étape export.
+    // Plus aucun affichage dans la checklist (liste cochable supprimée).
+    const TOOLS = [
+        { id: 'draw',     btn: 'btn-draw',        label: 'Tracer (lignes)' },
+        { id: 'curve',    btn: 'btn-curve',       label: 'Courbes' },
+        { id: 'circle',   btn: 'btn-circle',      label: 'Cercles' },
+        { id: 'arrow',    btn: 'btn-add-arrow',   label: 'Flèches' },
+        { id: 'crossing', btn: 'btn-crossing',    label: 'Passages piétons' },
+        { id: 'skid',     btn: 'btn-skid-mark',   label: 'Traces de freinage' },
+        { id: 'fill',     btn: 'btn-fill',        label: 'Zones hachurées' },
+        { id: 'car',      btn: 'btn-add-car',     label: 'Véhicules' },
+        { id: 'signs',    btn: 'btn-add-signs',   label: 'Panneaux' },
+        { id: 'landmark', btn: 'btn-add-landmark', label: 'Repères' },
+        { id: 'text',     btn: 'btn-add-text',    label: 'Textes / titre' },
+        { id: 'eraser',   btn: 'btn-eraser',      label: 'Gomme (corrections)' }
+    ];
+
+    // Boutons de l'éditeur grisés pendant la préparation du fond (étapes 1-7)
+    const RESTRICTED_BTNS = [
+        'btn-draw', 'btn-curve', 'btn-circle', 'btn-add-arrow', 'btn-add-text',
+        'btn-add-signs', 'btn-add-car', 'btn-add-landmark', 'btn-crossing',
+        'btn-skid-mark', 'btn-fill', 'btn-eraser', 'btn-measure', 'btn-scale',
+        'btn-manual-calibration', 'btn-baseline', 'btn-export-pdf',
+        'btn-export-png', 'btn-import-drone', 'btn-instructions'
+    ];
+
+    // Étapes du parcours. advanceOn : sélecteur dont un clic termine l'étape ;
+    // event : CustomEvent terminant l'étape ; wait : prédicat de complétion.
+    const STEPS = [
+        {
+            id: 'carte', list: 'carte', titre: 'Ouvrir la carte',
+            texte: "Bienvenue ! Cliquez sur le globe 🌍 pour ouvrir la carte Walonmap et chercher le lieu de l'accident.",
+            target: '#btn-toggle-webview', blocking: true, advanceOn: '#btn-toggle-webview'
+        },
+        {
+            id: 'lieu', list: 'lieu', titre: 'Trouver le lieu',
+            texte: "Tapez l'adresse (rue, numéro, commune) puis cliquez sur l'adresse voulue dans le menu déroulant. Vous pouvez également vous déplacer librement sur le plan en utilisant la souris et les flèches + et -.",
+            target: '#webview-search-input', blocking: false,
+            eviter: '#webview-search-results',
+            event: 'walonmap-address-selected',
+            boutons: [{ label: 'Je suis au bon endroit', action: 'advance' }]
+        },
+        {
+            id: 'fond', list: 'fond', titre: 'Choisir le fond (facultatif)',
+            texte: "Choisissez le fond que vous souhaitez. Ajustez le niveau de zoom voulu (1:250 étant le plus détaillé) en utilisant + et -.",
+            target: '#webview-basemap-select', blocking: false, optionnelle: true,
+            boutons: [{ label: 'Continuer', action: 'advance' }]
+        },
+        {
+            id: 'importer', list: 'importer', titre: 'Centrer la vue',
+            texte: "Centrer la vue sur l'endroit voulu en la déplaçant à l'aide de la souris et cliquez ensuite sur le bouton ci-dessus.",
+            target: '#btn-webview-import', blocking: false, halo: true,
+            advanceOn: '#btn-webview-import'
+        },
+        {
+            // Pas de bulle : le bandeau de la visionneuse (#webview-baseline-bar,
+            // ouvert par « Utiliser comme fond ») propose déjà le choix tracer /
+            // importer sans ligne de base. Le guide se contente de mettre le
+            // halo sur « Tracer la ligne de base » et d'attendre la preview.
+            id: 'baseline', list: 'baseline', titre: 'Ligne de base',
+            target: '#webview-baseline-bar', blocking: false, sansBulle: true,
+            halo: '#btn-webview-baseline-trace',
+            wait: () => document.getElementById('webview-preview').style.display !== 'none'
+        },
+        {
+            id: 'echelle', list: 'baseline', titre: "Réglez l'échelle",
+            texte: "Choisissez l'échelle du croquis — 1:200 convient le plus souvent.",
+            target: '#webview-preview-topbar', blocking: false, optionnelle: true,
+            boutons: [{ label: 'Continuer', action: 'advance' }]
+        },
+        {
+            id: 'cadrer', list: 'baseline', titre: 'Cadrer la zone',
+            texte: "Faites glisser l'image pour ne garder que l'image affichée dans le cadre en pointillé puis appuyez sur le bouton Importer. La ligne rouge en pointillés matérialise votre ligne de base. Le bouton pivoter 180° sert à orienter le plan pour que, de préférence, la ligne de base se trouve sous l'emplacement des véhicules afin d'afficher les distances en positif.",
+            target: '#webview-preview-stage', blocking: false,
+            halo: ['#btn-webview-preview-import', '#btn-webview-preview-flip'],
+            advanceOn: '#btn-webview-preview-import'
+        },
+        {
+            id: 'traitement', list: 'baseline', titre: 'Import en cours…',
+            texte: "Préparation du plan calibré (quelques secondes)…",
+            target: null, blocking: false,
+            event: 'workflow-state-changed',
+            waitEvent: e => e.detail.state === 'ready_for_drawing'
+        },
+        {
+            id: 'calques', list: 'croquis', titre: 'Barre des calques',
+            texte: "Ci-dessous se trouvent les différentes couches du plan. Il est possible d'afficher ou de cacher les couches indépendamment les unes des autres.",
+            target: '.layers-panel', blocking: false,
+            boutons: [{ label: 'Compris', action: 'advance' }]
+        },
+        {
+            id: 'vue-du-ciel', list: 'croquis', titre: 'Vue du ciel',
+            texte: "Le calque « Vue du ciel » est utile pour dessiner les marquages routiers qui ne se trouvent pas sur le calque de fond. Jouez avec la barre d'opacité pour vous faciliter la tâche. Appuyez sur l'icône en forme d'œil pour le rendre invisible avant d'exporter en PDF.",
+            elem: g => g.trouverCalqueItem('Vue du ciel'), position: 'dessus',
+            blocking: false,
+            boutons: [{ label: 'Compris', action: 'advance' }]
+        },
+        {
+            id: 'calque-dessin', list: 'croquis', titre: 'Calque de dessin',
+            texte: "Ce calque doit être sélectionné pour pouvoir utiliser les outils de dessin. Cliquez dessus pour le rendre actif.",
+            elem: g => g.trouverCalqueItem(g.state.DRAWING_LAYER_NAME), position: 'dessus',
+            blocking: false,
+            boutons: [{ label: 'Compris', action: 'advance' }]
+        },
+        {
+            id: 'lb', list: 'croquis', titre: 'Votre plan est prêt !',
+            cibleTexte: "Pour des mesures exactes (véhicules, distances), tracez la ligne de base : 2 clics sur une référence connue du plan. Sinon, passez.",
+            target: '#btn-baseline', blocking: false, optionnelle: true,
+            boutons: [{ label: 'Plus tard', action: 'advance' }],
+            advanceOn: '#btn-baseline',
+            onEntree: 'choisir-texte-lb'
+        },
+        {
+            id: 'croquis', list: 'croquis', titre: 'Dessinez le croquis',
+            texte: "Utilisez les outils ci-dessus pour ajouter les marquages routiers et les véhicules sur votre plan. Passez votre souris sur les boutons pour afficher leur fonction.",
+            target: '#main-tools', blocking: false,
+            boutons: [{ label: 'Compris', action: 'advance' }]
+        },
+        {
+            id: 'sauvegarde', list: 'sauvegarde', titre: 'Sauvegardez votre projet',
+            texte: "Sauvegardez votre projet avec le bouton 💾 ci-dessus pour conserver votre travail. Vous pourrez ensuite exporter votre croquis en PDF quand vous l'estimerez terminé.",
+            target: '#btn-save-project', blocking: false, halo: true,
+            advanceOn: '#btn-save-project',
+            boutons: [{ label: 'Continuer', action: 'advance' }]
+        },
+        {
+            // Pas de bulle (demande utilisateur) : le halo suffit à désigner
+            // le bouton ; l'étape se termine au clic sur « Exporter en PDF »
+            id: 'export', list: 'export', titre: 'Exportez en PDF',
+            target: '#btn-export-pdf', blocking: false, sansBulle: true, halo: true,
+            advanceOn: '#btn-export-pdf'
+        },
+        {
+            id: 'fin', list: 'export', titre: '🎉 Croquis exporté !',
+            texte: "Votre croquis est enregistré en PDF. Vous pouvez continuer à le peaufiner ou recommencer.",
+            target: '#btn-export-pdf', blocking: false, optionnelle: true,
+            boutons: [
+                { label: 'Continuer en mode libre', action: 'passer-mode-libre' },
+                { label: 'Fermer', action: 'fermer' }
+            ]
+        }
+    ];
+
+    const LIST_LABELS = {
+        carte: 'Ouvrir la carte', lieu: 'Trouver le lieu', fond: 'Choisir le fond (fac.)',
+        importer: 'Importer la vue', baseline: 'Cadrer + importer (preview)',
+        croquis: 'Dessiner le croquis', sauvegarde: 'Sauvegarder votre projet',
+        export: 'Exporter en PDF'
+    };
+
+    class GuideManager {
+        constructor(state) {
+            this.state = state;
+            this.mode = 'free';            // 'free' | 'guided'
+            this.stepId = null;
+            this.toolsDone = {};           // { draw: true, ... }
+            this.exportHintShown = false;
+            this.ui = {};                  // éléments DOM injectés
+            this.repositionTimer = null;
+            this.initialized = false;
+        }
+
+        // ========== INITIALISATION ==========
+
+        init() {
+            if (this.initialized) return;
+            this.initialized = true;
+            this.injectStyles();
+            this.injectChrome();          // bouton "?" permanent
+            this.bindGlobalListeners();
+
+            let saved = null;
+            try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch (e) { /* ignoré */ }
+            if (saved && saved.toolsDone) this.toolsDone = saved.toolsDone;
+            // Le choix du mode est proposé À CHAQUE LANCEMENT de l'application
+            this.showWelcome();
+        }
+
+        // Choix du mode — proposé à chaque lancement de l'application
+        showWelcome() {
+            const ov = document.createElement('div');
+            ov.id = 'fg-welcome';
+            ov.innerHTML = `
+                <div class="fg-welcome-box">
+                    <h2>Bienvenue dans l'éditeur de croquis</h2>
+                    <p>Comment souhaitez-vous travailler ?</p>
+                    <div class="fg-welcome-choices">
+                        <button type="button" id="fg-welcome-guided">
+                            <strong>🎓 Mode guidé</strong>
+                            <span>Première fois : je suis accompagné pas à pas<br>(recherche du lieu → import Walonmap → croquis → PDF)</span>
+                        </button>
+                        <button type="button" id="fg-welcome-free">
+                            <strong>✏️ Mode libre</strong>
+                            <span>Je connais déjà l'application, aucune assistance</span>
+                        </button>
+                    </div>
+                </div>`;
+            document.body.appendChild(ov);
+            const finish = (mode) => {
+                ov.remove();
+                this.persist();
+                if (mode === 'guided') this.startGuided(null);
+                else { this.mode = 'free'; this.persist(); }
+            };
+            ov.querySelector('#fg-welcome-guided').addEventListener('click', () => finish('guided'));
+            ov.querySelector('#fg-welcome-free').addEventListener('click', () => finish('free'));
+        }
+
+        // ========== ACTIVATION / DÉSACTIVATION ==========
+
+        startGuided(resumeStepId) {
+            this.mode = 'guided';
+            document.body.classList.add('guided');
+            this.injectGuidedUI();
+            this.bindGuidedListeners();
+            this.applyRestriction(true);
+            // Reprise : selon l'état réel de l'app (un rechargement vide
+            // ramène au début ; un plan déjà importé saute au dessin ; une
+            // étape de la visionneuse ne se conserve que si elle est ouverte)
+            let stepId = resumeStepId || 'carte';
+            const hasDrawing = this.state.layers.some(l => l.name === this.state.DRAWING_LAYER_NAME);
+            const webviewPhase = ['lieu', 'fond', 'importer', 'baseline', 'echelle', 'cadrer', 'importer2', 'traitement'];
+            const webviewVisible = document.getElementById('webview-container').style.display !== 'none';
+            if (this.state.workflowState === 'ready_for_drawing' || hasDrawing) {
+                stepId = 'croquis';
+            } else if (stepId !== 'carte' && (webviewPhase.includes(stepId) ? !webviewVisible : true)) {
+                stepId = 'carte';
+            }
+            this.setStep(stepId);
+        }
+
+        stopGuided(toFree) {
+            this.mode = 'free';
+            document.body.classList.remove('guided');
+            this.applyRestriction(false);
+            this.clearHalo();
+            if (this.repositionTimer) { clearInterval(this.repositionTimer); this.repositionTimer = null; }
+            ['fg-bubble', 'fg-checklist'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.remove();
+            });
+            this.hideToast();
+            this.stepId = null;
+            this.persist();
+            if (toFree !== false) this.toast('Mode libre activé — le guide reste accessible via le bouton « ? »');
+        }
+
+        persist() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                    mode: this.mode, stepId: this.stepId, toolsDone: this.toolsDone
+                }));
+            } catch (e) { /* stockage indisponible */ }
+        }
+
+        // ========== UI INJECTÉE ==========
+
+        injectStyles() {
+            if (document.getElementById('fg-styles')) return;
+            const st = document.createElement('style');
+            st.id = 'fg-styles';
+            st.textContent = `
+#fg-bubble { position: absolute; z-index: 12100; max-width: 340px; background: #252526;
+    border: 1px solid #007acc; border-radius: 10px; padding: 14px 16px; color: #eee;
+    box-shadow: 0 6px 24px rgba(0,0,0,.5); font-size: 14px; line-height: 1.45; }
+#fg-bubble .fg-titre { font-weight: 600; color: #00aaff; margin-bottom: 6px; font-size: 15px; }
+#fg-bubble .fg-actions { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+#fg-bubble button { background: #007acc; color: #fff; border: none; border-radius: 6px;
+    padding: 7px 14px; cursor: pointer; font-size: 13px; }
+#fg-bubble button.fg-secondaire { background: #3a3a3a; }
+#fg-bubble button:hover { filter: brightness(1.15); }
+/* top réel posé par placeChecklist() : sous la barre d'outils */
+#fg-checklist { position: fixed; top: 60px; right: 12px; z-index: 11900; width: 240px;
+    background: #252526; border: 1px solid #444; border-radius: 10px; color: #eee;
+    font-size: 13px; box-shadow: 0 4px 18px rgba(0,0,0,.4); }
+#fg-checklist .fg-cl-head { padding: 9px 12px; font-weight: 600; cursor: pointer;
+    display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #444; }
+#fg-checklist.replie .fg-cl-body { display: none; }
+#fg-checklist .fg-cl-body { padding: 6px 0; max-height: 60vh; overflow-y: auto; }
+#fg-checklist .fg-cl-item { padding: 5px 12px; display: flex; gap: 8px; align-items: center; color: #999; }
+#fg-checklist .fg-cl-item.fait { color: #7dd87d; }
+#fg-checklist .fg-cl-item.encours { color: #fff; font-weight: 600; background: rgba(0,172,255,.12); }
+#fg-checklist .fg-cl-foot { padding: 8px 12px; border-top: 1px solid #444; }
+#fg-checklist .fg-cl-foot button { background: none; border: 1px solid #666; color: #bbb;
+    border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 12px; width: 100%; }
+#fg-checklist .fg-cl-foot button:hover { color: #fff; border-color: #007acc; }
+.guide-halo { animation: fg-halo 1.4s ease-in-out infinite !important; }
+@keyframes fg-halo { 0%,100% { box-shadow: 0 0 0 0 rgba(0,172,255,.75); }
+    50% { box-shadow: 0 0 0 12px rgba(0,172,255,0); } }
+#fg-toast { position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%);
+    z-index: 12200; background: rgba(30,30,30,.95); color: #fff; border: 1px solid #007acc;
+    border-radius: 10px; padding: 10px 18px; font-size: 14px; display: none; max-width: 80vw;
+    box-shadow: 0 4px 18px rgba(0,0,0,.5); }
+#fg-help-btn { position: fixed; bottom: 12px; right: 12px; z-index: 11800; width: 38px; height: 38px;
+    border-radius: 50%; border: 1px solid #555; background: #252526; color: #00aaff;
+    font-size: 18px; font-weight: 700; cursor: pointer; box-shadow: 0 3px 12px rgba(0,0,0,.4); }
+#fg-help-btn:hover { border-color: #007acc; }
+#fg-help-menu { position: fixed; bottom: 58px; right: 12px; z-index: 11800; background: #252526;
+    border: 1px solid #444; border-radius: 8px; padding: 6px; display: none; flex-direction: column; gap: 4px; }
+#fg-help-menu button { background: none; border: none; color: #ddd; text-align: left;
+    padding: 7px 12px; border-radius: 6px; cursor: pointer; font-size: 13px; white-space: nowrap; }
+#fg-help-menu button:hover { background: #333; }
+#fg-welcome { position: fixed; inset: 0; z-index: 12500; background: rgba(0,0,0,.6);
+    display: flex; align-items: center; justify-content: center; }
+#fg-welcome .fg-welcome-box { background: #252526; border: 1px solid #444; border-radius: 12px;
+    padding: 28px 32px; max-width: 560px; color: #eee; }
+#fg-welcome h2 { margin: 0 0 8px; color: #00aaff; }
+#fg-welcome p { margin: 0 0 18px; }
+.fg-welcome-choices { display: flex; gap: 14px; }
+.fg-welcome-choices button { flex: 1; background: #1e1e1e; border: 2px solid #444; color: #eee;
+    border-radius: 10px; padding: 16px 14px; cursor: pointer; text-align: left; line-height: 1.5; }
+.fg-welcome-choices button:hover { border-color: #007acc; }
+.fg-welcome-choices strong { display: block; font-size: 16px; margin-bottom: 6px; color: #00aaff; }
+.fg-welcome-choices span { font-size: 12.5px; color: #bbb; }
+/* Mode guidé : le message central classique devient du bruit */
+body.guided #guide-message { display: none !important; }
+/* Révélation progressive : outils hors parcours grisés */
+body.guided-restrict .fg-restreint { opacity: .35; filter: grayscale(1); cursor: not-allowed; }
+`;
+            document.head.appendChild(st);
+        }
+
+        // Bouton "?" permanent (les deux modes)
+        injectChrome() {
+            const help = document.createElement('button');
+            help.id = 'fg-help-btn';
+            help.type = 'button';
+            help.title = 'Aide / mode guidé';
+            help.textContent = '?';
+            const menu = document.createElement('div');
+            menu.id = 'fg-help-menu';
+            menu.innerHTML = `
+                <button type="button" id="fg-menu-replay">🎓 Revoir le parcours guidé</button>
+                <button type="button" id="fg-menu-free">✏️ Passer en mode libre</button>`;
+            document.body.appendChild(help);
+            document.body.appendChild(menu);
+            help.addEventListener('click', (e) => {
+                e.stopPropagation();
+                menu.style.display = menu.style.display === 'flex' ? 'none' : 'flex';
+                menu.querySelector('#fg-menu-free').style.display =
+                    this.mode === 'guided' ? '' : 'none';
+            });
+            document.addEventListener('click', (e) => {
+                if (!e.target.closest('#fg-help-menu, #fg-help-btn')) menu.style.display = 'none';
+            });
+            menu.querySelector('#fg-menu-replay').addEventListener('click', () => {
+                menu.style.display = 'none';
+                this.toolsDone = {};
+                this.exportHintShown = false;
+                this.startGuided('carte');
+                this.toast('Parcours guidé relancé 🎓');
+            });
+            menu.querySelector('#fg-menu-free').addEventListener('click', () => {
+                menu.style.display = 'none';
+                this.stopGuided(true);
+            });
+        }
+
+        injectGuidedUI() {
+            if (document.getElementById('fg-bubble')) return;
+            const bubble = document.createElement('div');
+            bubble.id = 'fg-bubble';
+            bubble.style.display = 'none';
+            const checklist = document.createElement('div');
+            checklist.id = 'fg-checklist';
+            const toast = document.createElement('div');
+            toast.id = 'fg-toast';
+            document.body.append(bubble, checklist, toast);
+            this.ui = { bubble, checklist, toast };
+            this.renderChecklist();
+        }
+
+        // ========== ÉTAPES ==========
+
+        setStep(id) {
+            const step = STEPS.find(s => s.id === id);
+            if (!step) return;
+            this.stepId = id;
+            this.persist();
+            this.clearHalo();
+            this.renderChecklist();
+
+            // Restriction : grisage des outils pendant toute la préparation
+            const phase = ['carte', 'lieu', 'fond', 'importer', 'baseline', 'echelle', 'cadrer', 'traitement'];
+            this.applyRestriction(phase.includes(id));
+
+            // Texte adapté (étape "lb" : selon la présence d'une ligne déjà tracée)
+            let texte = step.texte;
+            if (step.onEntree === 'choisir-texte-lb') {
+                const has = this.editorHasBaseline();
+                texte = has
+                    ? "Votre ligne de base est posée : le point 0 est à son extrémité gauche, les mesures se font vers la droite."
+                    : step.cibleTexte;
+                if (has) {
+                    // rien à faire : passer directement au dessin après toast
+                    this.toast('✔ Plan importé avec sa ligne de base');
+                    this.setStep('croquis');
+                    return;
+                }
+            }
+
+            if (id === 'traitement' || step.sansBulle) {
+                // étapes sans bulle : bandeau applicatif ou simple attente
+                this.hideBubble();
+                this.renderChecklist();
+            } else {
+                this.showBubble(step, texte);
+            }
+
+            if (step.halo) this.setHalo(step.halo === true ? step.target : step.halo);
+
+            // Complétion par prédicat (ex. preview ouverte)
+            if (step.wait) this.pollWait(step);
+        }
+
+        pollWait(step) {
+            const started = Date.now();
+            const tick = () => {
+                if (this.stepId !== step.id || this.mode !== 'guided') return;
+                let ok = false;
+                try { ok = step.wait(); } catch (e) { /* élément absent */ }
+                if (ok) { this.next(); return; }
+                if (Date.now() - started < 600000) setTimeout(tick, 300);
+            };
+            setTimeout(tick, 300);
+        }
+
+        next() {
+            const i = STEPS.findIndex(s => s.id === this.stepId);
+            if (i >= 0 && i < STEPS.length - 1) this.setStep(STEPS[i + 1].id);
+        }
+
+        stepIndex() {
+            return STEPS.findIndex(s => s.id === this.stepId);
+        }
+
+        // ========== BULLE / SPOTLIGHT / HALO ==========
+
+        showBubble(step, texte) {
+            const { bubble } = this.ui;
+            const actions = (step.boutons || []).map((b, i) =>
+                `<button type="button" data-fg-action="${b.action}" class="${i > 0 ? 'fg-secondaire' : ''}">${b.label}</button>`
+            ).join('');
+            bubble.innerHTML = `
+                <div class="fg-titre">${step.titre}</div>
+                <div class="fg-texte">${texte}</div>
+                ${actions ? `<div class="fg-actions">${actions}</div>` : ''}`;
+            bubble.style.display = 'block';
+            bubble.querySelectorAll('[data-fg-action]').forEach(btn => {
+                btn.addEventListener('click', () => this.runAction(btn.dataset.fgAction));
+            });
+            this.placeBubble(step);
+            if (!this.repositionTimer) {
+                this.repositionTimer = setInterval(() => {
+                    this.placeBubble(this.currentStep());
+                    this.placeChecklist();
+                }, 500);
+            }
+        }
+
+        currentStep() {
+            return STEPS.find(s => s.id === this.stepId) || null;
+        }
+
+        // Positionne la bulle près de la cible
+        placeBubble(step) {
+            if (!step || this.mode !== 'guided') return;
+            const { bubble } = this.ui;
+            // cible : sélecteur CSS (target) ou fonction (elem) pour les
+            // éléments dynamiques — lignes de la barre des calques
+            let target = typeof step.elem === 'function'
+                ? step.elem(this)
+                : (step.target ? document.querySelector(step.target) : null);
+            let texteFallback = false;
+            let rect = null;
+            if (target) {
+                const r = target.getBoundingClientRect();
+                if (r.width > 0 && r.height > 0) rect = r;
+            }
+            if (!rect) {
+                texteFallback = true;
+                rect = { left: innerWidth / 2 - 40, top: 70, width: 80, height: 40, right: innerWidth / 2 + 40, bottom: 110 };
+            }
+            // bulle : sous la cible si possible, sinon au-dessus, sinon sous la
+            // liste dynamique à éviter, sinon centrée — JAMAIS par-dessus la
+            // liste (ex. résultats de recherche d'adresse : la bulle la
+            // recouvrait et bloquait le clic sur un résultat)
+            bubble.style.visibility = 'hidden';
+            bubble.style.left = '0px';
+            bubble.style.top = '0px';
+            const bw = bubble.offsetWidth, bh = bubble.offsetHeight;
+            const left = Math.min(Math.max(10, rect.left), Math.max(10, innerWidth - bw - 10));
+            let evRect = null;
+            if (step.eviter) {
+                const ev = document.querySelector(step.eviter);
+                if (ev && ev.offsetWidth > 0 && getComputedStyle(ev).display !== 'none') {
+                    evRect = ev.getBoundingClientRect();
+                }
+            }
+            const chevauche = t => !!evRect &&
+                t < evRect.bottom + 4 && t + bh > evRect.top - 4 &&
+                left < evRect.right + 4 && left + bw > evRect.left - 4;
+            // ordre des candidats : au-dessus d'abord si step.position === 'dessus'
+            const candidats = step.position === 'dessus'
+                ? [rect.top - bh - 12, rect.bottom + 12]
+                : [rect.bottom + 12, rect.top - bh - 12];
+            if (evRect) candidats.push(evRect.bottom + 12);
+            candidats.push(Math.max(10, (innerHeight - bh) / 2));
+            let top = candidats[0];
+            for (const c of candidats) {
+                top = c;
+                if (c >= 10 && c + bh <= innerHeight - 10 && !chevauche(c)) break;
+            }
+            bubble.style.left = `${left}px`;
+            bubble.style.top = `${top}px`;
+            bubble.style.visibility = 'visible';
+        }
+
+        hideBubble() {
+            if (this.ui.bubble) this.ui.bubble.style.display = 'none';
+        }
+
+        setHalo(selector) {
+            // Un sélecteur ou une liste (ex. Importer + Pivoter 180° à l'étape
+            // « Cadrer la zone ») ; les éléments absents ou masqués sont ignorés
+            for (const s of Array.isArray(selector) ? selector : [selector]) {
+                const el = s && document.querySelector(s);
+                if (el && el.offsetHeight > 0) el.classList.add('guide-halo');
+            }
+        }
+
+        clearHalo() {
+            document.querySelectorAll('.guide-halo').forEach(el => el.classList.remove('guide-halo'));
+        }
+
+        runAction(action) {
+            switch (action) {
+                case 'advance': this.next(); break;
+                case 'passer-mode-libre': this.stopGuided(true); break;
+                case 'fermer': this.hideBubble(); break;
+            }
+        }
+
+        // ========== CHECKLIST ==========
+
+        renderChecklist() {
+            const cl = this.ui.checklist;
+            if (!cl) return;
+            const cur = this.currentStep();
+            const curList = cur ? cur.list : null;
+            const listIds = Object.keys(LIST_LABELS);
+            const curIdx = curList ? listIds.indexOf(curList) : -1;
+            const items = listIds.map((lid, i) => {
+                const etat = i < curIdx ? 'fait' : (i === curIdx ? 'encours' : '');
+                const coche = i < curIdx ? '✔' : (i === curIdx ? '●' : '○');
+                return `<div class="fg-cl-item ${etat}"><span>${coche}</span><span>${LIST_LABELS[lid]}</span></div>`;
+            }).join('');
+            const avance = curIdx >= 0 ? `Étape ${curIdx + 1}/${listIds.length}` : '';
+            cl.innerHTML = `
+                <div class="fg-cl-head"><span>🎓 Mon croquis — ${avance}</span><span id="fg-cl-toggle">▾</span></div>
+                <div class="fg-cl-body">${items}
+                    <div class="fg-cl-foot"><button type="button" id="fg-cl-free">Passer en mode libre</button></div>
+                </div>`;
+            cl.querySelector('.fg-cl-head').addEventListener('click', () => cl.classList.toggle('replie'));
+            cl.querySelector('#fg-cl-free').addEventListener('click', () => this.stopGuided(true));
+            this.placeChecklist();
+        }
+
+        // Place la checklist sous le bord réel de la barre d'outils : celle-ci
+        // peut passer sur plusieurs lignes (flex-wrap) et la valeur fixe
+        // recouvrait les boutons « Exporter en PNG/PDF » situés à droite
+        placeChecklist() {
+            if (!this.ui.checklist) return;
+            const bar = document.querySelector('header.toolbar');
+            const top = bar ? bar.getBoundingClientRect().bottom + 12 : 60;
+            this.ui.checklist.style.top = `${Math.max(10, top)}px`;
+        }
+
+        // ========== ÉVÉNEMENTS ==========
+
+        bindGlobalListeners() {
+            // Complétion par CustomEvent (adresse, workflow)
+            document.addEventListener('walonmap-address-selected', () => {
+                if (this.mode === 'guided' && this.stepId === 'lieu') {
+                    this.toast('✔ Adresse trouvée — carte centrée');
+                    this.next();
+                }
+            });
+            document.addEventListener('workflow-state-changed', (e) => {
+                const step = this.currentStep();
+                if (this.mode !== 'guided' || !step) return;
+                if (step.id === 'traitement' && e.detail.state === 'ready_for_drawing') {
+                    setTimeout(() => { if (this.stepId === 'traitement') this.next(); }, 600);
+                }
+            });
+        }
+
+        bindGuidedListeners() {
+            if (this._guidedBound) return;
+            this._guidedBound = true;
+
+            // Repositionner la bulle dès qu'une liste dynamique s'ouvre ou se
+            // referme (ex. résultats de recherche) — sans attendre le timer
+            const resultsBox = document.getElementById('webview-search-results');
+            if (resultsBox && !this._resultsObserver) {
+                this._resultsObserver = new MutationObserver(() => {
+                    const step = this.currentStep();
+                    if (step && step.eviter) this.placeBubble(step);
+                });
+                this._resultsObserver.observe(resultsBox, { attributes: true, attributeFilter: ['style'] });
+            }
+
+            // Complétion par clic sur les boutons du parcours
+            const clickSteps = STEPS.filter(s => s.advanceOn);
+            clickSteps.forEach(step => {
+                document.addEventListener('click', (e) => {
+                    if (this.mode !== 'guided' || this.stepId !== step.id) return;
+                    if (e.target.closest && e.target.closest(step.advanceOn)) {
+                        // petit délai : laisser le handler applicatif s'exécuter
+                        setTimeout(() => { if (this.stepId === step.id) this.next(); }, 150);
+                    }
+                });
+            });
+
+            // Changement de fond / PICC = étape "fond" terminée
+            document.addEventListener('change', (e) => {
+                if (this.mode !== 'guided' || this.stepId !== 'fond') return;
+                if (e.target.id === 'webview-basemap-select' ||
+                    e.target.id === 'webview-layer-picc' ||
+                    (e.target.classList && e.target.classList.contains('webview-picc-leaf'))) {
+                    setTimeout(() => { if (this.stepId === 'fond') this.next(); }, 200);
+                }
+            });
+
+            // Outils suivis en arrière-plan : après 3 outils différents,
+            // passage à l'étape export (plus rien à rafraîchir côté checklist)
+            TOOLS.forEach(t => {
+                document.addEventListener('click', (e) => {
+                    if (this.mode !== 'guided' || this.toolsDone[t.id]) return;
+                    if (e.target.closest && e.target.closest(`#${t.btn}`)) {
+                        this.toolsDone[t.id] = true;
+                        this.persist();
+                        const nb = TOOLS.filter(x => this.toolsDone[x.id]).length;
+                        if (nb === 3 && this.stepId === 'croquis') {
+                            this.setStep('sauvegarde');
+                            this.toast('Votre croquis prend forme ! Prêt à exporter quand vous voulez.');
+                        }
+                    }
+                });
+            });
+
+            // Garde-fous : clics hors parcours pendant une étape blocante,
+            // et outils grisés pendant la préparation
+            document.addEventListener('click', (e) => {
+                if (this.mode !== 'guided') return;
+                const step = this.currentStep();
+                const restricted = document.body.classList.contains('guided-restrict');
+                if (!step || !step.blocking) {
+                    if (restricted) {
+                        const btn = e.target.closest && e.target.closest(RESTRICTED_BTNS.map(b => `#${b}`).join(','));
+                        if (btn) {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            this.toast('Disponible une fois le plan importé 😉');
+                        }
+                    }
+                    return;
+                }
+                // étape blocante : seuls la cible, la bulle, la checklist et "?" répondent
+                const allowed = e.target.closest &&
+                    (e.target.closest(step.advanceOn || step.target) ||
+                     e.target.closest('#fg-bubble, #fg-checklist, #fg-help-btn, #fg-help-menu'));
+                if (!allowed) {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    this.toast('Suivez le guide : ' + step.titre.toLowerCase());
+                }
+            }, true);
+        }
+
+        // Grisage des outils pendant la préparation du fond
+        applyRestriction(on) {
+            document.body.classList.toggle('guided-restrict', !!on);
+            RESTRICTED_BTNS.forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.classList.toggle('fg-restreint', !!on);
+            });
+        }
+
+        editorHasBaseline() {
+            const dl = this.state.layers.find(l => l.name === this.state.DRAWING_LAYER_NAME);
+            if (!dl || !dl.fabricCanvas) return false;
+            return dl.fabricCanvas.getObjects().some(o => o.isBaseline);
+        }
+
+        // Ligne d'un calque dans la barre des calques (étapes « Vue du ciel »
+        // et « Calque de dessin ») : correspondance par nom de calque + data-id
+        trouverCalqueItem(nom) {
+            const layer = this.state.layers.find(l => l.name === nom);
+            return layer ? document.querySelector(`.layer-item[data-id="${layer.id}"]`) : null;
+        }
+
+        // ========== TOAST ==========
+
+        toast(message, duree = 4000) {
+            const t = this.ui.toast || document.getElementById('fg-toast');
+            if (!t) return;
+            t.textContent = message;
+            t.style.display = 'block';
+            clearTimeout(this._toastTimer);
+            this._toastTimer = setTimeout(() => { t.style.display = 'none'; }, duree);
+        }
+
+        hideToast() {
+            const t = document.getElementById('fg-toast');
+            if (t) t.style.display = 'none';
+        }
+    }
+
+    // Exposer dans le namespace global
+    window.PlanEditor.GuideManager = GuideManager;
+
+})();

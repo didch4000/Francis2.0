@@ -112,7 +112,7 @@
                 if (layerData.name === this.state.DRAWING_LAYER_NAME) {
                     // Calque de dessin principal
                     drawingLayersData.push(layerData);
-                } else if (layerData.name === "Plan rogné" || layerData.name === "Image de fond") {
+                } else if (layerData.name === "Plan rogné" || layerData.name === "Image de fond" || layerData.name === "Fond") {
                     // Calques de fond spécifiques
                     backgroundLayersData.push(layerData);
                 } else if (layerData.name.startsWith("Vue drone")) {
@@ -182,6 +182,7 @@
                     y: layerData.y,
                     angle: layerData.angle,
                     scaleDenominator: layerData.scaleDenominator,
+                    linkGroup: layerData.linkGroup,
                     pixelRatio: layerData.pixelRatio
                 };
 
@@ -447,7 +448,7 @@
                 if (layer.name === this.state.DRAWING_LAYER_NAME) {
                     // Calque de dessin principal
                     drawingLayers.push(layer);
-                } else if (layer.name === "Plan rogné" || layer.name === "Image de fond") {
+                } else if (layer.name === "Plan rogné" || layer.name === "Image de fond" || layer.name === "Fond") {
                     // Calques de fond spécifiques
                     backgroundLayers.push(layer);
                 } else if (layer.name.startsWith("Vue drone")) {

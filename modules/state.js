@@ -42,8 +42,12 @@
                 'isMeasurement', 'isScaleBar', 'isControlPoint', 'isStriped', 'stripeAngle',
                 'stripeColor', 'stripeThickness', 'originalColor', 'id', 'measureId', 'projectionId',
                 'projectionVehicleId', 'projectionLandmarkId', 'projectionCorner', 'projectionRole',
-                'suppressedCorners', 'name', 'backgroundImage', 'isZeroText'
+                'suppressedCorners', 'name', 'backgroundImage', 'isZeroText',
+                'globalCompositeOperation' // traits de la gomme (effacement destination-out)
             ];
+
+            // Gomme : diamètre du trait d'effacement (px du calque)
+            this.eraserSize = 30;
 
             // Informations d'échelle
             this.scaleInfo = { 
@@ -160,6 +164,7 @@
                     y: layer.y,
                     angle: layer.angle,
                     scaleDenominator: layer.scaleDenominator,
+                    linkGroup: layer.linkGroup || null,
                     backgroundImage: layer.backgroundImage,
                     hasWhiteBackground: layer.hasWhiteBackground || false, // 🟦 Sauvegarder le fond blanc
                     // Ajouter les dimensions du canvas

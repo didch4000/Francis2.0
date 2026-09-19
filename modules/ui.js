@@ -272,7 +272,8 @@
                         this.enableAllDrawingTools();
                     } else {
                         // Quand un autre calque que le calque dessin est sélectionné
-                        this.disableAllToolsAndGroupsExcept(['btn-layer-move']);
+                        // (la gomme reste disponible pour effacer le calque image actif)
+                        this.disableAllToolsAndGroupsExcept(['btn-layer-move', 'btn-eraser']);
                         if (activeLayer) {
                             this.toolsManager.setMode('layer-move');
                         }
@@ -382,7 +383,7 @@
             this.state.layers.forEach(layer => {
                 if (layer.name === this.state.DRAWING_LAYER_NAME) {
                     drawingLayers.push(layer);
-                } else if (layer.name === "Plan rogné" || layer.name === "Image de fond") {
+                } else if (layer.name === "Plan rogné" || layer.name === "Image de fond" || layer.name === "Fond") {
                     backgroundLayers.push(layer);
                 } else if (layer.name.startsWith("Vue drone")) {
                     // Les vues drone sont traitées comme des calques supplémentaires
@@ -414,6 +415,9 @@
             } else if (layer.name === "Plan rogné" || layer.name === "Image de fond") {
                 // Seulement les calques de fond originaux
                 displayName = "Calque Fond";
+            } else if (layer.name === "Fond" || layer.name === "Vue du ciel" || layer.name === "PICC") {
+                // Calques importés depuis Walonmap : nom direct
+                displayName = layer.name;
             } else {
                 // Pour les vues drone et images collées, utiliser le nom réel
                 if (layer.name.startsWith("Vue drone")) {
@@ -424,6 +428,9 @@
                         l.name !== this.state.DRAWING_LAYER_NAME &&
                         l.name !== "Plan rogné" &&
                         l.name !== "Image de fond" &&
+                        l.name !== "Fond" &&
+                        l.name !== "Vue du ciel" &&
+                        l.name !== "PICC" &&
                         !l.name.startsWith("Vue drone")
                     );
                     const layerNumber = allSupplementaryLayers.indexOf(layer) + 1;
@@ -465,7 +472,7 @@
                     </div>
                     <div class="opacity-control">
                         <label>Opacité: ${Math.round(layer.opacity * 100)}%</label>
-                        <input type="range" class="opacity-slider" min="0" max="1" step="0.01" value="${layer.opacity}" ${layer.locked ? 'disabled' : ''}>
+                        <input type="range" class="opacity-slider" min="0" max="1" step="0.01" value="${layer.opacity}">
                     </div>
                     ${rotationControlHTML}
                     ${whiteBackgroundControlHTML}

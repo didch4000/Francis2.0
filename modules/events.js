@@ -118,13 +118,217 @@
 
             // Boutons de projet - Gestion déléguée au ToolsManager pour éviter les doublons
 
-            // Bouton vue web
+            // Bouton vue web : affiche la carte interactive dans l'application
             document.getElementById('btn-toggle-webview').addEventListener('click', () => {
-                window.open(this.state.GEOPORTAIL_URL, '_blank');
+                this.showWebview();
+            });
+
+            // Bouton retour à l'éditeur depuis la vue web
+            document.getElementById('btn-close-webview').addEventListener('click', () => {
+                this.hideWebview();
             });
 
             // Contrôles d'options
             this.setupOptionControls();
+        }
+
+        // Affiche la visionneuse Walonmap intégrée (carte via services publics du Geoportail)
+        showWebview() {
+            if (!this.walonmapViewer) {
+                this.walonmapViewer = new window.PlanEditor.WalonmapViewer(this);
+            }
+            this.walonmapViewer.show();
+        }
+
+        // Masque la visionneuse Walonmap et revient à l'éditeur
+        hideWebview() {
+            if (this.walonmapViewer) this.walonmapViewer.hide();
+        }
+
+        /**
+         * Importe la vue Walonmap affichée comme image de fond calibrée du plan.
+         * Ajoute aussi l'orthophoto du même endroit (même cadrage, même échelle)
+         * en calque image, sauf si le fond affiché est déjà l'orthophoto.
+         * @param {Object} payload - {dataUrl, widthPx, heightPx, bbox, basemap} (bbox en Lambert 72)
+         */
+        async importWalonmapBackground(payload) {
+            if (this.state.layers.length > 0) {
+                alert("L'import Walonmap nécessite un projet vide.\n\nUtilisez « Nouveau projet » (📄) avant d'importer la carte comme image de fond.");
+                return;
+            }
+
+            // Orthophoto du même endroit : fetch lancé en parallèle (il se
+            // termine pendant le dialogue de calibration), calque ajouté après.
+            // Fond exporté avec une rotation (ligne de base) : l'orthophoto est
+            // demandée sur la vue droite d'origine (payload.orthoSource), puis
+            // reçoit la même transformation que le fond (payload.orthoTransform)
+            const ARCGIS = 'https://geoservices.wallonie.be/arcgis/rest/services';
+            const orthoRect = payload.orthoSource || payload;
+            const orthoPromise = payload.basemap === 'ortho' ? null :
+                fetch(`${ARCGIS}/IMAGERIE/ORTHO_2023_ETE/MapServer/export?bbox=${orthoRect.bbox.xmin},${orthoRect.bbox.ymin},${orthoRect.bbox.xmax},${orthoRect.bbox.ymax}&bboxSR=31370&size=${orthoRect.widthPx},${orthoRect.heightPx}&format=jpg&f=image`)
+                    .then(r => {
+                        if (!r.ok) throw new Error('HTTP ' + r.status);
+                        return r.blob();
+                    })
+                    .then(blob => new Promise((res, rej) => {
+                        const fr = new FileReader();
+                        fr.onload = () => res(fr.result);
+                        fr.onerror = rej;
+                        fr.readAsDataURL(blob);
+                    }))
+                    .catch(e => {
+                        console.warn('🌍 [WALONMAP] Orthophoto non chargée:', e);
+                        return null;
+                    });
+
+            // Fond en dataURL persistant (l'objectURL du rendu ne survit pas à
+            // une réouverture de projet)
+            const dataUrl = await fetch(payload.dataUrl)
+                .then(r => r.blob())
+                .then(blob => new Promise((res, rej) => {
+                    const fr = new FileReader();
+                    fr.onload = () => res(fr.result);
+                    fr.onerror = rej;
+                    fr.readAsDataURL(blob);
+                }));
+
+            // Groupe de liaison : les 2 vues importées (fond + orthophoto) doivent
+            // subir à l'identique déplacement, rotation et rognage (étape 2)
+            const linkGroup = 'walonmap-' + Date.now();
+
+            const img = new Image();
+            img.onload = () => {
+                // Même chemin que l'import d'image de fond standard
+                this.layerManager.createLayer("Fond", img, { linkGroup });
+                this.state.setWorkflowState('image_loaded');
+                this.toolsManager.setMode('layer-move');
+
+                // Calibration automatique : la largeur réelle de la vue est connue
+                // (emprise Lambert 72, boîte englobante si le fond est tourné ;
+                // la rotation conserve l'échelle)
+                const bboxWidthM = payload.bbox.xmax - payload.bbox.xmin;
+                // Échelle propre à l'image : bboxWidth en cm / (largeur px / 37.795 px par cm à 96 DPI)
+                const imageScaleDenominator = Math.round((bboxWidthM * 100) / (payload.widthPx / 37.7952755906));
+                // L'image doit remplir au minimum tout l'espace d'affichage
+                // (largeur ET hauteur) : zoom de couverture = le plus grand des
+                // deux ratios écran/image. handleAutoCalibration ne descendra
+                // jamais sous ce zoom, même si l'échelle finale choisie
+                // afficherait l'image plus petite que la zone de canvas.
+                const canvasContainer = document.getElementById('canvas-container');
+                const minDisplayZoom = (canvasContainer && canvasContainer.clientWidth > 0 && canvasContainer.clientHeight > 0)
+                    ? Math.max(
+                        canvasContainer.clientWidth / payload.widthPx,
+                        canvasContainer.clientHeight / payload.heightPx
+                    )
+                    : 0;
+                this.toolsManager.handleAutoCalibration({
+                    realDistanceMeters: bboxWidthM,
+                    pixels: payload.widthPx,
+                    scaleDenominator: imageScaleDenominator,
+                    minZoom: minDisplayZoom,
+                    // Import via la preview : échelle choisie en amont, pas de prompt
+                    finalScaleDenominator: payload.finalScaleDenominator
+                });
+
+                // Import via la preview : l'orientation et le cadrage sont déjà
+                // décidés — ne pas afficher les étapes intermédiaires du guide
+                // ("Étape 1/3", puis "Étape 2/3" posée par la calibration)
+                if (payload.skipWorkflow) {
+                    const guideMessage = document.getElementById('guide-message');
+                    if (guideMessage) guideMessage.style.display = 'none';
+                }
+
+                // Calque PICC sur fond transparent (données PICC seules, mêmes
+                // géométrie et échelle que le fond), lié aux deux autres :
+                // créé en dernier pour rester au-dessus du fond et de l'ortho.
+                // Promesse : la suite de la chaîne (calque de dessin auto de la
+                // preview) attend que le calque soit posé pour rester au-dessus.
+                const addPiccLayer = () => {
+                    if (!payload.piccDataUrl) return Promise.resolve();
+                    return new Promise(resolve => {
+                        const piccImg = new Image();
+                        piccImg.onload = () => {
+                            this.layerManager.createLayer('PICC', piccImg, { linkGroup });
+                            document.dispatchEvent(new CustomEvent('update-layers-panel'));
+                            resolve();
+                        };
+                        piccImg.onerror = () => resolve();
+                        piccImg.src = payload.piccDataUrl;
+                    });
+                };
+
+                // Calque orthophoto du même endroit (même cadrage, même échelle),
+                // lié au fond : mêmes modifications garanties (déplacement, rotation, crop).
+                // Fond tourné (ligne de base) : tourner l'orthophoto à l'identique.
+                // La chaîne se termine par le calque PICC (ordre DOM garanti)
+                (orthoPromise || Promise.resolve()).then(orthoDataUrl => new Promise(resolve => {
+                    if (!orthoDataUrl) { resolve(); return; }
+                    const orthoImg = new Image();
+                    orthoImg.onload = () => {
+                        if (payload.orthoTransform) {
+                            const rotatedUrl = payload.orthoTransform(orthoImg);
+                            const rotated = new Image();
+                            rotated.onload = () => {
+                                this.layerManager.createLayer('Vue du ciel', rotated, { linkGroup });
+                                document.dispatchEvent(new CustomEvent('update-layers-panel'));
+                                resolve();
+                            };
+                            rotated.src = rotatedUrl;
+                            return;
+                        }
+                        this.layerManager.createLayer('Vue du ciel', orthoImg, { linkGroup });
+                        document.dispatchEvent(new CustomEvent('update-layers-panel'));
+                        resolve();
+                    };
+                    orthoImg.src = orthoDataUrl;
+                })).then(addPiccLayer)
+                // Import via la preview : créer le calque de dessin sur toute la
+                // zone et passer directement prêt à dessiner (étapes 2 et 3 sautées)
+                .then(() => this.finishWalonmapImport(payload));
+            };
+            img.src = dataUrl;
+        }
+
+        // Suite d'un import Walonmap via la preview (payload.skipWorkflow) :
+        // l'orientation et le cadrage sont déjà décidés — créer le calque de
+        // dessin sur toute la zone importée (finishAreaSelection gère calque,
+        // état du workflow, déverrouillage du zoom, guide et mode).
+        finishWalonmapImport(payload) {
+            if (!payload.skipWorkflow) return;
+            this.finishAreaSelection(payload.widthPx, payload.heightPx);
+            // La zone d'affichage a pu changer depuis la preview (panneau de
+            // calques rempli par l'import, barres de défilement) : sans
+            // correction, l'image déborde du conteneur et le défilement
+            // transitoire décale la vue — la ligne de base semble alors
+            // décalée par rapport à ce que montrait la preview. Deux cas :
+            // conteneur plus grand -> zoom de couverture (remplir) ;
+            // conteneur plus petit -> léger dézoom pour que la zone encadrée
+            // reste ENTIÈREMENT visible (la ligne de base peut jouxter le
+            // bord, aucun rognage toléré).
+            const canvasContainer = document.getElementById('canvas-container');
+            const fill = Math.max(
+                canvasContainer.clientWidth / payload.widthPx,
+                canvasContainer.clientHeight / payload.heightPx
+            );
+            const fit = Math.min(
+                canvasContainer.clientWidth / payload.widthPx,
+                canvasContainer.clientHeight / payload.heightPx
+            );
+            if (this.state.zoom < fill - 1e-9) {
+                this.applyZoom(fill, true); // forceApply : le zoom vient d'être déverrouillé
+            } else if (this.state.zoom > fit + 1e-9) {
+                this.applyZoom(fit, true);
+            }
+
+            // Ligne de base tracée dans la visionneuse : reproduite comme
+            // l'élément ligne de base de l'éditeur sur le calque dessin
+            // (ligne verrouillée, point zéro à l'extrémité gauche, ajout de
+            // véhicules et repères débloqué). L'image importée et le calque
+            // dessin ayant mêmes dimensions et origine, les px de l'image
+            // sont directement les coordonnées fabric du calque.
+            if (payload.baseline) {
+                this.toolsManager.handleBaselineDraw(payload.baseline.start, payload.baseline.end);
+            }
         }
 
         setupOptionControls() {
@@ -945,6 +1149,8 @@
                 canvasManager.startDrawing(canvas, pointer);
             }
         }
+    } else if (this.state.currentMode === 'eraser') {
+        this.startErasing(coords);
     }
 }
 
@@ -957,6 +1163,8 @@
                 this.updatePanning(coords);
             } else if (this.state.isDraggingSelection) {
                 this.updateAreaSelection(coords);
+            } else if (this.state.isErasing) {
+                this.continueErasing(coords);
             } else if (this.state.isDrawing && (this.state.currentMode === 'draw' || this.state.currentMode === 'curve' || this.state.currentMode === 'arrow')) {
                 // Rediriger les mouvements de souris vers le canvas de dessin
                 const activeLayer = this.state.getActiveLayer();
@@ -989,7 +1197,10 @@
 
        handlePointerUp(e) {
     const canvasContainer = document.getElementById('canvas-container');
-    
+
+    if (this.state.isErasing) {
+        this.stopErasing();
+    }
     if (this.state.isDraggingLayer) {
         this.endLayerDrag();
         // Remettre le curseur de déplacement de calque
@@ -1028,7 +1239,7 @@
                     e: e || {},
                     pointer: endPointer
                 };
-                
+
                 canvasManager.handleMouseUp(drawingCanvas, fakeEvent, () => {
                     if (window.PlanEditor.instances.layerManager) {
                         window.PlanEditor.instances.layerManager.saveCurrentState();
@@ -1038,6 +1249,118 @@
         }
     }
 }
+
+        // ========== GOMME : effacer (rendre transparent) le calque image actif ==========
+        // Chaque trait est un chemin fabric en composition 'destination-out' :
+        // il efface réellement les pixels rendus en dessous de lui (image de
+        // fond comprise) et reste un objet du canvas -> undo/redo et
+        // sauvegarde de projet le suivent comme n'importe quel objet.
+
+        // Coords client -> coords du canvas fabric (même correction de zoom
+        // que le dessin libre)
+        canvasCoordsFromEvent(canvas, coords) {
+            const rect = canvas.getElement().getBoundingClientRect();
+            let x = (coords.x - rect.left) / this.state.zoom;
+            let y = (coords.y - rect.top) / this.state.zoom;
+            x = Math.max(0, Math.min(x, canvas.width));
+            y = Math.max(0, Math.min(y, canvas.height));
+            return { x, y };
+        }
+
+        startErasing(coords) {
+            const layer = this.state.getActiveLayer();
+            if (!layer || !layer.fabricCanvas) return;
+            const isImageLayer = !!layer.fabricCanvas.backgroundImage;
+            const isDrawingLayer = layer.name === this.state.DRAWING_LAYER_NAME;
+            if (!isImageLayer && !isDrawingLayer) {
+                alert("Sélectionnez d'abord un calque image (Fond, Vue du ciel, PICC…) ou le calque de dessin.");
+                return;
+            }
+            if (layer.locked) {
+                alert("Le calque est verrouillé (🔒) : déverrouillez-le pour l'effacer.");
+                return;
+            }
+            this.erasing = {
+                layer,
+                canvas: layer.fabricCanvas,
+                mode: isImageLayer ? 'pixels' : 'objects', // calque dessin : efface les objets touchés
+                points: [this.canvasCoordsFromEvent(layer.fabricCanvas, coords)],
+                path: null,
+                removed: 0
+            };
+            this.state.isErasing = true;
+            if (isImageLayer) this.drawEraserStroke();
+            else this.eraseObjectsAt(this.erasing.points[0]);
+        }
+
+        continueErasing(coords) {
+            if (!this.state.isErasing || !this.erasing) return;
+            const p = this.canvasCoordsFromEvent(this.erasing.canvas, coords);
+            const last = this.erasing.points[this.erasing.points.length - 1];
+            if (Math.hypot(p.x - last.x, p.y - last.y) < 2) return; // éviter la densification
+            this.erasing.points.push(p);
+            if (this.erasing.mode === 'pixels') this.drawEraserStroke();
+            else this.eraseObjectsAt(p);
+        }
+
+        // Calque dessin : retire les objets touchés par la gomme. Les éléments
+        // applicatifs (échelle, ligne de base, point zéro, repères, véhicules…)
+        // sont protégés.
+        eraseObjectsAt(p) {
+            const canvas = this.erasing.canvas;
+            const r = this.state.eraserSize / 2;
+            const hits = canvas.getObjects().filter(o => {
+                if (o.isBaseline || o.isZeroPoint || o.isProjectionElement || o.isMeasurement ||
+                    o.isScaleBar || o.isLandmark || o.isVehicle || o.isControlPoint) return false;
+                const b = o.getBoundingRect();
+                const cx = Math.max(b.left, Math.min(p.x, b.left + b.width));
+                const cy = Math.max(b.top, Math.min(p.y, b.top + b.height));
+                return (p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy) <= r * r;
+            });
+            hits.forEach(o => canvas.remove(o));
+            this.erasing.removed += hits.length;
+            if (hits.length) canvas.renderAll();
+        }
+
+        // Reconstruit le chemin du trait en cours (un seul objet par trait)
+        drawEraserStroke() {
+            const { canvas, points } = this.erasing;
+            if (this.erasing.path) canvas.remove(this.erasing.path);
+            let d;
+            if (points.length === 1) {
+                // Clic simple : un point rond (le cap arrondi arrondit le trait)
+                d = 'M ' + points[0].x.toFixed(1) + ' ' + points[0].y.toFixed(1) +
+                    ' L ' + (points[0].x + 0.5).toFixed(1) + ' ' + points[0].y.toFixed(1);
+            } else {
+                d = points.map((p, i) =>
+                    (i === 0 ? 'M' : 'L') + ' ' + p.x.toFixed(1) + ' ' + p.y.toFixed(1)).join(' ');
+            }
+            this.erasing.path = new fabric.Path(d, {
+                stroke: '#000', // couleur sans importance : destination-out efface
+                strokeWidth: this.state.eraserSize,
+                strokeLineCap: 'round',
+                strokeLineJoin: 'round',
+                fill: '',
+                globalCompositeOperation: 'destination-out',
+                selectable: false,
+                evented: false,
+                objectCaching: false
+            });
+            canvas.add(this.erasing.path);
+            canvas.renderAll();
+        }
+
+        stopErasing() {
+            if (!this.state.isErasing || !this.erasing) return;
+            const { layer, canvas, mode, removed } = this.erasing;
+            this.state.isErasing = false;
+            this.erasing = null;
+            // Mode objets sans rien effacé : pas d'état à sauvegarder
+            if (mode === 'objects' && !removed) return;
+            // Historique undo/redo du calque ('globalCompositeOperation' est
+            // sérialisé via fabricPropertiesToInclude pour les traits pixels)
+            this.layerManager.undoRedoManager.saveState(canvas, layer, true);
+        }
 
         // Gestion spécifique des événements
         handleStartDrawing() {
@@ -1305,7 +1628,7 @@ handleLoadingStateChange(isLoading) {
             });
 
             // 2. Chercher dans l'ordre chronologique
-            let backgroundLayer = sortedLayers.find(l => l.name === 'Image de fond' || l.name === 'Plan rogné');
+            let backgroundLayer = sortedLayers.find(l => l.name === 'Image de fond' || l.name === 'Fond' || l.name === 'Plan rogné');
             
             // 3. Si non trouvé, prendre le tout premier calque qui a une image de fond (et n'est pas le dessin)
             if (!backgroundLayer) {
@@ -1739,6 +2062,19 @@ handleLoadingStateChange(isLoading) {
             this.state.startPoint.x = coords.x;
             this.state.startPoint.y = coords.y;
 
+            // 🔗 Calques liés (ex. vue Walonmap + orthophoto) : mêmes modifications
+            // (position ET angle copiés du calque déplacé, pour rester alignés)
+            if (activeLayer.linkGroup) {
+                this.state.layers.forEach(l => {
+                    if (l !== activeLayer && l.linkGroup === activeLayer.linkGroup) {
+                        l.x = activeLayer.x;
+                        l.y = activeLayer.y;
+                        l.angle = activeLayer.angle;
+                        l.wrapper.style.transform = `translate(${l.x}px, ${l.y}px) rotateZ(${l.angle}deg)`;
+                    }
+                });
+            }
+
             // ✅ Mettre à jour la position des poignées si le calque en a
             if (window.PlanEditor.instances?.layerTransformManager && activeLayer.resizeHandles) {
                 window.PlanEditor.instances.layerTransformManager.updateHandlePositions(activeLayer);
@@ -1865,10 +2201,12 @@ handleLoadingStateChange(isLoading) {
 
 
         processAreaSelection() {
-            const baseLayer = this.state.layers.find(l => l.fabricCanvas.backgroundImage);
-            if (!baseLayer) {
-                alert("Erreur : Impossible de trouver le calque d'image de base.");
-                if(this.state.selectionBox) this.state.selectionBox.style.display = 'none';
+            // Rogner CHAQUE calque image séparément (fond, ortho, supplémentaires)
+            // afin qu'ils restent des entités distinctes après la sélection
+            const imageLayers = this.state.layers.filter(l => l.fabricCanvas.backgroundImage);
+            if (!imageLayers.length) {
+                alert("Erreur : Impossible de trouver un calque d'image à rogner.");
+                if (this.state.selectionBox) this.state.selectionBox.style.display = 'none';
                 return;
             }
 
@@ -1878,102 +2216,122 @@ handleLoadingStateChange(isLoading) {
             const oldZoom = this.state.zoom;
             this.state.scaleInfo.cropZoomFactor = oldZoom;
 
-            if(this.state.selectionBox) this.state.selectionBox.style.display = 'none';
+            if (this.state.selectionBox) this.state.selectionBox.style.display = 'none';
 
             const newCanvasWidth = boxRect.width;
             const newCanvasHeight = boxRect.height;
-            const tempCanvas = document.createElement('canvas');
-            tempCanvas.width = newCanvasWidth;
-            tempCanvas.height = newCanvasHeight;
-            const tempCtx = tempCanvas.getContext('2d');
-
             const selX_in_wrapper = boxRect.left - wrapperRect.left;
             const selY_in_wrapper = boxRect.top - wrapperRect.top;
 
-            // Capturer l'angle original avant la transformation
-            const originalAngle = baseLayer.angle || 0;
+            // Rogner chaque calque image avec la même zone écran (chacun garde
+            // sa position et sa rotation propres)
+            const croppedLayers = imageLayers.map(layer => {
+                const tempCanvas = document.createElement('canvas');
+                tempCanvas.width = newCanvasWidth;
+                tempCanvas.height = newCanvasHeight;
+                const tempCtx = tempCanvas.getContext('2d');
 
-            tempCtx.translate(-selX_in_wrapper, -selY_in_wrapper);
-            tempCtx.scale(oldZoom, oldZoom);
-            tempCtx.translate(baseLayer.x, baseLayer.y);
-            
-            const centerX = baseLayer.fabricCanvas.width / 2;
-            const centerY = baseLayer.fabricCanvas.height / 2;
-            tempCtx.translate(centerX, centerY);
-            tempCtx.rotate(baseLayer.angle * Math.PI / 180);
-            tempCtx.translate(-centerX, -centerY);
-            
-            tempCtx.drawImage(baseLayer.fabricCanvas.getElement(), 0, 0);
+                tempCtx.translate(-selX_in_wrapper, -selY_in_wrapper);
+                tempCtx.scale(oldZoom, oldZoom);
+                tempCtx.translate(layer.x, layer.y);
 
-            const croppedImageDataUrl = tempCanvas.toDataURL();
+                const centerX = layer.fabricCanvas.width / 2;
+                const centerY = layer.fabricCanvas.height / 2;
+                tempCtx.translate(centerX, centerY);
+                tempCtx.rotate(layer.angle * Math.PI / 180);
+                tempCtx.translate(-centerX, -centerY);
+
+                tempCtx.drawImage(layer.fabricCanvas.getElement(), 0, 0);
+                return { name: layer.name, dataUrl: tempCanvas.toDataURL(), angle: layer.angle || 0, linkGroup: layer.linkGroup || null };
+            });
 
             // Ajuster les informations d'échelle
-            if(this.state.scaleInfo.ratio > 0) {
+            if (this.state.scaleInfo.ratio > 0) {
                 this.state.scaleInfo.ratio *= oldZoom;
             }
-            if(this.state.scaleInfo.userDefinedScaleDenominator) {
+            if (this.state.scaleInfo.userDefinedScaleDenominator) {
                 this.state.scaleInfo.userDefinedScaleDenominator /= oldZoom;
             }
 
-            const img = new Image();
-            img.onload = () => {
-                // Nettoyer les calques existants
-                this.state.layers.forEach(layer => zoomWrapper.removeChild(layer.wrapper));
-                this.state.layers = [];
-                this.state.activeLayerId = null;
-                this.state.layerCounter = 0;
+            // Nettoyer les calques existants
+            this.state.layers.forEach(layer => zoomWrapper.removeChild(layer.wrapper));
+            this.state.layers = [];
+            this.state.activeLayerId = null;
+            this.state.layerCounter = 0;
 
-                this.applyZoom(1, true); // forceApply = true pour permettre la réinitialisation
+            this.applyZoom(1, true); // forceApply = true pour permettre la réinitialisation
 
-                // Créer le nouveau calque de base
-                this.layerManager.createLayer('Plan rogné', img, { 
-                    scaleDenominator: this.state.scaleInfo.userDefinedScaleDenominator,
-                    originalRotation: originalAngle,
-                    insertBelowDrawing: true
-                });
-                const newBaseLayer = this.state.getActiveLayer();
-                newBaseLayer.locked = true;
-                
-                // Créer le calque de dessin
-                this.layerManager.createLayer(this.state.DRAWING_LAYER_NAME, null, {
-                    width: img.width,
-                    height: img.height,
-                    x: 0,
-                    y: 0,
-                    pixelRatio: window.devicePixelRatio
-                });
-                const drawingLayer = this.state.getActiveLayer();
-
-                // Configurer le canvas du calque de dessin
-                this.canvasManager.setupCanvasListeners(drawingLayer.fabricCanvas);
-
-                this.layerManager.setActiveLayer(drawingLayer.id);
-                
-                // Remettre le zoom à l'échelle finale demandée par l'utilisateur
-                if (this.state.scaleInfo.finalScaleDenominator && this.state.scaleInfo.userDefinedScaleDenominator) {
-                    const finalZoom = this.state.scaleInfo.userDefinedScaleDenominator / this.state.scaleInfo.finalScaleDenominator;
-                    console.log('🔧 [DEBUG] Remise du zoom à l\'échelle finale:', finalZoom, 'pour échelle 1:', this.state.scaleInfo.finalScaleDenominator);
-                    this.applyZoom(finalZoom, true); // forceApply = true pour contourner le verrouillage
+            // Recréer chaque image rognée comme calque distinct et verrouillé,
+            // dans le même ordre visuel (du calque du dessous vers celui du dessus)
+            let created = 0;
+            // Créer du calque du dessous vers celui du dessus : le dernier créé
+            // (le premier imageLayers, ex. l'orthophoto) reste au-dessus du fond
+            const createNextCroppedLayer = () => {
+                if (created >= croppedLayers.length) {
+                    // Restaurer la convention du tableau de calques (index 0 =
+                    // calque du dessus) : ils viennent d'être créés du dessous
+                    // vers le dessus via push, l'export PDF/PNG s'appuie sur cet
+                    // ordre pour empiler le rendu
+                    this.state.layers.reverse();
+                    this.finishAreaSelection(newCanvasWidth, newCanvasHeight);
+                    return;
                 }
-                
-                this.state.setWorkflowState('ready_for_drawing');
-                
-                // Déverrouiller le zoom maintenant que le calque dessin est créé
-                this.state.isZoomLocked = false;
-                console.log('🔓 [DEBUG] Zoom déverrouillé après création du calque dessin');
-                
-                // Mettre à jour l'interface pour refléter le déverrouillage
-                document.dispatchEvent(new CustomEvent('update-ui-tools-state'));
-                
-                // Cacher le message de guidage de l'étape 3 maintenant que le calque dessin est créé
-                const guideMessage = document.getElementById('guide-message');
-                if (guideMessage) {
-                    guideMessage.style.display = 'none';
-                }
-                
-                this.toolsManager.setMode('select');
+                const cropped = croppedLayers[croppedLayers.length - 1 - created];
+                const img = new Image();
+                img.onload = () => {
+                    this.layerManager.createLayer(cropped.name, img, {
+                        scaleDenominator: this.state.scaleInfo.userDefinedScaleDenominator,
+                        originalRotation: cropped.angle,
+                        linkGroup: cropped.linkGroup,
+                        insertBelowDrawing: true
+                    });
+                    const newLayer = this.state.getActiveLayer();
+                    newLayer.locked = true;
+                    created++;
+                    createNextCroppedLayer();
+                };
+                img.src = cropped.dataUrl;
             };
-            img.src = croppedImageDataUrl;
+            createNextCroppedLayer();
+        }
+
+        // Suite de la sélection de zone : calque de dessin, zoom final, workflow
+        finishAreaSelection(newCanvasWidth, newCanvasHeight) {
+            // Créer le calque de dessin
+            this.layerManager.createLayer(this.state.DRAWING_LAYER_NAME, null, {
+                width: newCanvasWidth,
+                height: newCanvasHeight,
+                x: 0,
+                y: 0,
+                pixelRatio: window.devicePixelRatio
+            });
+            const drawingLayer = this.state.getActiveLayer();
+
+            // Configurer le canvas du calque de dessin
+            this.canvasManager.setupCanvasListeners(drawingLayer.fabricCanvas);
+
+            this.layerManager.setActiveLayer(drawingLayer.id);
+
+            // Remettre le zoom à l'échelle finale demandée par l'utilisateur
+            if (this.state.scaleInfo.finalScaleDenominator && this.state.scaleInfo.userDefinedScaleDenominator) {
+                const finalZoom = this.state.scaleInfo.userDefinedScaleDenominator / this.state.scaleInfo.finalScaleDenominator;
+                console.log('🔧 [DEBUG] Remise du zoom à l\'échelle finale:', finalZoom, 'pour échelle 1:', this.state.scaleInfo.finalScaleDenominator);
+                this.applyZoom(finalZoom, true); // forceApply = true pour contourner le verrouillage
+            }
+
+            this.state.setWorkflowState('ready_for_drawing');
+
+            // Déverrouiller le zoom maintenant que le calque dessin est créé
+            this.state.isZoomLocked = false;
+            document.dispatchEvent(new CustomEvent('update-ui-tools-state'));
+
+            // Cacher le message de guidage de l'étape 3 maintenant que le calque dessin est créé
+            const guideMessage = document.getElementById('guide-message');
+            if (guideMessage) {
+                guideMessage.style.display = 'none';
+            }
+
+            this.toolsManager.setMode('select');
         }
 
         // Créer un nouveau projet
@@ -2026,5 +2384,6 @@ handleLoadingStateChange(isLoading) {
 
     // Exposer dans le namespace global
     window.PlanEditor.EventManager = EventManager;
+    console.log('[FRANCIS] modules/events.js — compensZoom import (fill/fit) 20260916-5');
 
 })();

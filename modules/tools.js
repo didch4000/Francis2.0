@@ -176,7 +176,7 @@
             const shapeTools = ['crossing', 'yield', 'skid-mark']; // Outils formes avec couleur et épaisseur seulement
             const textTools = ['add-text'];
             const fillTools = ['fill'];
-            const noOptionsTools = ['layer-move', 'pan', 'scale', 'measure', 'baseline']; // Outils sans options
+            const noOptionsTools = ['layer-move', 'pan', 'scale', 'measure', 'baseline', 'eraser']; // Outils sans options
             // baseline n'a pas d'options configurables (propriétés fixes)
 
             if (drawingTools.includes(currentMode)) {
@@ -304,7 +304,8 @@
 
             // Empêcher la sélection d'objets quand les outils de dessin sont actifs
             const isSelectionMode = this.state.currentMode === 'select';
-            const isDrawingTool = ['draw', 'curve', 'circle', 'arrow', 'measure', 'scale'].includes(this.state.currentMode);
+            // La gomme agit par balayage : aucun objet ne doit être ciblé/déplacé
+            const isDrawingTool = ['draw', 'curve', 'circle', 'arrow', 'measure', 'scale', 'eraser'].includes(this.state.currentMode);
             // Empêcher la sélection si on est en mode dessin, sinon utiliser la logique normale
             const allowSelection = isDrawingTool ? false : isSelectionMode;
             
@@ -347,7 +348,8 @@ updateCursor() {
         'draw-cursor', 'circle-cursor', 'curve-cursor', 'measure-cursor',
         'scale-cursor', 'baseline-cursor', 'crossing-cursor', 'yield-cursor',
         'skid-mark-cursor', 'select-cursor', 'tool-disabled-cursor',
-        'area-selecting', 'drawing', 'loading-cursor', 'panning-cursor'
+        'area-selecting', 'drawing', 'loading-cursor', 'panning-cursor',
+        'eraser-cursor'
     ];
     
     canvasContainer.classList.remove(...allCursorClasses);
@@ -425,6 +427,9 @@ updateCursor() {
             break;
         case 'skid-mark':
             cursorClass = 'skid-mark-cursor';
+            break;
+        case 'eraser':
+            cursorClass = 'eraser-cursor';
             break;
     }
     
@@ -985,9 +990,10 @@ debugCursor() {
                 console.log(`📏 [SCALE] Auto-calc (96 DPI): ${realDistanceMeters}m @ 1:${scaleDenominator} -> ${planDistanceCm}cm on plan -> ${pixels}px`);
             }
             
-            // Demander uniquement l'échelle finale
-            const finalScaleDenominatorStr = prompt("Quelle sera l'échelle finale de votre plan (ex: 200 pour 1:200) ?", "200");
-            const finalScaleDenominator = parseFloat(finalScaleDenominatorStr);
+            // Échelle finale : fournie par le preset (import Walonmap via la
+            // preview — aucune question), sinon demandée à l'utilisateur
+            const finalScaleDenominator = preset.finalScaleDenominator ||
+                parseFloat(prompt("Quelle sera l'échelle finale de votre plan (ex: 200 pour 1:200) ?", "200"));
             
             if (isNaN(finalScaleDenominator) || finalScaleDenominator <= 0) {
                 alert("Entrée invalide pour l'échelle finale.");
@@ -1001,8 +1007,15 @@ debugCursor() {
 
             console.log('📏 [SCALE] Ratio calculé:', this.state.scaleInfo.ratio);
 
-            // Calculer et appliquer le zoom
-            const newZoom = scaleDenominator / finalScaleDenominator;
+            // Calculer et appliquer le zoom ; un zoom minimal éventuel
+            // (preset.minZoom) garantit que l'image remplit au moins tout
+            // l'espace d'affichage (largeur et hauteur), même si l'échelle
+            // finale choisie l'afficherait plus petite
+            let newZoom = scaleDenominator / finalScaleDenominator;
+            if (preset.minZoom && preset.minZoom > newZoom) {
+                newZoom = preset.minZoom;
+                console.log(`🔍 [SCALE] Zoom relevé au minimum de couverture de l'affichage: ${newZoom}`);
+            }
             console.log(`🔍 [SCALE] Application du zoom: ${newZoom} (Base: 1:${scaleDenominator}, Finale: 1:${finalScaleDenominator})`);
             
             document.dispatchEvent(new CustomEvent('apply-zoom', { detail: { zoom: newZoom } }));

@@ -29,6 +29,7 @@
                 <button id="btn-draw" class="tool" title="Dessiner Ligne">〰️</button>
                 <button id="btn-curve" class="tool" title="Dessiner Courbe">︵</button>
                 <button id="btn-circle" class="tool" title="Dessiner Cercle">⚪</button>
+                <button id="btn-eraser" class="tool" title="Gomme : effacer (rendre transparent) sur le calque image actif">🧽</button>
             </div>
             <div class="tool-group" id="measure-tools">
                 <strong>Mesures :</strong>
@@ -183,12 +184,95 @@
                 <p><strong>2.</strong> Ensuite, ajoutez une image de fond en utilisant le bouton 🖼️ dans la barre des calques en bas.</p>
             </div>
         </main>
-            <!-- Conteneur pour la vue web -->
+            <!-- Visionneuse Walonmap intégrée -->
             <div id="webview-container" style="display: none;">
-                <iframe id="webview-frame" src=""></iframe>
-                <button id="btn-close-webview">Retour à l'éditeur</button>
+                <div class="webview-header">
+                    <span class="webview-title">🌍 Carte Walonmap</span>
+                    <span class="webview-search">
+                        <input type="text" id="webview-search-input" placeholder="Rechercher une adresse…" autocomplete="off" spellcheck="false">
+                        <div id="webview-search-results" style="display: none;"></div>
+                    </span>
+                    <span class="webview-layers">
+                        <label class="webview-layer-label" for="webview-basemap-select">Fond :</label>
+                        <select id="webview-basemap-select" title="Choisir le fond de plan">
+                            <option value="ign" selected>Cartoweb.be (IGN)</option>
+                            <option value="spw">Fond SPW</option>
+                            <option value="leger">Fond léger</option>
+                            <option value="ortho">Orthophoto 2023</option>
+                        </select>
+                        <span class="webview-layer-toggle webview-picc-wrap">
+                            <label class="webview-layer-toggle" title="Plan Intégré de Coordination : détail des bâtiments, voies, hydrographie…">
+                                <input type="checkbox" id="webview-layer-picc"> PICC
+                            </label>
+                            <button type="button" id="btn-webview-picc-menu" title="Choisir les données PICC à afficher">▾</button>
+                            <div id="webview-picc-menu" style="display: none;"></div>
+                        </span>
+                    </span>
+                    <span class="webview-actions">
+                        <button id="btn-webview-zoom-out" title="Zoom arrière">−</button>
+                        <button id="btn-webview-zoom-in" title="Zoom avant">+</button>
+                        <button id="btn-webview-import" title="Utiliser cette vue comme image de fond du plan">📥 Utiliser comme fond</button>
+                        <button id="btn-close-webview">Retour à l'éditeur</button>
+                    </span>
+                </div>
+                <div id="webview-map-area">
+                    <div id="webview-image-stack"></div>
+                    <div id="webview-scale-info" class="webview-badge">
+                        <div id="webview-scalebar">
+                            <span id="webview-scalebar-label"></span>
+                            <div id="webview-scalebar-bar"></div>
+                        </div>
+                        <span id="webview-scale-denominator"></span>
+                    </div>
+                    <div id="webview-loading" class="webview-overlay" style="display: none;">
+                        <div class="spinner"></div>
+                        <span>Chargement de la carte…</span>
+                    </div>
+                    <div id="webview-error" class="webview-overlay" style="display: none;"></div>
+                    <canvas id="webview-baseline-canvas"></canvas>
+                    <div id="webview-baseline-bar" style="display: none;">
+                        <span id="webview-baseline-msg"></span>
+                        <button type="button" id="btn-webview-baseline-trace">📐 Tracer la ligne de base</button>
+                        <button type="button" id="btn-webview-baseline-skip">Importer sans ligne de base</button>
+                        <button type="button" id="btn-webview-baseline-cancel" style="display: none;">Annuler</button>
+                    </div>
+                </div>
+                <!-- Preview d'import : vue réorientée à l'échelle choisie, cadrée
+                     aux dimensions de la zone d'affichage de l'éditeur -->
+                <div id="webview-preview" style="display: none;">
+                    <div id="webview-preview-stage">
+                        <img id="webview-preview-fond" alt="" draggable="false">
+                        <img id="webview-preview-picc" alt="" draggable="false">
+                        <!-- Ligne de base tracée : superposition visible pour cadrer
+                             précisément (positionnée par walonmap.js, suit l'image) -->
+                        <div id="webview-preview-ligne" style="display: none;"></div>
+                        <div id="webview-preview-frame"></div>
+                        <div id="webview-preview-hint">Glissez l'image pour cadrer la zone à importer</div>
+                        <div id="webview-preview-status" style="display: none;"></div>
+                    </div>
+                    <!-- Bascule 180° (vue réorientée par ligne de base) : flottante
+                         à mi-hauteur du côté droit, hors de la stage (le pointerdown
+                         de la stage déclenche le glisser de l'image) -->
+                    <button type="button" id="btn-webview-preview-flip" style="display: none;" title="Pivoter l'image de 180° : proposer l'autre orientation de la ligne de base">🔄 Pivoter 180°</button>
+                    <div id="webview-preview-topbar">
+                        <span class="webview-preview-label">Échelle du plan :</span>
+                        <button type="button" class="webview-scale-btn" data-scale="100">1:100</button>
+                        <button type="button" class="webview-scale-btn" data-scale="200">1:200</button>
+                        <button type="button" class="webview-scale-btn" data-scale="250">1:250</button>
+                        <button type="button" class="webview-scale-btn" data-scale="500">1:500</button>
+                        <button type="button" class="webview-scale-btn" data-scale="1000">1:1000</button>
+                    </div>
+                    <div id="webview-preview-bottombar">
+                        <span id="webview-preview-dims"></span>
+                        <button type="button" id="btn-webview-preview-import" disabled>📥 Importer</button>
+                        <button type="button" id="btn-webview-preview-cancel">Annuler</button>
+                    </div>
+                    <div id="webview-preview-loading" class="webview-overlay" style="display: none;">
+                        <div class="spinner"></div>
+                        <span>Préparation de l'aperçu…</span>
+                    </div>
+                </div>
             </div>
-        </main>
 
         <!-- Panneau des calques -->
         <footer class="layers-panel">
@@ -499,17 +583,20 @@
     </script>
     
     <!-- 2. Ensuite les modules dans l'ordre de dépendance -->
-    <script src="modules/state.js"></script>
-    <script src="modules/layers.js"></script>
-    <script src="modules/canvas.js"></script>
-    <script src="modules/tools.js"></script>
-    <script src="modules/project.js"></script>
-    <script src="modules/ui.js"></script>
-    <script src="modules/export.js"></script>
-    <script src="modules/events.js"></script>
-	<script src="modules/projections.js"></script>
-    <script src="modules/layer-transform.js"></script>
+    <script src="modules/state.js?v=20260916-3"></script>
+    <script src="modules/layers.js?v=20260916-3"></script>
+    <script src="modules/canvas.js?v=20260916-3"></script>
+    <script src="modules/tools.js?v=20260916-3"></script>
+    <script src="modules/project.js?v=20260916-3"></script>
+    <script src="modules/ui.js?v=20260916-3"></script>
+    <script src="modules/export.js?v=20260916-3"></script>
+    <script src="modules/walonmap.js?v=20260917-3"></script>
+    <script src="modules/events.js?v=20260916-5"></script>
+	<script src="modules/projections.js?v=20260916-3"></script>
+    <script src="modules/layer-transform.js?v=20260916-3"></script>
+    <!-- 2bis. Mode guidé (primo-utilisateurs) -->
+    <script src="modules/guide.js?v=20260917-1"></script>
     <!-- 3. Enfin l'initialisation -->
-    <script src="app.js"></script>
+    <script src="app.js?v=20260916-6"></script>
 </body>
 </html>

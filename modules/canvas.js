@@ -659,8 +659,9 @@
         return;
     }
 
-    // Pas de dessin en mode layer-move, pan ou select
-    if (this.state.currentMode === 'layer-move' || this.state.currentMode === 'pan' || this.state.currentMode === 'select') {
+    // Pas de dessin en mode layer-move, pan, select ou gomme (la gomme est
+    // gérée au niveau du conteneur, voir EventManager.startErasing)
+    if (this.state.currentMode === 'layer-move' || this.state.currentMode === 'pan' || this.state.currentMode === 'select' || this.state.currentMode === 'eraser') {
         console.log(`🖱️ [DEBUG] Mode ${this.state.currentMode} - pas de dessin`);
         return;
     }

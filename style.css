@@ -397,26 +397,283 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
 .pan-cursor { cursor: grab; }
 .panning-cursor { cursor: grabbing; }
 
-/* Styles pour la vue web */
+/* Styles pour la visionneuse Walonmap intégrée */
 #webview-container {
-    position: absolute;
+    position: fixed;
     top: 0;
     left: 0;
     width: 100%;
     height: 100%;
-    z-index: 50;
-    background-color: #3a3a3a;
+    /* Au-dessus de toute l'interface de l'éditeur (canvas 1000, guide 10001),
+       mais sous la modale de disclaimer (20000) */
+    z-index: 11000;
+    display: none;
+    flex-direction: column;
+    background-color: #1e1e1e;
 }
-#webview-frame {
+.webview-header {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 15px;
+    background-color: #2d2d2d;
+    border-bottom: 1px solid #555;
+    flex-wrap: wrap;
+}
+.webview-title {
+    font-weight: bold;
+    color: #eee;
+    white-space: nowrap;
+}
+/* --- Recherche d'adresse --- */
+.webview-search {
+    position: relative;
+    flex: 1;
+    min-width: 180px;
+    max-width: 340px;
+}
+#webview-search-input {
     width: 100%;
-    height: 100%;
-    border: none;
+    box-sizing: border-box;
+    padding: 7px 10px;
+    background-color: #1e1e1e;
+    border: 1px solid #555;
+    border-radius: 5px;
+    color: #eee;
+    font-size: 13px;
 }
-#btn-close-webview {
+#webview-search-input:focus {
+    outline: none;
+    border-color: #007acc;
+}
+#webview-search-results {
     position: absolute;
-    top: 10px;
-    right: 10px;
-    z-index: 51;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    background-color: #2d2d2d;
+    border: 1px solid #555;
+    border-radius: 5px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+    z-index: 20;
+    max-height: 280px;
+    overflow-y: auto;
+}
+.webview-search-item {
+    padding: 8px 10px;
+    color: #ddd;
+    font-size: 13px;
+    cursor: pointer;
+    border-bottom: 1px solid #3a3a3a;
+}
+.webview-search-item:last-child {
+    border-bottom: none;
+}
+.webview-search-item:hover {
+    background-color: #007acc;
+    color: white;
+}
+.webview-search-empty {
+    padding: 8px 10px;
+    color: #888;
+    font-size: 13px;
+    font-style: italic;
+}
+/* --- Choix des couches (fond de plan + superpositions) --- */
+.webview-layers {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+}
+.webview-layer-label {
+    color: #aaa;
+    font-size: 13px;
+}
+#webview-basemap-select {
+    padding: 6px 8px;
+    background-color: #1e1e1e;
+    border: 1px solid #555;
+    border-radius: 5px;
+    color: #eee;
+    font-size: 13px;
+    cursor: pointer;
+}
+.webview-layer-toggle {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: #ddd;
+    font-size: 13px;
+    cursor: pointer;
+    user-select: none;
+}
+.webview-layer-toggle input {
+    cursor: pointer;
+    accent-color: #007acc;
+}
+/* Sélecteur des données PICC (menu déroulant façon Walonmap) */
+.webview-picc-wrap {
+    position: relative;
+    gap: 2px;
+}
+#btn-webview-picc-menu {
+    background: none;
+    border: 1px solid #555;
+    border-radius: 4px;
+    color: #ddd;
+    font-size: 10px;
+    line-height: 1;
+    padding: 3px 5px;
+    cursor: pointer;
+}
+#btn-webview-picc-menu:hover {
+    background-color: #333;
+}
+#webview-picc-menu {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 11500;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 250px;
+    max-height: 70vh;
+    overflow-y: auto;
+    background-color: #2d2d2d;
+    border: 1px solid #555;
+    border-radius: 6px;
+    padding: 10px 12px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+#webview-picc-menu label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #ddd;
+    font-size: 13px;
+    cursor: pointer;
+    padding: 3px 0;
+    white-space: nowrap;
+}
+/* Arbre PICC : thèmes dépliables + sous-catégories */
+.webview-picc-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 0;
+}
+.webview-picc-name {
+    color: #ddd;
+    font-size: 13px;
+    white-space: nowrap;
+}
+.webview-picc-expand {
+    margin-left: auto;
+    background: none;
+    border: none;
+    color: #aaa;
+    font-size: 11px;
+    line-height: 1;
+    padding: 3px 5px;
+    cursor: pointer;
+}
+.webview-picc-expand:hover {
+    color: #fff;
+}
+.webview-picc-children {
+    margin: 1px 0 5px 22px;
+    display: flex;
+    flex-direction: column;
+}
+.webview-picc-children label {
+    color: #bbb;
+    font-size: 12px;
+    padding: 2px 0;
+}
+.webview-picc-menu-title {
+    color: #aaa;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 5px;
+}
+.webview-picc-menu-actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 7px;
+}
+.webview-picc-menu-actions button {
+    flex: 1;
+    background-color: #1e1e1e;
+    border: 1px solid #555;
+    border-radius: 4px;
+    color: #ddd;
+    font-size: 12px;
+    padding: 4px 6px;
+    cursor: pointer;
+}
+.webview-picc-menu-actions button:hover {
+    background-color: #333;
+}
+/* Menu PICC inactif tant que la case PICC est décochée */
+#webview-picc-menu.disabled {
+    opacity: 0.45;
+    pointer-events: none;
+}
+#btn-webview-picc-menu.disabled {
+    opacity: 0.4;
+}
+/* --- Échelle graphique (barre façon Walonmap) + échelle numérique --- */
+#webview-scale-info {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    padding: 6px 10px;
+    background-color: rgba(30, 30, 30, 0.8);
+    border: 1px solid #555;
+    border-radius: 5px;
+    pointer-events: none;
+    z-index: 5;
+    max-width: calc(100% - 20px);
+}
+#webview-scalebar {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+}
+#webview-scalebar-label {
+    color: #eee;
+    font-size: 11px;
+    line-height: 1;
+    white-space: nowrap;
+}
+/* Barre : segments alternés clairs/fonds, ouverte en haut, comme une règle */
+#webview-scalebar-bar {
+    height: 7px;
+    border: 2px solid #ddd;
+    border-top: none;
+    background: repeating-linear-gradient(to right, #ddd 0, #ddd 50%, transparent 50%, transparent 100%);
+    min-width: 24px;
+}
+#webview-scale-denominator {
+    color: #ccc;
+    font-size: 12px;
+    white-space: nowrap;
+    padding-bottom: 1px;
+}
+.webview-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+}
+.webview-actions button {
     padding: 8px 15px;
     background-color: #007acc;
     border: 1px solid #005fa3;
@@ -424,10 +681,319 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
     border-radius: 5px;
     cursor: pointer;
     font-size: 14px;
-    box-shadow: 0 2px 10px rgba(0,0,0,0.5);
+}
+.webview-actions button:hover {
+    background-color: #005fa3;
+}
+#btn-webview-zoom-in,
+#btn-webview-zoom-out {
+    width: 36px;
+    padding: 8px 0;
+    font-size: 18px;
+    font-weight: bold;
+    text-align: center;
+}
+#btn-webview-import {
+    background-color: #28a745;
+    border-color: #1e7e34;
+}
+#btn-webview-import:hover {
+    background-color: #1e7e34;
+}
+#btn-close-webview {
+    background-color: #6c757d;
+    border-color: #545b62;
 }
 #btn-close-webview:hover {
+    background-color: #545b62;
+}
+#webview-map-area {
+    position: relative;
+    flex: 1;
+    overflow: hidden;
+    cursor: grab;
+    background-color: #1e1e1e;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+}
+#webview-map-area.panning {
+    cursor: grabbing;
+}
+/* Pile d'images : une image par couche active (fond + superpositions),
+   empilées au même endroit. Le déplacement applique un transform à la pile. */
+#webview-image-stack {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+}
+#webview-image-stack img {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    user-select: none;
+    -webkit-user-drag: none;
+}
+.webview-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    color: #ddd;
+    font-size: 15px;
+    background-color: rgba(30, 30, 30, 0.6);
+    pointer-events: none;
+}
+#webview-error {
+    color: #ff8a8a;
+    background-color: rgba(30, 30, 30, 0.85);
+}
+.spinner {
+    width: 36px;
+    height: 36px;
+    border: 4px solid #555;
+    border-top-color: #007acc;
+    border-radius: 50%;
+    animation: webview-spin 0.9s linear infinite;
+}
+@keyframes webview-spin {
+    to { transform: rotate(360deg); }
+}
+/* --- Ligne de base : tracé sur la carte + bandeau de proposition --- */
+#webview-baseline-canvas {
+    position: absolute;
+    inset: 0;
+    z-index: 6;
+    pointer-events: none;
+}
+#webview-baseline-bar {
+    position: absolute;
+    top: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: none; /* affiché/masqué par walonmap.js */
+    align-items: center;
+    gap: 10px;
+    max-width: calc(100% - 24px);
+    padding: 8px 14px;
+    background-color: rgba(30, 30, 30, 0.92);
+    border: 1px solid #007acc;
+    border-radius: 6px;
+    z-index: 7;
+}
+#webview-baseline-msg {
+    color: #eee;
+    font-size: 13px;
+}
+#webview-baseline-bar button {
+    padding: 6px 12px;
+    background-color: #007acc;
+    border: 1px solid #005fa3;
+    color: white;
+    border-radius: 5px;
+    cursor: pointer;
+    font-size: 13px;
+    white-space: nowrap;
+}
+#webview-baseline-bar button:hover {
     background-color: #005fa3;
+}
+#btn-webview-baseline-trace {
+    background-color: #28a745;
+    border-color: #1e7e34;
+}
+#btn-webview-baseline-trace:hover {
+    background-color: #1e7e34;
+}
+#btn-webview-baseline-cancel {
+    background-color: #6c757d;
+    border-color: #545b62;
+}
+#btn-webview-baseline-cancel:hover {
+    background-color: #545b62;
+}
+#webview-map-area.drawing-baseline {
+    cursor: crosshair;
+}
+
+/* --- Preview d'import : vue réorientée à l'échelle choisie, cadrage par glisser --- */
+#webview-preview {
+    position: absolute;
+    inset: 0;
+    display: none; /* affiché/masqué par walonmap.js (flex) */
+    flex-direction: column;
+    background-color: #141414;
+    z-index: 20; /* au-dessus du header de la visionneuse */
+}
+#webview-preview-stage {
+    position: relative;
+    flex: 1;
+    overflow: hidden;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+#webview-preview-stage.dragging {
+    cursor: grabbing;
+}
+#webview-preview-fond,
+#webview-preview-picc {
+    position: absolute;
+    pointer-events: none; /* le glisser est porté par la stage */
+    user-select: none;
+    -webkit-user-drag: none;
+}
+#webview-preview-frame {
+    position: absolute;
+    border: 3px dashed #ffb000;
+    box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.35);
+    pointer-events: none;
+}
+/* Ligne de base tracée, superposée à l'image de la preview : positionnée par
+   walonmap.js (positionPreviewImages), suit l'image au glisser et au layout */
+#webview-preview-ligne {
+    position: absolute;
+    height: 0;
+    border-top: 3px dashed #ff453a;
+    filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.8));
+    pointer-events: none;
+    z-index: 1;
+}
+#webview-preview-hint {
+    position: absolute;
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 6px 14px;
+    background-color: rgba(30, 30, 30, 0.85);
+    border: 1px solid #555;
+    border-radius: 14px;
+    color: #ccc;
+    font-size: 13px;
+    pointer-events: none;
+    white-space: nowrap;
+}
+#webview-preview-status {
+    position: absolute;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100% - 32px);
+    padding: 8px 14px;
+    background-color: rgba(80, 20, 20, 0.92);
+    border: 1px solid #a33;
+    border-radius: 6px;
+    color: #ffb8b8;
+    font-size: 13px;
+    pointer-events: none;
+}
+.webview-preview-label {
+    color: #aaa;
+    font-size: 13px;
+}
+.webview-scale-btn {
+    padding: 6px 12px;
+    background-color: #1e1e1e;
+    border: 1px solid #555;
+    color: #eee;
+    border-radius: 5px;
+    cursor: pointer;
+    font-size: 13px;
+}
+.webview-scale-btn:hover {
+    border-color: #007acc;
+}
+.webview-scale-btn.active {
+    background-color: #007acc;
+    border-color: #005fa3;
+    color: white;
+}
+/* Bascule 180° de la preview : flottante à mi-hauteur du côté droit, au-dessus
+   de la stage (z-index 1) mais sous le voile de chargement (z-index 2) —
+   pas cliquable pendant un rendu */
+#btn-webview-preview-flip {
+    position: absolute;
+    right: 15px;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 1;
+    padding: 8px 12px;
+    background-color: rgba(30, 30, 30, 0.92);
+    border: 1px solid #555;
+    color: #eee;
+    border-radius: 5px;
+    cursor: pointer;
+    font-size: 13px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+    white-space: nowrap;
+}
+#btn-webview-preview-flip:hover {
+    border-color: #007acc;
+}
+#webview-preview-topbar,
+#webview-preview-bottombar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 15px;
+    background-color: #2d2d2d;
+    border-top: 1px solid #555;
+}
+#webview-preview-topbar {
+    border-top: none;
+    border-bottom: 1px solid #555;
+}
+#webview-preview-bottombar {
+    justify-content: flex-end;
+}
+#webview-preview-dims {
+    flex: 1;
+    color: #aaa;
+    font-size: 13px;
+}
+#btn-webview-preview-import {
+    padding: 6px 12px;
+    background-color: #28a745;
+    border: 1px solid #1e7e34;
+    color: white;
+    border-radius: 5px;
+    cursor: pointer;
+    font-size: 13px;
+}
+#btn-webview-preview-import:hover:not(:disabled) {
+    background-color: #1e7e34;
+}
+#btn-webview-preview-import:disabled {
+    background-color: #3a3a3a;
+    border-color: #555;
+    color: #888;
+    cursor: not-allowed;
+}
+#btn-webview-preview-cancel {
+    padding: 6px 12px;
+    background-color: #6c757d;
+    border: 1px solid #545b62;
+    color: white;
+    border-radius: 5px;
+    cursor: pointer;
+    font-size: 13px;
+}
+#btn-webview-preview-cancel:hover {
+    background-color: #545b62;
+}
+/* Le voile de chargement de la preview est absolu dans #webview-preview et
+   bloque les interactions (glisser, boutons) pendant qu'il est affiché */
+#webview-preview-loading {
+    z-index: 2;
+    pointer-events: auto;
 }
 
 
@@ -889,6 +1455,14 @@ body.fullscreen-active .layers-panel.hidden {
 #canvas-container.fill-cursor *,
 #canvas-container.fill-cursor canvas {
     cursor: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="black" d="M12 2C13.1 2 14 2.9 14 4C14 5.1 13.1 6 12 6C10.9 6 10 5.1 10 4C10 2.9 10.9 2 12 2ZM21 9V7L15 1H9V3H7V9C7 11.76 9.24 14 12 14S17 11.76 17 9V8H21V9ZM5 16H19V18H5V16ZM5 20H19V22H5V20Z"/></svg>') 12 12, crosshair !important;
+}
+
+/* Mode gomme : effacer (rendre transparent) le calque actif — icône en forme
+   de vraie gomme inclinée (et non un cercle barré, assimilable à un interdit) */
+#canvas-container.eraser-cursor,
+#canvas-container.eraser-cursor *,
+#canvas-container.eraser-cursor canvas {
+    cursor: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g transform="rotate(-35 11 13)"><rect x="4" y="9" width="14" height="8" rx="1.5" fill="white" stroke="black" stroke-width="1.8"/><line x1="9" y1="9" x2="9" y2="17" stroke="black" stroke-width="1.5"/></g><circle cx="19" cy="19" r="1.6" fill="black"/></svg>') 12 12, crosshair !important;
 }
 
 /* Mode texte */
