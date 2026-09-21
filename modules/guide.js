@@ -1,4 +1,11 @@
 // modules/guide.js - Mode guidé pour primo-utilisateurs
+// Version 1.10 - Étape « Sauvegardez votre projet » : texte recentré sur la
+// sauvegarde régulière ; le halo sur 💾 devient durable (l'écrasement de
+// className par updateProjectToolsState, tools.js, le retirait)
+// Version 1.9 - Bouton « Retour à l'éditeur » de la visionneuse grisé
+// pendant la préparation du fond (étapes carte → import) : le retour à
+// l'éditeur ne redevient possible qu'une fois le plan importé, pour garder
+// la cohérence du parcours
 // Version 1.8 - Étape « Barre des calques » scindée en trois bulles (intro,
 // Vue du ciel, Calque de dessin) ; cible par fonction (elem) + placement
 // « dessus » pour ancrer la bulle au-dessus d'une ligne de calque
@@ -59,13 +66,16 @@
         { id: 'eraser',   btn: 'btn-eraser',      label: 'Gomme (corrections)' }
     ];
 
-    // Boutons de l'éditeur grisés pendant la préparation du fond (étapes 1-7)
+    // Boutons de l'éditeur grisés pendant la préparation du fond (étapes 1-7).
+    // Inclut « Retour à l'éditeur » de la visionneuse : tant que le plan n'est
+    // pas importé, le parcours reste dans le module Walonmap.
     const RESTRICTED_BTNS = [
         'btn-draw', 'btn-curve', 'btn-circle', 'btn-add-arrow', 'btn-add-text',
         'btn-add-signs', 'btn-add-car', 'btn-add-landmark', 'btn-crossing',
         'btn-skid-mark', 'btn-fill', 'btn-eraser', 'btn-measure', 'btn-scale',
         'btn-manual-calibration', 'btn-baseline', 'btn-export-pdf',
-        'btn-export-png', 'btn-import-drone', 'btn-instructions'
+        'btn-export-png', 'btn-import-drone', 'btn-instructions',
+        'btn-close-webview'
     ];
 
     // Étapes du parcours. advanceOn : sélecteur dont un clic termine l'étape ;
@@ -92,7 +102,7 @@
         },
         {
             id: 'importer', list: 'importer', titre: 'Centrer la vue',
-            texte: "Centrer la vue sur l'endroit voulu en la déplaçant à l'aide de la souris et cliquez ensuite sur le bouton ci-dessus.",
+            texte: "Centrer la vue sur l'endroit voulu en la déplaçant à l'aide de la souris. Si un élément du plan affiché vous dérange, cliquez sur la flèche à côté de PICC pour décocher l'élément dérangeant. Une fois que vous êtes satisfait, appuyez sur le bouton Utiliser comme fond",
             target: '#btn-webview-import', blocking: false, halo: true,
             advanceOn: '#btn-webview-import'
         },
@@ -162,7 +172,7 @@
         },
         {
             id: 'sauvegarde', list: 'sauvegarde', titre: 'Sauvegardez votre projet',
-            texte: "Sauvegardez votre projet avec le bouton 💾 ci-dessus pour conserver votre travail. Vous pourrez ensuite exporter votre croquis en PDF quand vous l'estimerez terminé.",
+            texte: "Pensez à sauvegarder régulièrement votre projet en cliquant sur le bouton ci-dessus",
             target: '#btn-save-project', blocking: false, halo: true,
             advanceOn: '#btn-save-project',
             boutons: [{ label: 'Continuer', action: 'advance' }]

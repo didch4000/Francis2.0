@@ -2613,26 +2613,31 @@ debugCursor() {
                     this.forceButtonProperties();
                 }
                 
-                // Mise à jour simple des états (sans log si pas de changement)
+                // Mise à jour simple des états (sans log si pas de changement).
+                // classList plutôt qu'assignation de className : une assignation
+                // totale effaçait les classes posées par d'autres modules
+                // (ex. guide-halo du mode guidé sur le bouton sauvegarde)
                 // Bouton de chargement - toujours actif
                 loadButton.disabled = false;
                 loadButton.removeAttribute('disabled');
-                loadButton.className = 'project-btn-active';
-                
+                loadButton.classList.add('project-btn-active');
+                loadButton.classList.remove('project-btn-disabled');
+
                 // Bouton nouveau - toujours actif
                 newButton.disabled = false;
                 newButton.removeAttribute('disabled');
-                newButton.className = 'project-btn-active';
-                
+                newButton.classList.add('project-btn-active');
+                newButton.classList.remove('project-btn-disabled');
+
                 // Bouton sauvegarde - selon les calques
+                saveButton.classList.toggle('project-btn-active', hasDrawingLayer);
+                saveButton.classList.toggle('project-btn-disabled', !hasDrawingLayer);
                 if (hasDrawingLayer) {
                     saveButton.disabled = false;
                     saveButton.removeAttribute('disabled');
-                    saveButton.className = 'project-btn-active';
                 } else {
                     saveButton.disabled = true;
                     saveButton.setAttribute('disabled', 'true');
-                    saveButton.className = 'project-btn-disabled';
                 }
                 
             } else {

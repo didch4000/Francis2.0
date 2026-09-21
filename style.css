@@ -33,6 +33,23 @@ body {
     white-space: nowrap;
 }
 
+/* Bulle d'aide au survol d'un outil grisé (calque de dessin inactif) */
+#disabled-tool-hint {
+    position: fixed;
+    z-index: 11500;
+    display: none;
+    max-width: 260px;
+    background: #252526;
+    border: 1px solid #007acc;
+    border-radius: 6px;
+    color: #eee;
+    font-size: 12.5px;
+    line-height: 1.4;
+    padding: 6px 10px;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, .45);
+    pointer-events: none;
+}
+
 /* Définir l'ordre explicite de tous les groupes */
 #project-tools { order: 1; }
 #main-tools { order: 2; }

@@ -36,6 +36,13 @@
             }
 
             try {
+                this.setupDisabledToolHints();
+                console.log('✅ Bulle outils grisés initialisée');
+            } catch (error) {
+                console.error('❌ Erreur setupDisabledToolHints:', error);
+            }
+
+            try {
                 this.updateFillOptionsUI();
                 console.log('✅ Fill Options UI mis à jour');
             } catch (error) {
@@ -288,6 +295,74 @@
             if (this.state.scaleInfo.ratio > 0 && !this.state.isDroneImport) {
                 document.getElementById('btn-scale').disabled = true;
             }
+        }
+
+        // Bulle au survol d'un outil grisé. Les groupes grisés sont en
+        // pointer-events:none : ni événements souris ni hit-test sur leurs
+        // boutons — d'où la détection géométrique (rectangles). Le message
+        // reflète la cause réelle du grisage : calque de dessin inactif, ou
+        // pour la rubrique « Ajouter Objet » (véhicule/repère), ligne de base
+        // ou échelle absente.
+        setupDisabledToolHints() {
+            if (document.getElementById('disabled-tool-hint')) return;
+            const hint = document.createElement('div');
+            hint.id = 'disabled-tool-hint';
+            hint.setAttribute('role', 'tooltip');
+            document.body.appendChild(hint);
+
+            const MSG_CALQUE = "Sélectionnez le calque de dessin pour pouvoir utiliser cet outil.";
+            const MSG_LB = "Tracez d'abord la ligne de base pour pouvoir utiliser cet outil.";
+            const MSG_ECHELLE = "Calibrez d'abord l'échelle pour pouvoir utiliser cet outil.";
+            const OBJETS_AVEC_LB = ['btn-add-car', 'btn-add-landmark'];
+            // Seuls ces groupes sont grisés par la logique « calque de dessin
+            // inactif » — exclut notamment Projet / Vue, dont la classe
+            // .disabled est neutralisée visuellement par ailleurs
+            const GROUPES_CONCERNES = ['main-tools', 'measure-tools', 'object-tools'];
+
+            // Renvoie { btn, msg } ou null. Détection géométrique : les
+            // groupes grisés sont en pointer-events:none, donc exclus du
+            // hit-test (elementFromPoint comme événements souris) — on teste
+            // les rectangles des boutons des groupes concernés.
+            const outilGriseSousCurseur = (e) => {
+                if (this.state.workflowState !== 'ready_for_drawing') return null;
+                const dl = this.state.layers.find(l => l.name === this.state.DRAWING_LAYER_NAME);
+                const calqueInactif = !dl || dl.id !== this.state.activeLayerId;
+                const x = e.clientX, y = e.clientY;
+                for (const id of GROUPES_CONCERNES) {
+                    const groupe = document.getElementById(id);
+                    if (!groupe || groupe.getClientRects().length === 0) continue;
+                    const groupeGrise = groupe.classList.contains('disabled');
+                    for (const btn of groupe.querySelectorAll('button')) {
+                        if (!btn.disabled && !groupeGrise) continue;
+                        const r = btn.getBoundingClientRect();
+                        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+                            // « Ajouter Objet » : causes spécifiques véhicule/repère
+                            if (id === 'object-tools' && !calqueInactif &&
+                                OBJETS_AVEC_LB.includes(btn.id)) {
+                                const lbExiste = !!(dl.fabricCanvas &&
+                                    dl.fabricCanvas.getObjects().some(o => o.isBaseline));
+                                if (!lbExiste) return { btn, msg: MSG_LB };
+                                if (this.state.scaleInfo.ratio <= 0) return { btn, msg: MSG_ECHELLE };
+                                return null;
+                            }
+                            return calqueInactif ? { btn, msg: MSG_CALQUE } : null;
+                        }
+                    }
+                }
+                return null;
+            };
+
+            document.addEventListener('mousemove', (e) => {
+                const hit = outilGriseSousCurseur(e);
+                if (!hit) { hint.style.display = 'none'; return; }
+                hint.textContent = hit.msg;
+                hint.style.display = 'block';
+                hint.style.visibility = 'hidden';
+                const r = hit.btn.getBoundingClientRect();
+                hint.style.left = `${Math.min(Math.max(8, r.left), innerWidth - hint.offsetWidth - 8)}px`;
+                hint.style.top = `${r.bottom + 8}px`;
+                hint.style.visibility = 'visible';
+            });
         }
 
         disableAllToolsExcept(exceptions) {
