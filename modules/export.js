@@ -389,7 +389,7 @@
             const rectX = x - 10;
             const rectY = y - 40;
             const rectWidth = barWidthPixels + 20;
-            const rectHeight = 80;
+            const rectHeight = 60;
             ctx.fillStyle = 'white';
             ctx.fillRect(rectX, rectY, rectWidth, rectHeight);
 
@@ -412,13 +412,6 @@
             ctx.moveTo(x + barWidthPixels, y - tickHeight / 2);
             ctx.lineTo(x + barWidthPixels, y + tickHeight / 2);
             ctx.stroke();
-
-            if (this.state.scaleInfo.userDefinedScaleDenominator) {
-                const scaleText = `Échelle 1:${Math.round(this.state.scaleInfo.userDefinedScaleDenominator)}`;
-                ctx.textAlign = 'left';
-                ctx.font = '14px sans-serif';
-                ctx.fillText(scaleText, x, y + 25);
-            }
         }
 
         generatePDF(canvas, title, legendText) {
