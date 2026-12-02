@@ -19,11 +19,13 @@
             document.addEventListener('signs-data-loaded', () => {
                 console.log('🔄 Rechargement des panneaux suite au chargement du fichier externe');
                 this.populateSignsModal();
+                this.populateSignsHoverPreview();
             });
             
             try {
                 this.populateSignsModal();
-                console.log('✅ SignsModal peuplée');
+                this.setupSignsHoverPreview();
+                console.log('✅ SignsModal et preview au survol peuplées');
             } catch (error) {
                 console.error('❌ Erreur populateSignsModal:', error);
             }
@@ -413,6 +415,7 @@
             document.getElementById('object-tools').classList.remove('disabled');
             document.getElementById('drawing-options-tools').classList.remove('disabled');
             document.getElementById('shape-options-tools').classList.remove('disabled');
+            document.getElementById('skid-options-tools')?.classList.remove('disabled');
             document.getElementById('fill-options-tools').classList.remove('disabled');
             document.getElementById('text-options-tools').classList.remove('disabled');
             
@@ -648,21 +651,12 @@
             let stripeThickness = 2; // valeur par défaut
             let stripeColor = '#000000'; // valeur par défaut
             
-            if (activeObject && activeObject.isFilled) {
+            if (activeObject && (activeObject.isFilled || activeObject.isStriped)) {
                 hasFilled = true;
                 if (activeObject.isStriped) {
-                    // Objet rayé direct
+                    // Objet rayé direct ou groupe rayé
                     hasStripes = true;
-                    stripeAngle = activeObject.stripeAngle || 30;
-                    stripeThickness = activeObject.stripeThickness || 2;
-                    stripeColor = activeObject.stripeColor || '#000000';
-                }
-            } else if (activeObject && activeObject.type === 'group' && activeObject.isFilled) {
-                hasFilled = true;
-                if (activeObject.isStriped) {
-                    // Groupe contenant des rayures
-                    hasStripes = true;
-                    stripeAngle = activeObject.stripeAngle || 30;
+                    stripeAngle = activeObject.stripeAngle !== undefined ? activeObject.stripeAngle : 30;
                     stripeThickness = activeObject.stripeThickness || 2;
                     stripeColor = activeObject.stripeColor || '#000000';
                 }
@@ -720,6 +714,26 @@
             } else {
                 // Masquer les contrôles de rayures
                 stripeAngleContainer.style.display = 'none';
+            }
+
+            // Bouton "Modifier segments" : visible uniquement lorsqu'une zone remplie/hachurée est sélectionnée
+            // Le curseur "Tolérance" (utile uniquement pour créer un remplissage) est masqué en mode sélection
+            const segContainer = document.getElementById('fill-segment-edit-container');
+            const segBtn = document.getElementById('btn-edit-fill-segments');
+            const tolContainer = document.getElementById('fill-tolerance-container');
+            const ss = window.PlanEditor?.ShapeSelection;
+            const canEdit = currentMode === 'select' && activeObject && ss && ss.isEditableClosedFilledShape(activeObject);
+
+            if (tolContainer) {
+                tolContainer.style.display = (currentMode === 'fill') ? 'flex' : 'none';
+            }
+            if (segContainer && segBtn) {
+                segContainer.style.display = canEdit ? 'inline-flex' : 'none';
+                if (canEdit) {
+                    const isEditing = ss.isEditingSegments(activeObject);
+                    segBtn.classList.toggle('active', isEditing);
+                    segBtn.textContent = isEditing ? '✓ Terminer segments' : '✏️ Modifier segments';
+                }
             }
         }
 
@@ -796,11 +810,197 @@
         }
 
         showSignsModal() {
+            this.hideSignsHoverPreview();
             document.getElementById('signs-modal').style.display = 'block';
         }
 
         hideSignsModal() {
             document.getElementById('signs-modal').style.display = 'none';
+        }
+
+        setupSignsHoverPreview() {
+            const btn = document.getElementById('btn-add-signs');
+            if (!btn) return;
+
+            let popover = document.getElementById('signs-hover-preview');
+            if (!popover) {
+                popover = document.createElement('div');
+                popover.id = 'signs-hover-preview';
+                popover.className = 'signs-hover-preview';
+                popover.setAttribute('role', 'region');
+                popover.setAttribute('aria-label', 'Aperçu des panneaux disponibles');
+                popover.innerHTML = `
+                    <div class="signs-preview-header">
+                        <span>Panneaux disponibles</span>
+                        <span class="signs-preview-count" id="signs-preview-count"></span>
+                    </div>
+                    <div class="signs-preview-grid" id="signs-preview-grid"></div>
+                    <button type="button" class="signs-preview-more" id="signs-preview-more-btn">Voir tous les panneaux →</button>
+                `;
+                document.body.appendChild(popover);
+            }
+
+            this._signsPreviewEl = popover;
+            this._signsPreviewShowTimer = null;
+            this._signsPreviewHideTimer = null;
+
+            const isButtonActive = () => {
+                if (btn.disabled) return false;
+                const group = btn.closest('.tool-group');
+                if (group && group.classList.contains('disabled')) return false;
+                const modal = document.getElementById('signs-modal');
+                if (modal && modal.style.display === 'block') return false;
+                return true;
+            };
+
+            const positionPopover = () => {
+                const r = btn.getBoundingClientRect();
+                const popW = popover.offsetWidth || 260;
+                const popH = popover.offsetHeight || 220;
+                let left = r.left + r.width / 2 - popW / 2;
+                left = Math.max(8, Math.min(window.innerWidth - popW - 8, left));
+                let top = r.bottom + 8;
+                if (top + popH > window.innerHeight - 8) {
+                    top = Math.max(8, r.top - popH - 8);
+                }
+                popover.style.left = `${Math.round(left)}px`;
+                popover.style.top = `${Math.round(top)}px`;
+            };
+
+            const scheduleShow = () => {
+                if (!isButtonActive()) return;
+                if (this._signsPreviewHideTimer) {
+                    clearTimeout(this._signsPreviewHideTimer);
+                    this._signsPreviewHideTimer = null;
+                }
+                if (popover.classList.contains('visible')) return;
+                if (this._signsPreviewShowTimer) clearTimeout(this._signsPreviewShowTimer);
+                this._signsPreviewShowTimer = setTimeout(() => {
+                    if (!isButtonActive()) return;
+                    if (!popover.querySelector('.signs-preview-item') && this.state.signsData.length > 0) {
+                        this.populateSignsHoverPreview();
+                    }
+                    popover.style.display = 'block';
+                    positionPopover();
+                    requestAnimationFrame(() => popover.classList.add('visible'));
+                }, 160);
+            };
+
+            const scheduleHide = () => {
+                if (this._signsPreviewShowTimer) {
+                    clearTimeout(this._signsPreviewShowTimer);
+                    this._signsPreviewShowTimer = null;
+                }
+                if (this._signsPreviewHideTimer) clearTimeout(this._signsPreviewHideTimer);
+                this._signsPreviewHideTimer = setTimeout(() => {
+                    this.hideSignsHoverPreview();
+                }, 170);
+            };
+
+            btn.addEventListener('mouseenter', scheduleShow);
+            btn.addEventListener('mouseleave', scheduleHide);
+            btn.addEventListener('click', () => this.hideSignsHoverPreview());
+
+            popover.addEventListener('mouseenter', () => {
+                if (this._signsPreviewHideTimer) {
+                    clearTimeout(this._signsPreviewHideTimer);
+                    this._signsPreviewHideTimer = null;
+                }
+            });
+            popover.addEventListener('mouseleave', scheduleHide);
+
+            const moreBtn = document.getElementById('signs-preview-more-btn');
+            if (moreBtn) {
+                moreBtn.addEventListener('click', () => {
+                    this.hideSignsHoverPreview();
+                    this.showSignsModal();
+                });
+            }
+
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') this.hideSignsHoverPreview();
+            });
+            window.addEventListener('resize', () => this.hideSignsHoverPreview());
+
+            this.populateSignsHoverPreview();
+        }
+
+        hideSignsHoverPreview() {
+            if (this._signsPreviewShowTimer) {
+                clearTimeout(this._signsPreviewShowTimer);
+                this._signsPreviewShowTimer = null;
+            }
+            if (this._signsPreviewHideTimer) {
+                clearTimeout(this._signsPreviewHideTimer);
+                this._signsPreviewHideTimer = null;
+            }
+            const popover = this._signsPreviewEl || document.getElementById('signs-hover-preview');
+            if (!popover) return;
+            popover.classList.remove('visible');
+            popover.style.display = 'none';
+        }
+
+        populateSignsHoverPreview() {
+            const grid = document.getElementById('signs-preview-grid');
+            const countEl = document.getElementById('signs-preview-count');
+            const moreBtn = document.getElementById('signs-preview-more-btn');
+            if (!grid) return;
+
+            const allSigns = Array.isArray(this.state.signsData) ? this.state.signsData : [];
+            grid.innerHTML = '';
+
+            if (countEl) {
+                countEl.textContent = allSigns.length > 0 ? `${allSigns.length} panneaux` : '';
+            }
+            if (moreBtn) {
+                moreBtn.textContent = allSigns.length > 0
+                    ? `Voir tous les panneaux (${allSigns.length}) →`
+                    : 'Ouvrir les panneaux →';
+            }
+
+            if (allSigns.length === 0) return;
+
+            // Sélection représentative de 12 panneaux courants (puis complément dans l'ordre)
+            const preferredNames = ['B1', 'B5', 'B9', 'B15', 'B17', 'C1', 'C3', 'D1a', 'A1a', 'A45', 'FeuTri', 'F49'];
+            const picked = [];
+            const pickedSet = new Set();
+
+            for (const name of preferredNames) {
+                const match = allSigns.find(s => s.name === name);
+                if (match && !pickedSet.has(match.name)) {
+                    picked.push(match);
+                    pickedSet.add(match.name);
+                }
+            }
+            for (const s of allSigns) {
+                if (picked.length >= 12) break;
+                if (!pickedSet.has(s.name)) {
+                    picked.push(s);
+                    pickedSet.add(s.name);
+                }
+            }
+
+            picked.slice(0, 12).forEach(sign => {
+                const item = document.createElement('button');
+                item.type = 'button';
+                item.className = 'signs-preview-item';
+                item.title = `Cliquer pour ajouter le panneau ${sign.name}`;
+
+                const img = document.createElement('img');
+                img.src = sign.dataUrl;
+                img.alt = sign.name;
+
+                const label = document.createElement('span');
+                label.textContent = sign.name;
+
+                item.appendChild(img);
+                item.appendChild(label);
+                item.addEventListener('click', () => {
+                    this.toolsManager.addSignToCanvas(sign.dataUrl, sign.name);
+                    this.hideSignsHoverPreview();
+                });
+                grid.appendChild(item);
+            });
         }
 
         showLandmarkModal() {
@@ -823,12 +1023,12 @@
             const vehicleColorInput = document.getElementById('vehicle-color-input');
             const vehicleThicknessInput = document.getElementById('vehicle-thickness-input');
             const vehicleThicknessDisplay = document.getElementById('vehicle-thickness-display');
-
-            console.log('🚗 Éléments modal trouvés:', !!vehicleModal, !!vehicleWidthInput, !!vehicleLengthInput, !!vehicleLetterInput, !!vehicleColorInput, !!vehicleThicknessInput);
-
-            // Diagnostiquer les styles CSS AVANT modification
-            const computedStyle = window.getComputedStyle(vehicleModal);
-            console.log('🚗 Styles CSS AVANT - display:', computedStyle.display, 'visibility:', computedStyle.visibility, 'z-index:', computedStyle.zIndex);
+            const vehicleDashedInput = document.getElementById('vehicle-dashed-input');
+            const vehicleUseCoordsInput = document.getElementById('vehicle-use-coords-input');
+            const vehicleCoordsSection = document.getElementById('vehicle-coords-section');
+            const vehicleCornerSelect = document.getElementById('vehicle-corner-select');
+            const vehicleAbscissaInput = document.getElementById('vehicle-abscissa-input');
+            const vehicleOrdinateInput = document.getElementById('vehicle-ordinate-input');
 
             // 🚗 NOUVEAU : Calculer la lettre automatiquement basée sur les véhicules existants
             const nextVehicleLetter = this.getNextVehicleLetter();
@@ -841,17 +1041,130 @@
             vehicleColorInput.value = '#000000';
             vehicleThicknessInput.value = '2';
             vehicleThicknessDisplay.textContent = '2px';
+            if (vehicleDashedInput) vehicleDashedInput.checked = false;
+            if (vehicleUseCoordsInput) vehicleUseCoordsInput.checked = false;
+            if (vehicleCoordsSection) vehicleCoordsSection.style.display = 'none';
+            if (vehicleCornerSelect) vehicleCornerSelect.value = 'br';
+            if (vehicleAbscissaInput) vehicleAbscissaInput.value = '';
+            if (vehicleOrdinateInput) vehicleOrdinateInput.value = '';
+
+            this.updateVehicleCoordsInfographic('br', nextVehicleLetter);
 
             vehicleModal.style.display = 'block';
             vehicleModal.style.visibility = 'visible';
             vehicleModal.style.zIndex = '9999';
             vehicleWidthInput.focus();
 
-            // Diagnostiquer les styles CSS APRÈS modification
-            const computedStyleAfter = window.getComputedStyle(vehicleModal);
-            console.log('🚗 Styles CSS APRÈS - display:', computedStyleAfter.display, 'visibility:', computedStyleAfter.visibility, 'z-index:', computedStyleAfter.zIndex);
-
             console.log('✅ Modal véhicule affichée');
+        }
+
+        updateVehicleCoordsInfographic(cornerKey = 'br', letter = null) {
+            const LB_Y = 128;
+            const ZERO_X = 56;
+            const corners = {
+                tl: { x: 205, y: 26 },
+                tr: { x: 365, y: 26 },
+                bl: { x: 205, y: 86 },
+                br: { x: 365, y: 86 }
+            };
+            const validKey = corners[cornerKey] ? cornerKey : 'br';
+            const c = corners[validKey];
+
+            const diagramLetter = document.getElementById('vehicle-diagram-letter');
+            if (diagramLetter && typeof letter === 'string' && letter.trim()) {
+                diagramLetter.textContent = letter.trim().toUpperCase().charAt(0);
+            }
+
+            document.querySelectorAll('#vehicle-coords-infographic .veh-diag-corner').forEach(el => {
+                el.classList.toggle('active', el.dataset.corner === validKey);
+            });
+
+            const dropLine = document.getElementById('veh-diag-drop-line');
+            const footDot = document.getElementById('veh-diag-foot-dot');
+            if (dropLine) {
+                dropLine.setAttribute('x1', c.x);
+                dropLine.setAttribute('y1', c.y);
+                dropLine.setAttribute('x2', c.x);
+                dropLine.setAttribute('y2', LB_Y);
+            }
+            if (footDot) {
+                footDot.setAttribute('cx', c.x);
+                footDot.setAttribute('cy', LB_Y);
+            }
+
+            const absY = LB_Y + 18;
+            const absTick1 = document.getElementById('veh-diag-abscissa-tick1');
+            const absLine = document.getElementById('veh-diag-abscissa-line');
+            const absArrowR = document.getElementById('veh-diag-abscissa-arrow-r');
+            const absLabel = document.getElementById('veh-diag-abscissa-label');
+            if (absTick1) {
+                absTick1.setAttribute('x1', c.x);
+                absTick1.setAttribute('x2', c.x);
+            }
+            if (absLine) {
+                absLine.setAttribute('x1', ZERO_X);
+                absLine.setAttribute('y1', absY);
+                absLine.setAttribute('x2', c.x);
+                absLine.setAttribute('y2', absY);
+            }
+            if (absArrowR) {
+                absArrowR.setAttribute('points', `${c.x},${absY} ${c.x - 7},${absY - 3.5} ${c.x - 7},${absY + 3.5}`);
+            }
+            if (absLabel) {
+                absLabel.setAttribute('x', ((ZERO_X + c.x) / 2).toFixed(1));
+                absLabel.setAttribute('y', LB_Y + 34);
+            }
+
+            const isRightCorner = (validKey === 'tr' || validKey === 'br');
+            const ordX = isRightCorner ? c.x + 14 : c.x - 14;
+            const tickStartX = isRightCorner ? c.x + 2 : c.x - 2;
+            const tickEndX = isRightCorner ? ordX + 4 : ordX - 4;
+            const labelX = isRightCorner ? ordX + 8 : ordX - 8;
+            const labelAnchor = isRightCorner ? 'start' : 'end';
+            const midY = (c.y + LB_Y) / 2;
+
+            const ordTickTop = document.getElementById('veh-diag-ordinate-tick-top');
+            const ordTickBot = document.getElementById('veh-diag-ordinate-tick-bot');
+            const ordLine = document.getElementById('veh-diag-ordinate-line');
+            const ordArrowT = document.getElementById('veh-diag-ordinate-arrow-t');
+            const ordArrowB = document.getElementById('veh-diag-ordinate-arrow-b');
+            const ordLabel = document.getElementById('veh-diag-ordinate-label');
+            const ordSign = document.getElementById('veh-diag-ordinate-sign');
+
+            if (ordTickTop) {
+                ordTickTop.setAttribute('x1', tickStartX);
+                ordTickTop.setAttribute('x2', tickEndX);
+                ordTickTop.setAttribute('y1', c.y);
+                ordTickTop.setAttribute('y2', c.y);
+            }
+            if (ordTickBot) {
+                ordTickBot.setAttribute('x1', tickStartX);
+                ordTickBot.setAttribute('x2', tickEndX);
+                ordTickBot.setAttribute('y1', LB_Y);
+                ordTickBot.setAttribute('y2', LB_Y);
+            }
+            if (ordLine) {
+                ordLine.setAttribute('x1', ordX);
+                ordLine.setAttribute('y1', c.y);
+                ordLine.setAttribute('x2', ordX);
+                ordLine.setAttribute('y2', LB_Y);
+            }
+            if (ordArrowT) {
+                ordArrowT.setAttribute('points', `${ordX},${c.y} ${ordX - 3.5},${c.y + 7} ${ordX + 3.5},${c.y + 7}`);
+            }
+            if (ordArrowB) {
+                ordArrowB.setAttribute('points', `${ordX},${LB_Y} ${ordX - 3.5},${LB_Y - 7} ${ordX + 3.5},${LB_Y - 7}`);
+            }
+            if (ordLabel) {
+                ordLabel.setAttribute('x', labelX);
+                ordLabel.setAttribute('y', midY - 2);
+                ordLabel.setAttribute('text-anchor', labelAnchor);
+            }
+            if (ordSign) {
+                ordSign.setAttribute('x', labelX);
+                ordSign.setAttribute('y', midY + 11);
+                ordSign.setAttribute('text-anchor', labelAnchor);
+            }
         }
 
         // 🚗 NOUVEAU : Trouver la prochaine lettre de véhicule disponible
@@ -1228,16 +1541,16 @@
             if (!canvas) return;
             
             const activeObject = canvas.getActiveObject();
-            if (!activeObject || !activeObject.isFilled) return;
+            if (!activeObject || (!activeObject.isFilled && !activeObject.isStriped)) return;
             
             // Trouver l'objet rempli (peut être direct ou dans un groupe)
             let filledObject = null;
-            if (activeObject.isFilled && activeObject.type === 'path') {
+            if ((activeObject.isFilled || activeObject.isStriped) && (activeObject.type === 'path' || activeObject.type === 'polygon')) {
                 filledObject = activeObject;
-            } else if (activeObject.type === 'group' && activeObject.isFilled) {
+            } else if (activeObject.type === 'group' && (activeObject.isFilled || activeObject.isStriped)) {
                 // Trouver l'objet de remplissage dans le groupe
                 const objects = activeObject.getObjects();
-                filledObject = objects.find(obj => obj.isFilled && obj.type === 'path');
+                filledObject = objects.find(obj => (obj.isFilled || obj.isStriped) && (obj.type === 'path' || obj.type === 'polygon'));
             }
             
             if (!filledObject) return;
@@ -1412,16 +1725,16 @@
                 if (!canvas) return;
                 const activeObject = canvas.getActiveObject();
 
-                if (!activeObject || !activeObject.isFilled) return;
+                if (!activeObject || (!activeObject.isFilled && !activeObject.isStriped)) return;
 
                 // Trouver l'objet rempli (peut être direct ou dans un groupe)
                 let filledObject = null;
-                if (activeObject.isFilled && activeObject.type === 'path') {
+                if ((activeObject.isFilled || activeObject.isStriped) && (activeObject.type === 'path' || activeObject.type === 'polygon')) {
                     filledObject = activeObject;
-                } else if (activeObject.type === 'group' && activeObject.isFilled) {
+                } else if (activeObject.type === 'group' && (activeObject.isFilled || activeObject.isStriped)) {
                     // Trouver l'objet de remplissage dans le groupe
                     const objects = activeObject.getObjects();
-                    filledObject = objects.find(obj => obj.isFilled && obj.type === 'path');
+                    filledObject = objects.find(obj => (obj.isFilled || obj.isStriped) && (obj.type === 'path' || obj.type === 'polygon'));
                 }
                 
                 if (filledObject) {

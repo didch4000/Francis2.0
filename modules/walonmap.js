@@ -341,6 +341,18 @@
     const PREVIEW_SCALES = [100, 200, 250, 500, 1000];
     const PREVIEW_DEFAULT_SCALE = 200;
     const PREVIEW_SCALE_STORAGE = 'walonmap.importScale';
+    const PREVIEW_FORMAT_STORAGE = 'walonmap.printFormat';
+    const DEFAULT_PRINT_FORMAT_ID = 'a4-1';
+    function getPrintFormatConfig(formatId) {
+        const map = (window.PlanEditor && window.PlanEditor.PRINT_FORMATS) || {};
+        if (formatId && map[formatId]) return map[formatId];
+        return map[DEFAULT_PRINT_FORMAT_ID] || {
+            id: 'a4-1', label: '1× A4', paperFormat: 'a4', orientation: 'landscape',
+            pagesX: 1, pageWidthMm: 297, pageHeightMm: 210,
+            printableWidthMm: 277, printableHeightMm: 115, legendReserveMm: 70,
+            frameW: 1047, frameH: 435
+        };
+    }
     // Réserve de panoramique de la preview (marge de chaque côté, comme
     // PAN_MARGIN) : l'aperçu couvre 2x le cadre pour glisser sans recharger
     const PREVIEW_INFLATE = 0.5;
@@ -423,8 +435,15 @@
                 this.closePreview();
             });
             document.getElementById('webview-preview-topbar').addEventListener('click', (e) => {
-                const btn = e.target.closest('.webview-scale-btn');
-                if (btn && this.preview) this.setPreviewScale(parseInt(btn.dataset.scale, 10));
+                const scaleBtn = e.target.closest('.webview-scale-btn');
+                if (scaleBtn && this.preview) {
+                    this.setPreviewScale(parseInt(scaleBtn.dataset.scale, 10));
+                    return;
+                }
+                const formatBtn = e.target.closest('.webview-format-btn');
+                if (formatBtn && this.preview) {
+                    this.setPreviewPrintFormat(formatBtn.dataset.printFormat);
+                }
             });
             document.getElementById('btn-webview-preview-flip').addEventListener('click', () => {
                 if (this.preview) this.flipPreviewRotation();
@@ -1704,20 +1723,42 @@
         // directement le calque de dessin — les étapes "Orienter le plan" et
         // "Définir la zone" du workflow classique sont sautées.
 
+        // Calcule le centre monde (Lambert 72) du cadre d'aperçu afin que la
+        // ligne de base tracée soit centrée horizontalement et placée dans le
+        // tiers bas du cadre (~78 % depuis le haut, soit +0,28·frameH sous le
+        // centre), ce qui laisse l'essentiel du plan au-dessus tout en gardant
+        // de l'espace en dessous pour les cotes d'abscisses.
+        computeBaselineFramedCenter(rotation, scaleDenominator, frameH, verticalOffsetFraction = 0.28) {
+            if (!this.tracedBaseline) return null;
+            const mx = (this.tracedBaseline.a.x + this.tracedBaseline.b.x) / 2;
+            const my = (this.tracedBaseline.a.y + this.tracedBaseline.b.y) / 2;
+            const mPerPx = scaleDenominator / (100 * PX_PER_CM);
+            const dvMeters = frameH * verticalOffsetFraction * mPerPx;
+            return {
+                x: mx - dvMeters * Math.sin(rotation),
+                y: my + dvMeters * Math.cos(rotation)
+            };
+        }
+
         openPreview(rotation = 0) {
             if (!this.currentImage) {
                 alert("Aucune carte affichée à importer. Attendez la fin du chargement.");
                 return;
             }
-            // Cadre = zone d'affichage de l'éditeur. L'overlay est en position
-            // fixed : le conteneur de l'éditeur reste mesurable dessous.
-            const container = document.getElementById('canvas-container');
-            const frameW = container ? container.clientWidth : 0;
-            const frameH = container ? container.clientHeight : 0;
-            if (frameW < 200 || frameH < 200) {
-                alert("Impossible de mesurer la zone d'affichage de l'éditeur.");
-                return;
-            }
+            // Format d'impression cible (1× A4, 2× A4, 3× A4 ou 1× A3) : le cadre
+            // adopte les dimensions exactes à 96 DPI de la zone imprimable choisie
+            // pour garantir une échelle papier stricte sans réduction à l'export.
+            let formatId = DEFAULT_PRINT_FORMAT_ID;
+            try {
+                const savedFmt = localStorage.getItem(PREVIEW_FORMAT_STORAGE);
+                if (savedFmt && window.PlanEditor?.PRINT_FORMATS?.[savedFmt]) {
+                    formatId = savedFmt;
+                }
+            } catch (e) { /* stockage indisponible : défaut */ }
+            const formatCfg = getPrintFormatConfig(formatId);
+            const frameW = formatCfg.frameW;
+            const frameH = formatCfg.frameH;
+
             // Échelle finale : dernier choix validé, sinon le défaut
             let scale = PREVIEW_DEFAULT_SCALE;
             try {
@@ -1728,13 +1769,14 @@
             this.preview = {
                 rotation,
                 scaleDenominator: scale,
+                printFormat: formatCfg.id,
                 frameW, frameH,
-                // Centre initial = ce que l'utilisateur voyait en traçant :
-                // l'image AFFICHÉE (currentImage.bbox). this.bbox peut déjà être
-                // la vue cible d'un rendu en vol (zoom/déplacement juste avant le
-                // tracé) — l'ouvrir sur la cible déplacerait la ligne par
-                // rapport aux points visés à l'écran.
+                // Centre initial : si une ligne de base a été tracée, centrer
+                // la vue autour d'elle en la plaçant dans le tiers bas du cadre ;
+                // sinon reprendre le centre de la vue courante.
                 center: (() => {
+                    const baselineCenter = this.computeBaselineFramedCenter(rotation, scale, frameH);
+                    if (baselineCenter) return baselineCenter;
                     const view = (this.currentImage && this.currentImage.bbox)
                         ? this.currentImage.bbox : this.bbox;
                     return {
@@ -1742,6 +1784,7 @@
                         y: (view.ymin + view.ymax) / 2
                     };
                 })(),
+                userDragged: false,
                 offset: { x: 0, y: 0 },   // glisser courant (px écran)
                 maxOffset: { x: 0, y: 0 },
                 displayScale: 0,
@@ -1755,6 +1798,9 @@
             };
             document.querySelectorAll('.webview-scale-btn').forEach(b => {
                 b.classList.toggle('active', parseInt(b.dataset.scale, 10) === scale);
+            });
+            document.querySelectorAll('.webview-format-btn').forEach(b => {
+                b.classList.toggle('active', b.dataset.printFormat === formatCfg.id);
             });
             document.getElementById('btn-webview-preview-import').disabled = true;
             // Bascule 180° réservée à la vue réorientée (ligne de base tracée) :
@@ -1771,8 +1817,40 @@
             piccEl.style.display = 'none';
             document.getElementById('webview-preview-ligne').style.display = 'none';
             document.getElementById('webview-preview').style.display = 'flex';
+            this.updatePreviewPageGuides();
             this.applyPreviewLayout();
             this.renderPreview();
+        }
+
+        // Met à jour les repères de découpe multi-pages à l'intérieur de #webview-preview-frame
+        updatePreviewPageGuides() {
+            const frame = document.getElementById('webview-preview-frame');
+            if (!frame || !this.preview) return;
+            frame.innerHTML = '';
+            const cfg = getPrintFormatConfig(this.preview.printFormat);
+            const pagesX = cfg.pagesX || 1;
+
+            if (pagesX > 1) {
+                for (let i = 1; i < pagesX; i++) {
+                    const div = document.createElement('div');
+                    div.className = 'webview-preview-page-divider';
+                    div.style.left = `${(i / pagesX) * 100}%`;
+                    frame.appendChild(div);
+                }
+                for (let i = 0; i < pagesX; i++) {
+                    const badge = document.createElement('span');
+                    badge.className = 'webview-preview-page-badge';
+                    badge.textContent = `Page ${i + 1}`;
+                    badge.style.left = `${((i + 0.5) / pagesX) * 100}%`;
+                    frame.appendChild(badge);
+                }
+            } else {
+                const badge = document.createElement('span');
+                badge.className = 'webview-preview-page-badge';
+                badge.textContent = cfg.label;
+                badge.style.left = '50%';
+                frame.appendChild(badge);
+            }
         }
 
         // Ferme la preview et rend la main à la visionneuse (état intact :
@@ -1927,10 +2005,11 @@
                 document.getElementById('btn-webview-preview-import').disabled = false;
                 document.getElementById('webview-preview-status').style.display = 'none';
                 this.applyPreviewLayout();
-                // Dimensions réelles de la zone qui sera importée
+                // Dimensions réelles de la zone qui sera importée et format papier associé
                 const fmt = v => v.toLocaleString('fr-FR', { maximumFractionDigits: 1 });
+                const formatCfg = getPrintFormatConfig(pv.printFormat);
                 document.getElementById('webview-preview-dims').textContent =
-                    `Zone à importer : ${fmt(pv.frameW * mPerPx)} m × ${fmt(pv.frameH * mPerPx)} m (1:${pv.scaleDenominator})`;
+                    `Zone à importer : ${fmt(pv.frameW * mPerPx)} m × ${fmt(pv.frameH * mPerPx)} m — 1:${pv.scaleDenominator} — ${formatCfg.label} (1/3 bas réservé légende)`;
             } catch (e) {
                 console.error("🌍 [WALONMAP] Erreur de préparation de l'aperçu:", e);
                 if (this.previewAlive(pv, seq)) {
@@ -2060,6 +2139,9 @@
         movePreviewDrag(e) {
             const pv = this.preview;
             if (!pv || !pv.drag) return;
+            if (Math.hypot(e.clientX - pv.drag.x, e.clientY - pv.drag.y) > 3) {
+                pv.userDragged = true;
+            }
             pv.offset.x = Math.min(pv.maxOffset.x, Math.max(-pv.maxOffset.x, pv.drag.ox + e.clientX - pv.drag.x));
             pv.offset.y = Math.min(pv.maxOffset.y, Math.max(-pv.maxOffset.y, pv.drag.oy + e.clientY - pv.drag.y));
             this.positionPreviewImages();
@@ -2128,12 +2210,51 @@
             const pv = this.preview;
             if (!pv || pv.busy || !PREVIEW_SCALES.includes(scale) || pv.scaleDenominator === scale) return;
             pv.scaleDenominator = scale;
+            if (this.tracedBaseline && !pv.userDragged) {
+                const baselineCenter = this.computeBaselineFramedCenter(pv.rotation, scale, pv.frameH);
+                if (baselineCenter) {
+                    pv.center = baselineCenter;
+                    pv.offset = { x: 0, y: 0 };
+                }
+            }
             pv.imgLoaded = false; // l'aperçu affiché n'est plus à la bonne échelle
             document.getElementById('btn-webview-preview-import').disabled = true;
             document.querySelectorAll('.webview-scale-btn').forEach(b => {
                 b.classList.toggle('active', parseInt(b.dataset.scale, 10) === scale);
             });
             try { localStorage.setItem(PREVIEW_SCALE_STORAGE, String(scale)); } catch (e) { /* ignore */ }
+            this.renderPreview();
+        }
+
+        // Choisit le format d'impression papier (1× A4, 2× A4, 3× A4, 1× A3),
+        // recentre sur ce qui était sous le cadre, redimensionne la fenêtre d'aperçu
+        // aux dimensions 96 DPI exactes du format et re-rend la carte
+        setPreviewPrintFormat(formatId) {
+            const pv = this.preview;
+            const formatsMap = window.PlanEditor && window.PlanEditor.PRINT_FORMATS;
+            if (!pv || pv.busy || !formatsMap || !formatsMap[formatId] || pv.printFormat === formatId) return;
+            const formatCfg = formatsMap[formatId];
+            if (this.tracedBaseline && !pv.userDragged) {
+                const baselineCenter = this.computeBaselineFramedCenter(pv.rotation, pv.scaleDenominator, formatCfg.frameH);
+                if (baselineCenter) pv.center = baselineCenter;
+            } else if (pv.display && pv.displayScale) {
+                // IMPORTANT : calculer framedCenter() AVANT de modifier frameW / frameH
+                pv.center = this.framedCenter();
+            }
+            pv.printFormat = formatCfg.id;
+            pv.frameW = formatCfg.frameW;
+            pv.frameH = formatCfg.frameH;
+            pv.offset = { x: 0, y: 0 };
+            pv.imgLoaded = false;
+            pv.display = null;
+            pv.imgSize = null;
+            document.getElementById('btn-webview-preview-import').disabled = true;
+            document.querySelectorAll('.webview-format-btn').forEach(b => {
+                b.classList.toggle('active', b.dataset.printFormat === formatCfg.id);
+            });
+            try { localStorage.setItem(PREVIEW_FORMAT_STORAGE, formatCfg.id); } catch (e) { /* ignore */ }
+            this.updatePreviewPageGuides();
+            this.applyPreviewLayout();
             this.renderPreview();
         }
 
@@ -2148,9 +2269,13 @@
         flipPreviewRotation() {
             const pv = this.preview;
             if (!pv || pv.busy || !this.tracedBaseline) return;
-            if (pv.display && pv.displayScale) pv.center = this.framedCenter();
+            if (pv.display && pv.displayScale && pv.userDragged) pv.center = this.framedCenter();
             pv.offset = { x: 0, y: 0 };
             pv.rotation = (pv.rotation + Math.PI) % (2 * Math.PI);
+            if (!pv.userDragged) {
+                const baselineCenter = this.computeBaselineFramedCenter(pv.rotation, pv.scaleDenominator, pv.frameH);
+                if (baselineCenter) pv.center = baselineCenter;
+            }
             pv.imgLoaded = false; // l'aperçu affiché ne correspond plus à l'orientation
             document.getElementById('btn-webview-preview-import').disabled = true;
             this.renderPreview();
@@ -2250,6 +2375,7 @@
                     bbox: frameRect.bbox,
                     basemap: this.activeBasemap,
                     finalScaleDenominator: pv.scaleDenominator,
+                    printFormat: getPrintFormatConfig(pv.printFormat),
                     skipWorkflow: true
                 };
 

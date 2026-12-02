@@ -173,11 +173,17 @@
 
             // Show appropriate option groups based on current tool
             const drawingTools = ['draw', 'curve', 'circle', 'arrow']; // Outils avec toutes les options (y compris pointillés)
-            const shapeTools = ['crossing', 'yield', 'skid-mark']; // Outils formes avec couleur et épaisseur seulement
+            const shapeTools = ['crossing', 'yield']; // Outils formes avec couleur et épaisseur seulement
+            const skidTools = ['skid-mark']; // Traces de freinage : double trace, écartement et 4 styles
             const textTools = ['add-text'];
             const fillTools = ['fill'];
             const noOptionsTools = ['layer-move', 'pan', 'scale', 'measure', 'baseline', 'eraser']; // Outils sans options
             // baseline n'a pas d'options configurables (propriétés fixes)
+
+            if (currentMode !== 'select') {
+                this._clearCustomThicknessOption(document.getElementById('thickness-selector'));
+                this._clearCustomThicknessOption(document.getElementById('thickness-selector-shape'));
+            }
 
             if (drawingTools.includes(currentMode)) {
                 // Outils de dessin : afficher les options de dessin complètes (avec pointillés)
@@ -190,6 +196,17 @@
                 const shapeOptions = document.getElementById('shape-options-tools');
                 if (shapeOptions) {
                     shapeOptions.style.display = 'flex';
+                }
+            } else if (skidTools.includes(currentMode)) {
+                // Outil trace de freinage : afficher les options spécifiques (simple/double, écartement, 4 styles)
+                const skidOptions = document.getElementById('skid-options-tools');
+                if (skidOptions) {
+                    skidOptions.style.display = 'flex';
+                }
+                const doubleCb = document.getElementById('skid-double-checkbox');
+                const spacingContainer = document.getElementById('skid-spacing-container');
+                if (spacingContainer && doubleCb) {
+                    spacingContainer.style.display = doubleCb.checked ? 'inline-flex' : 'none';
                 }
             } else if (textTools.includes(currentMode)) {
                 // Outil texte : afficher SEULEMENT les options de texte (pas les options de traits par défaut)
@@ -223,11 +240,330 @@
             }
         }
 
+        _normalizeHexColor(color, fallback = '#000000') {
+            if (!color || typeof color !== 'string') return fallback;
+            const trimmed = color.trim();
+            if (/^#[0-9a-f]{6}$/i.test(trimmed)) return trimmed.toLowerCase();
+            if (/^#[0-9a-f]{3}$/i.test(trimmed)) {
+                return ('#' + trimmed[1] + trimmed[1] + trimmed[2] + trimmed[2] + trimmed[3] + trimmed[3]).toLowerCase();
+            }
+            try {
+                if (!this._colorNormalizeCtx) {
+                    this._colorNormalizeCtx = document.createElement('canvas').getContext('2d');
+                }
+                const ctx = this._colorNormalizeCtx;
+                ctx.fillStyle = fallback;
+                ctx.fillStyle = trimmed;
+                const parsed = ctx.fillStyle;
+                if (/^#[0-9a-f]{6}$/i.test(parsed)) return parsed.toLowerCase();
+                const match = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(parsed);
+                if (match) {
+                    const hex = [match[1], match[2], match[3]]
+                        .map(n => Math.max(0, Math.min(255, parseInt(n, 10))).toString(16).padStart(2, '0'))
+                        .join('');
+                    return `#${hex}`;
+                }
+            } catch (e) {
+                // ignore
+            }
+            return fallback;
+        }
+
+        _isProtectedSelectionObject(obj) {
+            if (!obj) return true;
+            return !!(
+                obj.isBaseline ||
+                obj.isZeroPoint ||
+                obj.isProjectionElement ||
+                obj.isLandmark ||
+                obj.isVehicle ||
+                obj.isMeasurement ||
+                obj.isScaleBar ||
+                obj.isControlPoint ||
+                obj.isSign ||
+                obj.type === 'image' ||
+                (typeof obj.aiMarkingType === 'string' && obj.aiMarkingType.startsWith('sign_'))
+            );
+        }
+
+        _classifyEditableObject(obj) {
+            if (!obj || this._isProtectedSelectionObject(obj)) return null;
+
+            if (obj.isSkidMark) {
+                return 'skid';
+            }
+
+            if (obj.isFilled || obj.isStriped) {
+                return 'fill';
+            }
+
+            const t = obj.type;
+            if (t === 'textbox' || t === 'i-text' || t === 'text') {
+                return null;
+            }
+
+            if (t === 'line' || t === 'polyline') {
+                return 'drawing';
+            }
+
+            if (t === 'path' || t === 'circle' || t === 'ellipse' || t === 'rect' || t === 'polygon') {
+                const hasStroke = !!(obj.stroke && obj.stroke !== 'transparent' && (obj.strokeWidth || 0) > 0);
+                const hasTransparentFill = !obj.fill || obj.fill === 'transparent';
+                if (hasStroke || hasTransparentFill) {
+                    return 'drawing';
+                }
+                return null;
+            }
+
+            if (t === 'group') {
+                const children = typeof obj.getObjects === 'function' ? obj.getObjects() : (obj._objects || []);
+                if (children.length === 0) return null;
+
+                if (typeof obj.aiMarkingType === 'string' && obj.aiMarkingType.startsWith('arrow_')) {
+                    return 'drawing';
+                }
+                if (obj.aiMarkingType === 'crosswalk' || obj.aiMarkingType === 'yield_marking') {
+                    return 'shape';
+                }
+
+                const allLines = children.every(c => c.type === 'line' && c.stroke);
+                if (allLines) return 'drawing';
+
+                const allStrokedRects = children.every(c => c.type === 'rect' && c.stroke && (c.strokeWidth || 0) > 0);
+                if (allStrokedRects) return 'shape';
+
+                const allStrokedTriangles = children.every(c => c.type === 'triangle' && c.stroke && (c.strokeWidth || 0) > 0);
+                if (allStrokedTriangles) return 'shape';
+
+                return null;
+            }
+
+            return null;
+        }
+
+        getEditableSelectionContext() {
+            const canvas = this.state.getActiveCanvas();
+            if (!canvas) return { panel: null, targets: [] };
+
+            const activeObject = canvas.getActiveObject();
+            if (!activeObject) return { panel: null, targets: [] };
+
+            if (activeObject.type === 'activeSelection' && Array.isArray(activeObject._objects)) {
+                const objs = activeObject._objects;
+                if (objs.length === 0) return { panel: null, targets: [] };
+
+                const kinds = objs.map(o => this._classifyEditableObject(o));
+                if (kinds.some(k => !k || k === 'fill')) {
+                    return { panel: null, targets: [] };
+                }
+                const hasDrawing = kinds.includes('drawing');
+                return {
+                    panel: hasDrawing ? 'drawing' : 'shape',
+                    targets: objs
+                };
+            }
+
+            const kind = this._classifyEditableObject(activeObject);
+            if (!kind) return { panel: null, targets: [] };
+            return { panel: kind, targets: [activeObject] };
+        }
+
+        _getStrokeTargetsForObject(obj) {
+            if (!obj) return [];
+            if (obj.type === 'group') {
+                const children = typeof obj.getObjects === 'function' ? obj.getObjects() : (obj._objects || []);
+                return children.filter(c => c && c.type !== 'image');
+            }
+            return [obj];
+        }
+
+        _getObjectStrokeStyle(obj) {
+            const strokeTargets = this._getStrokeTargetsForObject(obj);
+            const sample = strokeTargets[0] || obj;
+            const color = this._normalizeHexColor(sample.stroke, '#000000');
+            const strokeWidth = Math.max(1, Math.round(Number(sample.strokeWidth) || 2));
+            const dashArr = Array.isArray(sample.strokeDashArray) ? sample.strokeDashArray : null;
+            const isDashed = !!(dashArr && dashArr.length > 0 && dashArr.some(v => Number(v) > 0));
+
+            let dashSpacing = 4;
+            if (isDashed) {
+                const firstDash = Number(dashArr[0]) || strokeWidth * 4;
+                const ratio = firstDash / Math.max(1, strokeWidth);
+                const presets = [2, 4, 8, 16];
+                dashSpacing = presets.reduce((best, val) =>
+                    Math.abs(val - ratio) < Math.abs(best - ratio) ? val : best, presets[0]
+                );
+            }
+
+            return { color, strokeWidth, isDashed, dashSpacing };
+        }
+
+        _clearCustomThicknessOption(selectEl) {
+            if (!selectEl) return;
+            const customOpt = selectEl.querySelector('option[data-custom-thickness="true"]');
+            if (!customOpt) return;
+            const wasSelected = selectEl.value === customOpt.value;
+            const numericVal = parseInt(customOpt.value, 10) || 2;
+            customOpt.remove();
+            if (wasSelected) {
+                const presets = [1, 2, 4, 8, 16];
+                const closest = presets.reduce((best, val) =>
+                    Math.abs(val - numericVal) < Math.abs(best - numericVal) ? val : best, 2
+                );
+                selectEl.value = String(closest);
+            }
+        }
+
+        _setThicknessSelectorValue(selectEl, strokeWidth) {
+            if (!selectEl) return;
+            this._clearCustomThicknessOption(selectEl);
+            const valStr = String(Math.max(1, Math.round(strokeWidth)));
+            const hasExact = Array.from(selectEl.options).some(opt => opt.value === valStr);
+            if (hasExact) {
+                selectEl.value = valStr;
+            } else {
+                const opt = document.createElement('option');
+                opt.value = valStr;
+                opt.textContent = `Personnalisée (${valStr} px)`;
+                opt.setAttribute('data-custom-thickness', 'true');
+                selectEl.appendChild(opt);
+                selectEl.value = valStr;
+            }
+        }
+
+        syncSelectionOptionsUI(panel, targets) {
+            if (!targets || targets.length === 0) return;
+            const style = this._getObjectStrokeStyle(targets[0]);
+
+            this.isSyncingSelectionControls = true;
+            try {
+                const colorPicker = document.getElementById('color-picker');
+                const thicknessSelector = document.getElementById('thickness-selector');
+                const dashedCheckbox = document.getElementById('dashed-checkbox');
+                const dashSpacingContainer = document.getElementById('dash-spacing-container');
+                const dashSpacingSelector = document.getElementById('dash-spacing-selector');
+                const colorPickerShape = document.getElementById('color-picker-shape');
+                const thicknessSelectorShape = document.getElementById('thickness-selector-shape');
+
+                if (colorPicker) colorPicker.value = style.color;
+                if (colorPickerShape) colorPickerShape.value = style.color;
+                this._setThicknessSelectorValue(thicknessSelector, style.strokeWidth);
+                this._setThicknessSelectorValue(thicknessSelectorShape, style.strokeWidth);
+
+                if (panel === 'drawing') {
+                    if (dashedCheckbox) dashedCheckbox.checked = style.isDashed;
+                    if (dashSpacingContainer) {
+                        dashSpacingContainer.style.display = style.isDashed ? 'inline-flex' : 'none';
+                    }
+                    if (dashSpacingSelector) {
+                        dashSpacingSelector.value = String(style.dashSpacing);
+                    }
+                }
+            } finally {
+                this.isSyncingSelectionControls = false;
+            }
+        }
+
+        applyStyleChangeToSelection(changes = {}) {
+            if (this.isSyncingSelectionControls) return false;
+            if (this.state.currentMode !== 'select') return false;
+
+            const canvas = this.state.getActiveCanvas();
+            if (!canvas) return false;
+
+            const { panel, targets } = this.getEditableSelectionContext();
+            if (!panel || panel === 'fill' || targets.length === 0) return false;
+
+            const dashSpacingSelector = document.getElementById('dash-spacing-selector');
+            const dashedCheckbox = document.getElementById('dashed-checkbox');
+            const spacingMult = changes.dashSpacing !== undefined
+                ? Number(changes.dashSpacing)
+                : (dashSpacingSelector ? parseInt(dashSpacingSelector.value, 10) || 4 : 4);
+
+            let modified = false;
+
+            targets.forEach(obj => {
+                const kind = this._classifyEditableObject(obj);
+                const supportsDash = kind === 'drawing';
+                const strokeTargets = this._getStrokeTargetsForObject(obj);
+
+                strokeTargets.forEach(child => {
+                    const updates = {};
+
+                    if (changes.color !== undefined) {
+                        updates.stroke = changes.color;
+                    }
+
+                    const currentWidth = Math.max(1, Number(child.strokeWidth) || 2);
+                    const nextWidth = changes.strokeWidth !== undefined
+                        ? Math.max(1, Number(changes.strokeWidth))
+                        : currentWidth;
+
+                    if (changes.strokeWidth !== undefined) {
+                        updates.strokeWidth = nextWidth;
+                    }
+
+                    if (supportsDash) {
+                        const currentlyDashed = Array.isArray(child.strokeDashArray) &&
+                            child.strokeDashArray.length > 0 &&
+                            child.strokeDashArray.some(v => Number(v) > 0);
+
+                        if (changes.dashed === false) {
+                            updates.strokeDashArray = null;
+                        } else if (changes.dashed === true) {
+                            updates.strokeDashArray = [nextWidth * spacingMult, nextWidth * spacingMult];
+                        } else if (
+                            (changes.dashSpacing !== undefined && (dashedCheckbox ? dashedCheckbox.checked : currentlyDashed)) ||
+                            (changes.strokeWidth !== undefined && currentlyDashed)
+                        ) {
+                            updates.strokeDashArray = [nextWidth * spacingMult, nextWidth * spacingMult];
+                        }
+                    }
+
+                    if (Object.keys(updates).length > 0) {
+                        child.set(updates);
+                        child.dirty = true;
+                        modified = true;
+                    }
+                });
+
+                if (supportsDash && obj.createdByAI && typeof obj.aiMarkingType === 'string' && changes.dashed !== undefined) {
+                    if (changes.dashed && obj.aiMarkingType.startsWith('solid_')) {
+                        obj.aiMarkingType = obj.aiMarkingType.replace(/^solid_/, 'dashed_');
+                    } else if (!changes.dashed && obj.aiMarkingType.startsWith('dashed_')) {
+                        obj.aiMarkingType = obj.aiMarkingType.replace(/^dashed_/, 'solid_');
+                    }
+                }
+
+                obj.dirty = true;
+                obj.setCoords();
+            });
+
+            if (modified) {
+                const activeObj = canvas.getActiveObject();
+                if (activeObj && activeObj.type === 'activeSelection') {
+                    activeObj.dirty = true;
+                    activeObj.setCoords();
+                }
+                canvas.requestRenderAll();
+
+                if (changes.saveHistory !== false && this.layerManager && this.layerManager.undoRedoManager) {
+                    const activeLayer = this.state.getActiveLayer();
+                    if (activeLayer) {
+                        this.layerManager.undoRedoManager.saveState(canvas, activeLayer, true);
+                    }
+                }
+            }
+
+            return modified;
+        }
+
         updateSelectionOptionsVisibility() {
             const canvas = this.state.getActiveCanvas();
             const fillOptions = document.getElementById('fill-options-tools');
             const drawingOptions = document.getElementById('drawing-options-tools');
             const shapeOptions = document.getElementById('shape-options-tools');
+            const skidOptions = document.getElementById('skid-options-tools');
             const textOptions = document.getElementById('text-options-tools');
             
             if (!canvas || !fillOptions) return;
@@ -244,15 +580,8 @@
                 isTextInEditing = true;
             }
             
-            // Vérifier si c'est un objet rempli
-            if (activeObject && activeObject.isFilled) {
-                // Objet rempli direct
-                hasFilledObject = true;
-                if (activeObject.isStriped) {
-                    hasStripedObject = true;
-                }
-            } else if (activeObject && activeObject.type === 'group' && activeObject.isFilled) {
-                // Groupe contenant un objet rempli
+            // Vérifier si c'est un objet rempli ou hachuré
+            if (activeObject && (activeObject.isFilled || activeObject.isStriped)) {
                 hasFilledObject = true;
                 if (activeObject.isStriped) {
                     hasStripedObject = true;
@@ -263,23 +592,50 @@
                 // Texte en édition : les options de texte sont gérées par showTextControls()
                 // Ne pas interférer avec ce système
                 return;
-            } else if (hasFilledObject) {
-                // Objet rempli : afficher seulement les options de remplissage
-                if (drawingOptions) drawingOptions.style.display = 'none';
-                if (shapeOptions) shapeOptions.style.display = 'none';
-                if (textOptions) textOptions.style.display = 'none';
-                fillOptions.style.display = 'flex';
-                
-                // Mettre à jour les valeurs des contrôles si c'est un objet rayé
-                if (hasStripedObject) {
-                    document.dispatchEvent(new CustomEvent('update-fill-options-ui'));
-                }
-            } else {
-                // Aucun objet modifiable sélectionné ou aucun objet sélectionné : masquer toutes les options
+            } else if (activeObject && activeObject.isSkidMark) {
+                // Trace de freinage sélectionnée : afficher ses options dédiées (double trace, écartement, 4 styles)
                 if (drawingOptions) drawingOptions.style.display = 'none';
                 if (shapeOptions) shapeOptions.style.display = 'none';
                 if (textOptions) textOptions.style.display = 'none';
                 fillOptions.style.display = 'none';
+                if (skidOptions) skidOptions.style.display = 'flex';
+                this.syncSkidOptionsUI(activeObject);
+            } else if (hasFilledObject) {
+                // Objet rempli : afficher seulement les options de remplissage
+                if (drawingOptions) drawingOptions.style.display = 'none';
+                if (shapeOptions) shapeOptions.style.display = 'none';
+                if (skidOptions) skidOptions.style.display = 'none';
+                if (textOptions) textOptions.style.display = 'none';
+                fillOptions.style.display = 'flex';
+                
+                // Mettre à jour les valeurs des contrôles de remplissage/rayures
+                document.dispatchEvent(new CustomEvent('update-fill-options-ui'));
+            } else {
+                const { panel, targets } = this.getEditableSelectionContext();
+                if (panel === 'drawing') {
+                    if (shapeOptions) shapeOptions.style.display = 'none';
+                    if (skidOptions) skidOptions.style.display = 'none';
+                    if (textOptions) textOptions.style.display = 'none';
+                    fillOptions.style.display = 'none';
+                    if (drawingOptions) drawingOptions.style.display = 'flex';
+                    this.syncSelectionOptionsUI('drawing', targets);
+                } else if (panel === 'shape') {
+                    if (drawingOptions) drawingOptions.style.display = 'none';
+                    if (skidOptions) skidOptions.style.display = 'none';
+                    if (textOptions) textOptions.style.display = 'none';
+                    fillOptions.style.display = 'none';
+                    if (shapeOptions) shapeOptions.style.display = 'flex';
+                    this.syncSelectionOptionsUI('shape', targets);
+                } else {
+                    // Aucun objet modifiable sélectionné ou aucun objet sélectionné : masquer toutes les options
+                    if (drawingOptions) drawingOptions.style.display = 'none';
+                    if (shapeOptions) shapeOptions.style.display = 'none';
+                    if (skidOptions) skidOptions.style.display = 'none';
+                    if (textOptions) textOptions.style.display = 'none';
+                    fillOptions.style.display = 'none';
+                    this._clearCustomThicknessOption(document.getElementById('thickness-selector'));
+                    this._clearCustomThicknessOption(document.getElementById('thickness-selector-shape'));
+                }
             }
         }
 
@@ -764,44 +1120,476 @@ debugCursor() {
             this.setMode('select');
         }
 
+        getSkidSpacingPx(spacingMeters) {
+            const m = Math.max(0.4, Math.min(3.5, Number(spacingMeters) || 1.5));
+            const pxPerMeter = (this.state.scaleInfo && this.state.scaleInfo.ratio > 0)
+                ? this.state.scaleInfo.ratio * 100
+                : 18.9; // équivalent 1:200 par défaut si plan non calibré
+            return m * pxPerMeter;
+        }
+
+        getSkidOptionsFromUI() {
+            const colorPicker = document.getElementById('color-picker-skid');
+            const thicknessSelector = document.getElementById('thickness-selector-skid');
+            const doubleCheckbox = document.getElementById('skid-double-checkbox');
+            const spacingSlider = document.getElementById('skid-spacing-slider');
+            const activeStyleBtn = document.querySelector('#skid-style-buttons .skid-style-btn.active');
+
+            return {
+                color: colorPicker ? colorPicker.value : '#000000',
+                thickness: thicknessSelector ? (parseInt(thicknessSelector.value, 10) || 2) : 2,
+                isDouble: !!(doubleCheckbox && doubleCheckbox.checked),
+                spacingMeters: spacingSlider ? (parseFloat(spacingSlider.value) || 1.5) : 1.5,
+                style: activeStyleBtn ? (activeStyleBtn.dataset.skidStyle || 'tapered') : 'tapered'
+            };
+        }
+
+        syncSkidOptionsUI(skidObj) {
+            if (!skidObj) return;
+            this.isSyncingSelectionControls = true;
+            try {
+                const colorPicker = document.getElementById('color-picker-skid');
+                const thicknessSelector = document.getElementById('thickness-selector-skid');
+                const doubleCheckbox = document.getElementById('skid-double-checkbox');
+                const spacingContainer = document.getElementById('skid-spacing-container');
+                const spacingSlider = document.getElementById('skid-spacing-slider');
+                const spacingDisplay = document.getElementById('skid-spacing-display');
+                const styleBtns = document.querySelectorAll('#skid-style-buttons .skid-style-btn');
+
+                const color = this._normalizeHexColor(skidObj.skidColor || '#000000');
+                const thickness = Math.max(1, Math.round(Number(skidObj.skidThickness) || 2));
+                const isDouble = !!skidObj.skidIsDouble;
+                const spacingMeters = Number(skidObj.skidSpacingMeters) || 1.5;
+                const style = skidObj.skidStyle || 'tapered';
+
+                if (colorPicker) colorPicker.value = color;
+                if (thicknessSelector) {
+                    const presets = [1, 2, 4, 8];
+                    const closest = presets.reduce((b, v) => Math.abs(v - thickness) < Math.abs(b - thickness) ? v : b, 2);
+                    thicknessSelector.value = String(closest);
+                }
+                if (doubleCheckbox) doubleCheckbox.checked = isDouble;
+                if (spacingContainer) spacingContainer.style.display = isDouble ? 'inline-flex' : 'none';
+                if (spacingSlider) spacingSlider.value = spacingMeters.toFixed(1);
+                if (spacingDisplay) spacingDisplay.textContent = `${spacingMeters.toFixed(1).replace('.', ',')} m`;
+                styleBtns.forEach(btn => {
+                    btn.classList.toggle('active', btn.dataset.skidStyle === style);
+                });
+            } finally {
+                this.isSyncingSelectionControls = false;
+            }
+        }
+
+        _sampleSkidCurve(length, bend, yOffset = 0, steps = 36) {
+            const halfL = Math.max(2, length / 2);
+            const pts = [];
+            let arcLen = 0;
+
+            for (let i = 0; i <= steps; i++) {
+                const t = i / steps;
+                const cx = -halfL + length * t;
+                const cy = 4 * bend * t * (1 - t);
+                const tx = length;
+                const ty = 4 * bend * (1 - 2 * t);
+                const tLen = Math.hypot(tx, ty) || 1;
+                const nx = -ty / tLen;
+                const ny = tx / tLen;
+
+                const px = cx + yOffset * nx;
+                const py = cy + yOffset * ny;
+                if (i > 0) {
+                    const prev = pts[i - 1];
+                    arcLen += Math.hypot(px - prev.x, py - prev.y);
+                }
+                pts.push({ x: px, y: py, nx, ny, t, arcLen });
+            }
+            return pts;
+        }
+
+        _evalSampledCurveAtArc(pts, targetArc) {
+            if (!pts || pts.length === 0) return { x: 0, y: 0, nx: 0, ny: 1 };
+            if (targetArc <= 0) return pts[0];
+            const last = pts[pts.length - 1];
+            if (targetArc >= last.arcLen) return last;
+
+            for (let i = 1; i < pts.length; i++) {
+                const a = pts[i - 1];
+                const b = pts[i];
+                if (b.arcLen >= targetArc) {
+                    const span = (b.arcLen - a.arcLen) || 1;
+                    const u = (targetArc - a.arcLen) / span;
+                    const nx = a.nx + (b.nx - a.nx) * u;
+                    const ny = a.ny + (b.ny - a.ny) * u;
+                    const nLen = Math.hypot(nx, ny) || 1;
+                    return {
+                        x: a.x + (b.x - a.x) * u,
+                        y: a.y + (b.y - a.y) * u,
+                        nx: nx / nLen,
+                        ny: ny / nLen
+                    };
+                }
+            }
+            return last;
+        }
+
+        _createSingleSkidTrack(length, baseWidth, color, style, yOffset = 0, curveOffset = 0) {
+            const halfL = Math.max(2, length / 2);
+            const bw = Math.max(1, Number(baseWidth) || 2);
+            const bend = Number(curveOffset) || 0;
+            const isCurved = Math.abs(bend) >= 0.5;
+            const fmt = (n) => Number(n.toFixed(2));
+
+            if (!isCurved) {
+                if (style === 'solid') {
+                    return new fabric.Line([-halfL, yOffset, halfL, yOffset], {
+                        stroke: color,
+                        strokeWidth: Math.max(2, bw * 2.2),
+                        strokeLineCap: 'round',
+                        fill: 'transparent',
+                        objectCaching: false
+                    });
+                }
+
+                if (style === 'abs') {
+                    const sw = Math.max(2, bw * 2.2);
+                    const dashLen = Math.max(6, Math.round(bw * 4.5));
+                    const gapLen = Math.max(4, Math.round(bw * 3));
+                    return new fabric.Line([-halfL, yOffset, halfL, yOffset], {
+                        stroke: color,
+                        strokeWidth: sw,
+                        strokeDashArray: [dashLen, gapLen],
+                        strokeLineCap: 'butt',
+                        fill: 'transparent',
+                        objectCaching: false
+                    });
+                }
+
+                if (style === 'tread') {
+                    // Deux fines lèvres parallèles + stries diagonales serrées simulant la sculpture d'un pneu
+                    const bandW = Math.max(5, bw * 2.6);
+                    const halfB = bandW / 2;
+                    const topY = yOffset - halfB;
+                    const botY = yOffset + halfB;
+                    const step = Math.max(5, bandW * 0.85);
+                    const skew = Math.min(step * 0.75, halfB * 1.1);
+
+                    const cmds = [
+                        `M ${fmt(-halfL)} ${fmt(topY)} L ${fmt(halfL)} ${fmt(topY)}`,
+                        `M ${fmt(-halfL)} ${fmt(botY)} L ${fmt(halfL)} ${fmt(botY)}`
+                    ];
+                    for (let x = -halfL; x + skew <= halfL; x += step) {
+                        cmds.push(`M ${fmt(x)} ${fmt(botY)} L ${fmt(x + skew)} ${fmt(topY)}`);
+                    }
+                    return new fabric.Path(cmds.join(' '), {
+                        stroke: color,
+                        strokeWidth: Math.max(1.2, bw * 0.65),
+                        strokeLineCap: 'round',
+                        strokeLineJoin: 'round',
+                        fill: 'transparent',
+                        objectCaching: false
+                    });
+                }
+
+                // Défaut : 'tapered' — trapèze s'épaississant progressivement
+                const endW = bw * 3.5;
+                return new fabric.Polygon([
+                    { x: -halfL, y: yOffset - bw / 2 },
+                    { x: halfL,  y: yOffset - endW / 2 },
+                    { x: halfL,  y: yOffset + endW / 2 },
+                    { x: -halfL, y: yOffset + bw / 2 }
+                ], {
+                    fill: color,
+                    strokeWidth: 0,
+                    objectCaching: false
+                });
+            }
+
+            // Tracé courbé (pour les 4 styles)
+            const steps = Math.max(24, Math.min(64, Math.ceil(length / 5)));
+            const curvePts = this._sampleSkidCurve(length, bend, yOffset, steps);
+
+            if (style === 'solid' || style === 'abs') {
+                const pathStr = curvePts
+                    .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${fmt(p.x)} ${fmt(p.y)}`)
+                    .join(' ');
+                const sw = Math.max(2, bw * 2.2);
+                const isAbs = style === 'abs';
+                const dashLen = Math.max(6, Math.round(bw * 4.5));
+                const gapLen = Math.max(4, Math.round(bw * 3));
+                return new fabric.Path(pathStr, {
+                    stroke: color,
+                    strokeWidth: sw,
+                    strokeDashArray: isAbs ? [dashLen, gapLen] : null,
+                    strokeLineCap: isAbs ? 'butt' : 'round',
+                    strokeLineJoin: 'round',
+                    fill: 'transparent',
+                    objectCaching: false
+                });
+            }
+
+            if (style === 'tread') {
+                const bandW = Math.max(5, bw * 2.6);
+                const halfB = bandW / 2;
+                const totalArc = curvePts[curvePts.length - 1].arcLen;
+                const step = Math.max(5, bandW * 0.85);
+                const skew = Math.min(step * 0.75, halfB * 1.1);
+
+                const topCmds = [];
+                const botCmds = [];
+                curvePts.forEach((p, idx) => {
+                    const prefix = idx === 0 ? 'M' : 'L';
+                    topCmds.push(`${prefix} ${fmt(p.x - halfB * p.nx)} ${fmt(p.y - halfB * p.ny)}`);
+                    botCmds.push(`${prefix} ${fmt(p.x + halfB * p.nx)} ${fmt(p.y + halfB * p.ny)}`);
+                });
+
+                const hatchCmds = [];
+                for (let s = 0; s + skew <= totalArc; s += step) {
+                    const pBot = this._evalSampledCurveAtArc(curvePts, s);
+                    const pTop = this._evalSampledCurveAtArc(curvePts, s + skew);
+                    hatchCmds.push(
+                        `M ${fmt(pBot.x + halfB * pBot.nx)} ${fmt(pBot.y + halfB * pBot.ny)} ` +
+                        `L ${fmt(pTop.x - halfB * pTop.nx)} ${fmt(pTop.y - halfB * pTop.ny)}`
+                    );
+                }
+
+                return new fabric.Path([topCmds.join(' '), botCmds.join(' '), ...hatchCmds].join(' '), {
+                    stroke: color,
+                    strokeWidth: Math.max(1.2, bw * 0.65),
+                    strokeLineCap: 'round',
+                    strokeLineJoin: 'round',
+                    fill: 'transparent',
+                    objectCaching: false
+                });
+            }
+
+            // Style 'tapered' courbé : polygone effilé épousant la courbe
+            const endW = bw * 3.5;
+            const upper = [];
+            const lower = [];
+            for (let i = 0; i < curvePts.length; i++) {
+                const p = curvePts[i];
+                const halfW = (bw + p.t * (endW - bw)) / 2;
+                upper.push({ x: p.x - halfW * p.nx, y: p.y - halfW * p.ny });
+                lower.push({ x: p.x + halfW * p.nx, y: p.y + halfW * p.ny });
+            }
+            return new fabric.Polygon([...upper, ...lower.reverse()], {
+                fill: color,
+                strokeWidth: 0,
+                objectCaching: false
+            });
+        }
+
+        _computeSkidPartsLayout({ length, color, thickness, isDouble, spacingMeters, style, curveOffset = 0 }) {
+            const safeLen = Math.max(6, Number(length) || 20);
+            const safeColor = color || '#000000';
+            const safeThickness = Math.max(1, Number(thickness) || 2);
+            const safeStyle = ['tapered', 'solid', 'abs', 'tread'].includes(style) ? style : 'tapered';
+            const safeSpacing = Math.max(0.4, Math.min(3.5, Number(spacingMeters) || 1.5));
+            const rawCurve = Number(curveOffset) || 0;
+            const maxBend = safeLen * 0.75;
+            const clampedCurve = Math.max(-maxBend, Math.min(maxBend, rawCurve));
+            const safeCurve = Math.abs(clampedCurve) < 0.5 ? 0 : clampedCurve;
+
+            const parts = [];
+            if (isDouble) {
+                const halfSep = this.getSkidSpacingPx(safeSpacing) / 2;
+                parts.push(this._createSingleSkidTrack(safeLen, safeThickness, safeColor, safeStyle, -halfSep, safeCurve));
+                parts.push(this._createSingleSkidTrack(safeLen, safeThickness, safeColor, safeStyle, halfSep, safeCurve));
+            } else {
+                parts.push(this._createSingleSkidTrack(safeLen, safeThickness, safeColor, safeStyle, 0, safeCurve));
+            }
+
+            // Calculer les bornes dans le repère de la corde (où (0, 0) est le milieu entre début et fin)
+            const tempGroup = new fabric.Group(parts, { objectCaching: false });
+            const boundsCenter = {
+                x: (tempGroup.left || 0) + (tempGroup.width || 0) / 2,
+                y: (tempGroup.top || 0) + (tempGroup.height || 0) / 2
+            };
+            const skidChordOffset = {
+                x: -boundsCenter.x,
+                y: -boundsCenter.y
+            };
+
+            return {
+                tempGroup,
+                boundsCenter,
+                skidChordOffset,
+                safeLen,
+                safeColor,
+                safeThickness,
+                safeStyle,
+                safeSpacing,
+                safeCurve,
+                isDouble: !!isDouble
+            };
+        }
+
+        buildSkidMarkGroup({ centerX, centerY, length, angleDeg, color, thickness, isDouble, spacingMeters, style, curveOffset = 0 }) {
+            const layout = this._computeSkidPartsLayout({
+                length, color, thickness, isDouble, spacingMeters, style, curveOffset
+            });
+            const rad = ((angleDeg || 0) * Math.PI) / 180;
+            const cos = Math.cos(rad);
+            const sin = Math.sin(rad);
+            const groupCenterX = centerX + layout.boundsCenter.x * cos - layout.boundsCenter.y * sin;
+            const groupCenterY = centerY + layout.boundsCenter.x * sin + layout.boundsCenter.y * cos;
+
+            layout.tempGroup.set({
+                left: groupCenterX,
+                top: groupCenterY,
+                originX: 'center',
+                originY: 'center',
+                angle: angleDeg || 0,
+                selectable: true,
+                evented: true,
+                objectCaching: false,
+                isSkidMark: true,
+                skidStyle: layout.safeStyle,
+                skidIsDouble: layout.isDouble,
+                skidSpacingMeters: layout.safeSpacing,
+                skidColor: layout.safeColor,
+                skidThickness: layout.safeThickness,
+                skidLength: layout.safeLen,
+                skidCurveOffset: layout.safeCurve,
+                skidChordOffset: layout.skidChordOffset,
+                name: layout.isDouble ? `Double trace freinage (${layout.safeStyle})` : `Trace freinage (${layout.safeStyle})`
+            });
+            layout.tempGroup.setCoords();
+            return layout.tempGroup;
+        }
+
+        _getSkidChordMidCanvas(skidObj) {
+            const chordOff = skidObj.skidChordOffset || { x: 0, y: 0 };
+            if (typeof skidObj.calcTransformMatrix === 'function' && typeof fabric !== 'undefined' && fabric.util && fabric.Point) {
+                const pt = fabric.util.transformPoint(new fabric.Point(chordOff.x, chordOff.y), skidObj.calcTransformMatrix());
+                return { x: pt.x, y: pt.y };
+            }
+            const center = typeof skidObj.getCenterPoint === 'function'
+                ? skidObj.getCenterPoint()
+                : { x: skidObj.left, y: skidObj.top };
+            const rad = ((skidObj.angle || 0) * Math.PI) / 180;
+            const sx = skidObj.scaleX || 1;
+            const sy = skidObj.scaleY || 1;
+            return {
+                x: center.x + chordOff.x * sx * Math.cos(rad) - chordOff.y * sy * Math.sin(rad),
+                y: center.y + chordOff.x * sx * Math.sin(rad) + chordOff.y * sy * Math.cos(rad)
+            };
+        }
+
+        rebuildSkidMarkGroupInPlace(skidObj, partialUpdates = {}) {
+            if (!skidObj || !skidObj.isSkidMark) return false;
+            const chordMid = this._getSkidChordMidCanvas(skidObj);
+            const baseLen = skidObj.skidLength || skidObj.width || 40;
+            const effectiveLen = Math.max(6, baseLen * Math.abs(skidObj.scaleX || 1));
+            const baseCurve = skidObj.skidCurveOffset || 0;
+            const effectiveCurve = partialUpdates.curveOffset !== undefined
+                ? partialUpdates.curveOffset
+                : baseCurve * Math.abs(skidObj.scaleY || 1);
+
+            const layout = this._computeSkidPartsLayout({
+                length: partialUpdates.length !== undefined ? partialUpdates.length : effectiveLen,
+                color: partialUpdates.color !== undefined ? partialUpdates.color : (skidObj.skidColor || '#000000'),
+                thickness: partialUpdates.thickness !== undefined ? partialUpdates.thickness : (skidObj.skidThickness || 2),
+                isDouble: partialUpdates.isDouble !== undefined ? partialUpdates.isDouble : !!skidObj.skidIsDouble,
+                spacingMeters: partialUpdates.spacingMeters !== undefined ? partialUpdates.spacingMeters : (skidObj.skidSpacingMeters || 1.5),
+                style: partialUpdates.style !== undefined ? partialUpdates.style : (skidObj.skidStyle || 'tapered'),
+                curveOffset: effectiveCurve
+            });
+
+            const angleDeg = partialUpdates.angleDeg !== undefined ? partialUpdates.angleDeg : (skidObj.angle || 0);
+            const rad = (angleDeg * Math.PI) / 180;
+            const cos = Math.cos(rad);
+            const sin = Math.sin(rad);
+            const groupCenterX = chordMid.x + layout.boundsCenter.x * cos - layout.boundsCenter.y * sin;
+            const groupCenterY = chordMid.y + layout.boundsCenter.x * sin + layout.boundsCenter.y * cos;
+
+            const newChildren = layout.tempGroup._objects || layout.tempGroup.getObjects();
+            newChildren.forEach(c => { c.group = skidObj; });
+            skidObj._objects = newChildren;
+
+            skidObj.set({
+                width: layout.tempGroup.width,
+                height: layout.tempGroup.height,
+                scaleX: 1,
+                scaleY: 1,
+                angle: angleDeg,
+                objectCaching: false,
+                skidStyle: layout.safeStyle,
+                skidIsDouble: layout.isDouble,
+                skidSpacingMeters: layout.safeSpacing,
+                skidColor: layout.safeColor,
+                skidThickness: layout.safeThickness,
+                skidLength: layout.safeLen,
+                skidCurveOffset: layout.safeCurve,
+                skidChordOffset: layout.skidChordOffset,
+                name: layout.isDouble ? `Double trace freinage (${layout.safeStyle})` : `Trace freinage (${layout.safeStyle})`,
+                dirty: true
+            });
+            if (typeof skidObj.setPositionByOrigin === 'function' && fabric && fabric.Point) {
+                skidObj.setPositionByOrigin(new fabric.Point(groupCenterX, groupCenterY), 'center', 'center');
+            } else {
+                skidObj.set({ left: groupCenterX, top: groupCenterY });
+            }
+            if (typeof skidObj.setCoords === 'function') skidObj.setCoords();
+            return true;
+        }
+
+        updateSelectedSkidMark(partialUpdates = {}, { saveHistory = true } = {}) {
+            if (this.isSyncingSelectionControls) return false;
+            if (this.state.currentMode !== 'select') return false;
+            const canvas = this.state.getActiveCanvas();
+            if (!canvas) return false;
+
+            const activeObject = canvas.getActiveObject();
+            if (!activeObject || !activeObject.isSkidMark) return false;
+
+            this.rebuildSkidMarkGroupInPlace(activeObject, partialUpdates);
+            if (window.PlanEditor?.ShapeSelection?.prepareObject) {
+                window.PlanEditor.ShapeSelection.prepareObject(activeObject);
+            }
+            canvas.requestRenderAll();
+
+            if (saveHistory && this.layerManager && this.layerManager.undoRedoManager) {
+                const activeLayer = this.state.getActiveLayer();
+                if (activeLayer) {
+                    this.layerManager.undoRedoManager.saveState(canvas, activeLayer, true);
+                }
+            }
+            return true;
+        }
+
         handleSkidMarkDraw(start, end) {
             const canvas = this.state.getActiveCanvas();
             if (!canvas) return;
 
-            const colorPicker = document.getElementById('color-picker');
-            const thicknessSelector = document.getElementById('thickness-selector');
-            
-            const color = colorPicker.value;
-            const startWidth = parseInt(thicknessSelector.value, 10) / this.state.zoom;
-            const endWidth = startWidth * 4;
-
             const dx = end.x - start.x;
             const dy = end.y - start.y;
             const len = Math.hypot(dx, dy);
-            if (len === 0) return;
+            if (len < 3) return;
 
-            const nx = dx / len;
-            const ny = dy / len;
-            const px = -ny;
-            const py = nx;
+            const opts = this.getSkidOptionsFromUI();
+            const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+            const centerX = (start.x + end.x) / 2;
+            const centerY = (start.y + end.y) / 2;
 
-            const p1 = { x: start.x + px * startWidth / 2, y: start.y + py * startWidth / 2 };
-            const p2 = { x: start.x - px * startWidth / 2, y: start.y - py * startWidth / 2 };
-            const p3 = { x: end.x - px * endWidth / 2, y: end.y - py * endWidth / 2 };
-            const p4 = { x: end.x + px * endWidth / 2, y: end.y + py * endWidth / 2 };
-
-            const skidMark = new fabric.Polygon([p1, p2, p3, p4], {
-                fill: color,
-                strokeWidth: 0,
-                selectable: true,
-                evented: true,
+            const skidMark = this.buildSkidMarkGroup({
+                centerX,
+                centerY,
+                length: len,
+                angleDeg,
+                color: opts.color,
+                thickness: opts.thickness,
+                isDouble: opts.isDouble,
+                spacingMeters: opts.spacingMeters,
+                style: opts.style
             });
+
             canvas.add(skidMark);
-            
-            // Sauvegarder l'état après création de la trace de pneu
             this.layerManager.undoRedoManager.saveState(canvas, this.state.getActiveLayer());
-            
             this.setMode('select');
+            canvas.setActiveObject(skidMark);
+            canvas.requestRenderAll();
+            document.dispatchEvent(new CustomEvent('object-selection-changed'));
         }
 
         handleBaselineDraw(start, end) {
@@ -1467,7 +2255,6 @@ debugCursor() {
             }
 
             const simplifiedPoints = this.simplifyPolygonRDP(boundaryPoints, 2.5);
-            const pathData = this.createSharpPathFromPoints(simplifiedPoints);
 
             const fillType = document.querySelector('input[name="fill-type"]:checked').value;
             const colorPicker = document.getElementById('color-picker-fill');
@@ -1476,8 +2263,8 @@ debugCursor() {
             
             const pathProps = {
                 strokeWidth: 0,
-                selectable: false,  // Empêcher la sélection par défaut
-                evented: false,     // Empêcher les événements par défaut
+                selectable: true,
+                evented: true,
                 objectCaching: false,
                 isFilled: true  // Marquer tous les objets remplis
             };
@@ -1492,145 +2279,585 @@ debugCursor() {
                 pathProps.stripeAngle = angle;
                 pathProps.stripeColor = selectedColor;
                 pathProps.stripeThickness = thickness;
+                pathProps.originalColor = selectedColor;
             } else {
                 fillProperty = selectedColor;
+                pathProps.originalColor = selectedColor;
             }
             
             pathProps.fill = fillProperty;
 
-            const fillShape = new fabric.Path(pathData, pathProps);
+            // Fusionner les segments entourant la zone pour ne former qu'une seule forme solidaire
+            const mergeResult = this.buildMergedFillShapeFromSurroundingSegments(
+                canvas,
+                boundaryPoints,
+                simplifiedPoints,
+                pathProps
+            );
 
-            // Identifier les objets de contour qui forment cette zone sur tous les calques visibles
-            const contourObjects = [];
-            this.state.layers.forEach(layer => {
-                if (layer.visible) {
-                    const layerContourObjects = layer.fabricCanvas.getObjects().filter(obj => {
-                        if (obj.isProjectionElement || !obj.visible) return false;
-                        
-                        // Vérifier si l'objet contribue au contour de la zone remplie
-                        return this.isObjectPartOfContour(obj, boundaryPoints);
-                    });
-                    contourObjects.push(...layerContourObjects);
-                }
-            });
-
-            // Utiliser un algorithme simple: tous les objets dans une zone autour du clic
-            const currentLayerContourObjects = canvas.getObjects().filter(obj => {
-                if (obj.isProjectionElement || !obj.visible || obj.isFilled) return false;
-                
-                // Définir une zone de sélection autour du point de clic
-                const zoneSize = 100; // Zone de 100px autour du clic
-                const objBounds = obj.getBoundingRect();
-                const clickZone = {
-                    left: pointer.x - zoneSize/2,
-                    top: pointer.y - zoneSize/2,
-                    right: pointer.x + zoneSize/2,
-                    bottom: pointer.y + zoneSize/2
-                };
-                
-                // Vérifier si l'objet intersecte avec la zone de clic
-                return !(objBounds.left > clickZone.right || 
-                        objBounds.left + objBounds.width < clickZone.left ||
-                        objBounds.top > clickZone.bottom ||
-                        objBounds.top + objBounds.height < clickZone.top);
-            });
-
-            // ✅ SAUVEGARDER L'ÉTAT AVANT toute modification du canvas
-            // Cela permet à l'undo de restaurer l'état avec tous les contours séparés
-            // Sauvegarde manuelle car le remplissage va faire des modifications destructives
+            // ✅ SAUVEGARDER L'ÉTAT AVANT toute modification du canvas (permet à Ctrl+Z de restaurer les segments séparés)
             const layer = this.state.layers.find(l => l.fabricCanvas === canvas);
             if (layer && this.layerManager.undoRedoManager) {
-                console.log('🎨 [FILL DEBUG] Sauvegarde MANUELLE avant remplissage - objets actuels:', canvas.getObjects().length);
-                canvas.getObjects().forEach((obj, i) => {
-                    console.log(`  [${i}] ${obj.type} - visible:${obj.visible} - isProjection:${obj.isProjectionElement}`);
-                });
-                
-                // Sauvegarde manuelle directe (bypass de toute logique)
-                const state = canvas.toJSON(this.state.fabricPropertiesToInclude);
-                const filteredObjects = state.objects.filter(obj => {
-                    if (obj.selectable === false && !obj.isBaseline && !obj.isZeroPoint && 
-                        !obj.isProjectionElement && !obj.isMeasurement && !obj.isScaleBar && 
-                        !obj.isLandmark && !obj.isVehicle) {
-                        return false;
-                    }
-                    return true;
-                });
-                const cleanState = { ...state, objects: filteredObjects };
-                
-                // Vérifier si l'état est différent du précédent pour éviter les doublons
+                const stateBefore = canvas.toJSON(this.state.fabricPropertiesToInclude);
                 const lastState = layer.undoStack[layer.undoStack.length - 1];
-                const isDifferent = !lastState || lastState.objects.length !== cleanState.objects.length;
-                
+                const isDifferent = !lastState || JSON.stringify(lastState.objects) !== JSON.stringify(stateBefore.objects);
                 if (isDifferent) {
-                    layer.undoStack.push(cleanState);
-                    layer.redoStack = []; // Vider redo
-                    console.log('💾 [MANUAL SAVE] Sauvegarde manuelle - pile:', layer.undoStack.length, 'états');
+                    layer.undoStack.push(stateBefore);
+                    layer.redoStack = [];
                     document.dispatchEvent(new CustomEvent('update-undo-redo-buttons'));
-                } else {
-                    console.log('⏭️ [MANUAL SAVE] État identique au précédent, sauvegarde ignorée');
                 }
             }
 
-            // Si des objets de contour sont trouvés, les rendre non-sélectionnables et ajouter le remplissage
-            if (currentLayerContourObjects.length > 0) {
-                console.log('🎨 [FILL DEBUG] Objets de contour trouvés:', currentLayerContourObjects.length);
-                currentLayerContourObjects.forEach((obj, i) => {
-                    console.log(`  Contour[${i}] ${obj.type} - left:${obj.left} top:${obj.top}`);
+            let createdShape = null;
+
+            if (mergeResult.inPlaceTarget) {
+                // Cas d'une forme déjà fermée unique (cercle, polygone, rectangle, chemin fermé) :
+                // on lui applique directement le remplissage pour garder une seule forme solidaire
+                const target = mergeResult.inPlaceTarget;
+                target.set({
+                    fill: pathProps.fill,
+                    isFilled: true,
+                    isStriped: !!pathProps.isStriped,
+                    stripeAngle: pathProps.stripeAngle,
+                    stripeColor: pathProps.stripeColor,
+                    stripeThickness: pathProps.stripeThickness,
+                    originalColor: pathProps.originalColor,
+                    objectCaching: false,
+                    selectable: true,
+                    evented: true,
+                    dirty: true
                 });
-                
-                // Rendre les objets de contour non-sélectionnables
-                currentLayerContourObjects.forEach(obj => {
-                    obj.set({
-                        selectable: false,
-                        evented: false
-                    });
-                });
-                
-                // Ajouter seulement le remplissage comme objet sélectionnable
-                canvas.add(fillShape);
-                
-                console.log('🎨 [FILL DEBUG] Ajout du remplissage sélectionnable au canvas');
-                
-                // Forcer la désélection après ajout
-                canvas.discardActiveObject();
-                canvas.renderAll();
+                createdShape = target;
             } else {
-                // Si pas d'objets de contour trouvés sur le calque actuel, ajouter juste le remplissage
-                console.log('🎨 [FILL DEBUG] Aucun contour trouvé, ajout du remplissage seul');
-                canvas.add(fillShape);
-                
-                // Forcer la désélection après ajout du remplissage
-                canvas.discardActiveObject();
-                canvas.renderAll();
-                // Ne pas sélectionner automatiquement l'objet de remplissage
+                // Supprimer uniquement les segments qui appartiennent intégralement au contour fusionné
+                if (mergeResult.objectsToRemove.length > 0) {
+                    canvas.remove(...mergeResult.objectsToRemove);
+                }
+
+                const finalProps = {
+                    ...pathProps,
+                    stroke: mergeResult.stroke || (mergeResult.hasMergedSegments ? selectedColor : null),
+                    strokeWidth: mergeResult.strokeWidth || 0,
+                    strokeLineJoin: 'round',
+                    strokeLineCap: 'round'
+                };
+
+                createdShape = new fabric.Path(mergeResult.pathData, finalProps);
+                canvas.add(createdShape);
             }
-            
-            console.log('🎨 [FILL DEBUG] Après remplissage - objets finaux:', canvas.getObjects().length);
-            canvas.getObjects().forEach((obj, i) => {
-                console.log(`  [${i}] ${obj.type} - isFilled:${obj.isFilled} - isGroup:${obj.type === 'group'}`);
-            });
-            
+
+            if (window.PlanEditor && window.PlanEditor.ShapeSelection && createdShape) {
+                window.PlanEditor.ShapeSelection.prepareObject(createdShape);
+            }
+
+            canvas.discardActiveObject();
             canvas.renderAll();
-            
-            // ✅ SAUVEGARDER L'ÉTAT APRÈS le remplissage pour que le redo fonctionne
+
+            // ✅ SAUVEGARDER L'ÉTAT APRÈS la fusion pour Undo/Redo
             if (layer && this.layerManager.undoRedoManager) {
-                const finalState = canvas.toJSON(this.state.fabricPropertiesToInclude);
-                const finalFilteredObjects = finalState.objects.filter(obj => {
-                    if (obj.selectable === false && !obj.isBaseline && !obj.isZeroPoint && 
-                        !obj.isProjectionElement && !obj.isMeasurement && !obj.isScaleBar && 
-                        !obj.isLandmark && !obj.isVehicle) {
-                        return false;
-                    }
-                    return true;
-                });
-                const finalCleanState = { ...finalState, objects: finalFilteredObjects };
-                layer.undoStack.push(finalCleanState);
-                
-                console.log('💾 [MANUAL SAVE] Sauvegarde après remplissage - pile:', layer.undoStack.length, 'états');
+                const stateAfter = canvas.toJSON(this.state.fabricPropertiesToInclude);
+                layer.undoStack.push(stateAfter);
+                layer.redoStack = [];
                 document.dispatchEvent(new CustomEvent('update-undo-redo-buttons'));
             }
+
             document.dispatchEvent(new CustomEvent('update-layers-panel'));
             this.setMode('select');
+            if (createdShape) {
+                canvas.setActiveObject(createdShape);
+                canvas.requestRenderAll();
+                document.dispatchEvent(new CustomEvent('object-selection-changed'));
+            }
+        }
+
+        // =========================================================================
+        // FUSION DES SEGMENTS ENTOURANT UNE ZONE HACHURÉE EN UNE SEULE FORME SOLIDAIRE
+        // =========================================================================
+        _evalPrimitiveAt(prim, t) {
+            const mt = 1 - t;
+            if (prim.kind === 'Q') {
+                return {
+                    x: mt * mt * prim.p0.x + 2 * mt * t * prim.c.x + t * t * prim.p1.x,
+                    y: mt * mt * prim.p0.y + 2 * mt * t * prim.c.y + t * t * prim.p1.y
+                };
+            }
+            if (prim.kind === 'C') {
+                return {
+                    x: mt * mt * mt * prim.p0.x + 3 * mt * mt * t * prim.c1.x + 3 * mt * t * t * prim.c2.x + t * t * t * prim.p1.x,
+                    y: mt * mt * mt * prim.p0.y + 3 * mt * mt * t * prim.c1.y + 3 * mt * t * t * prim.c2.y + t * t * t * prim.p1.y
+                };
+            }
+            return {
+                x: prim.p0.x + (prim.p1.x - prim.p0.x) * t,
+                y: prim.p0.y + (prim.p1.y - prim.p0.y) * t
+            };
+        }
+
+        _splitPrimitiveAt(prim, t) {
+            const lerp = (a, b, u) => ({ x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u });
+            if (prim.kind === 'Q') {
+                const q0 = lerp(prim.p0, prim.c, t);
+                const q1 = lerp(prim.c, prim.p1, t);
+                const mid = lerp(q0, q1, t);
+                return [
+                    { ...prim, p0: { ...prim.p0 }, c: q0, p1: mid },
+                    { ...prim, p0: { ...mid }, c: q1, p1: { ...prim.p1 } }
+                ];
+            }
+            if (prim.kind === 'C') {
+                const p01 = lerp(prim.p0, prim.c1, t);
+                const p12 = lerp(prim.c1, prim.c2, t);
+                const p23 = lerp(prim.c2, prim.p1, t);
+                const p012 = lerp(p01, p12, t);
+                const p123 = lerp(p12, p23, t);
+                const mid = lerp(p012, p123, t);
+                return [
+                    { ...prim, p0: { ...prim.p0 }, c1: p01, c2: p012, p1: mid },
+                    { ...prim, p0: { ...mid }, c1: p123, c2: p23, p1: { ...prim.p1 } }
+                ];
+            }
+            const mid = lerp(prim.p0, prim.p1, t);
+            return [
+                { ...prim, p0: { ...prim.p0 }, p1: mid },
+                { ...prim, p0: { ...mid }, p1: { ...prim.p1 } }
+            ];
+        }
+
+        _trimPrimitive(prim, tMin, tMax) {
+            const a = Math.max(0, Math.min(1, tMin));
+            const b = Math.max(a, Math.min(1, tMax));
+            let res = { ...prim, p0: { ...prim.p0 }, p1: { ...prim.p1 } };
+            if (prim.c) res.c = { ...prim.c };
+            if (prim.c1) res.c1 = { ...prim.c1 };
+            if (prim.c2) res.c2 = { ...prim.c2 };
+
+            if (a > 0.001) {
+                res = this._splitPrimitiveAt(res, a)[1];
+                const relB = (b - a) / (1 - a);
+                if (relB < 0.999) {
+                    res = this._splitPrimitiveAt(res, relB)[0];
+                }
+            } else if (b < 0.999) {
+                res = this._splitPrimitiveAt(res, b)[0];
+            }
+            return res;
+        }
+
+        _reversePrimitive(prim) {
+            if (prim.kind === 'Q') {
+                return { ...prim, p0: { ...prim.p1 }, c: { ...prim.c }, p1: { ...prim.p0 } };
+            }
+            if (prim.kind === 'C') {
+                return { ...prim, p0: { ...prim.p1 }, c1: { ...prim.c2 }, c2: { ...prim.c1 }, p1: { ...prim.p0 } };
+            }
+            return { ...prim, p0: { ...prim.p1 }, p1: { ...prim.p0 } };
+        }
+
+        _estimatePrimitiveLength(prim) {
+            const steps = prim.kind === 'L' ? 1 : 16;
+            let len = 0;
+            let prev = prim.p0;
+            for (let i = 1; i <= steps; i++) {
+                const cur = this._evalPrimitiveAt(prim, i / steps);
+                len += Math.hypot(cur.x - prev.x, cur.y - prev.y);
+                prev = cur;
+            }
+            return len;
+        }
+
+        _extractCanvasPrimitivesFromObject(obj) {
+            const m = obj.calcTransformMatrix();
+            const tx = (lx, ly) => fabric.util.transformPoint(new fabric.Point(lx, ly), m);
+            const stroke = obj.stroke || '#000000';
+            const strokeWidth = Math.max(1, Number(obj.strokeWidth) || 2);
+            const prims = [];
+
+            if (obj.type === 'line') {
+                const pts = obj.calcLinePoints();
+                const p0 = tx(pts.x1, pts.y1);
+                const p1 = tx(pts.x2, pts.y2);
+                prims.push({ kind: 'L', p0: { x: p0.x, y: p0.y }, p1: { x: p1.x, y: p1.y }, sourceObj: obj, stroke, strokeWidth });
+                return prims;
+            }
+
+            if (obj.type === 'path' && Array.isArray(obj.path)) {
+                const ox = obj.pathOffset ? obj.pathOffset.x : 0;
+                const oy = obj.pathOffset ? obj.pathOffset.y : 0;
+                const toC = (rx, ry) => {
+                    const p = tx(rx - ox, ry - oy);
+                    return { x: p.x, y: p.y };
+                };
+                let cur = null;
+                let startPt = null;
+                for (const cmd of obj.path) {
+                    const t = cmd[0];
+                    if (t === 'M') {
+                        cur = toC(cmd[1], cmd[2]);
+                        startPt = cur;
+                    } else if (t === 'L' && cur) {
+                        const end = toC(cmd[1], cmd[2]);
+                        if (Math.hypot(end.x - cur.x, end.y - cur.y) > 0.5) {
+                            prims.push({ kind: 'L', p0: cur, p1: end, sourceObj: obj, stroke, strokeWidth });
+                        }
+                        cur = end;
+                    } else if (t === 'Q' && cur) {
+                        const c = toC(cmd[1], cmd[2]);
+                        const end = toC(cmd[3], cmd[4]);
+                        prims.push({ kind: 'Q', p0: cur, c, p1: end, sourceObj: obj, stroke, strokeWidth });
+                        cur = end;
+                    } else if (t === 'C' && cur) {
+                        const c1 = toC(cmd[1], cmd[2]);
+                        const c2 = toC(cmd[3], cmd[4]);
+                        const end = toC(cmd[5], cmd[6]);
+                        prims.push({ kind: 'C', p0: cur, c1, c2, p1: end, sourceObj: obj, stroke, strokeWidth });
+                        cur = end;
+                    } else if ((t === 'Z' || t === 'z') && cur && startPt) {
+                        if (Math.hypot(startPt.x - cur.x, startPt.y - cur.y) > 0.5) {
+                            prims.push({ kind: 'L', p0: cur, p1: startPt, sourceObj: obj, stroke, strokeWidth });
+                        }
+                        cur = startPt;
+                    }
+                }
+                return prims;
+            }
+
+            if ((obj.type === 'polyline' || obj.type === 'polygon') && Array.isArray(obj.points) && obj.points.length >= 2) {
+                const ox = obj.pathOffset ? obj.pathOffset.x : 0;
+                const oy = obj.pathOffset ? obj.pathOffset.y : 0;
+                const pts = obj.points.map(p => {
+                    const c = tx(p.x - ox, p.y - oy);
+                    return { x: c.x, y: c.y };
+                });
+                const count = obj.type === 'polygon' ? pts.length : pts.length - 1;
+                for (let i = 0; i < count; i++) {
+                    const a = pts[i];
+                    const b = pts[(i + 1) % pts.length];
+                    if (Math.hypot(b.x - a.x, b.y - a.y) > 0.5) {
+                        prims.push({ kind: 'L', p0: a, p1: b, sourceObj: obj, stroke, strokeWidth });
+                    }
+                }
+                return prims;
+            }
+
+            return prims;
+        }
+
+        _intersectLines(a1, a2, b1, b2) {
+            const x1 = a1.x, y1 = a1.y, x2 = a2.x, y2 = a2.y;
+            const x3 = b1.x, y3 = b1.y, x4 = b2.x, y4 = b2.y;
+            const denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+            if (Math.abs(denom) < 1e-4) return null;
+            const px = ((x1 * y2 - y1 * x2) * (x3 - x4) - (x1 - x2) * (x3 * y4 - y3 * x4)) / denom;
+            const py = ((x1 * y2 - y1 * x2) * (y3 - y4) - (y1 - y2) * (x3 * y4 - y3 * x4)) / denom;
+            return { x: px, y: py };
+        }
+
+        buildMergedFillShapeFromSurroundingSegments(canvas, boundaryPoints, simplifiedPoints, pathProps) {
+            const fallbackPath = this.createSharpPathFromPoints(simplifiedPoints);
+            if (!canvas || !Array.isArray(boundaryPoints) || boundaryPoints.length < 3) {
+                return { pathData: fallbackPath, objectsToRemove: [], hasMergedSegments: false, stroke: null, strokeWidth: 0, inPlaceTarget: null };
+            }
+
+            // Sous-échantillonner boundaryPoints pour des requêtes ultra-rapides (~1 point tous les 2 px)
+            const bStep = Math.max(1, Math.floor(boundaryPoints.length / 400));
+            const bPts = [];
+            for (let i = 0; i < boundaryPoints.length; i += bStep) {
+                bPts.push(boundaryPoints[i]);
+            }
+            const bCount = bPts.length;
+
+            // Bounding box de la zone remplie
+            let bMinX = Infinity, bMaxX = -Infinity, bMinY = Infinity, bMaxY = -Infinity;
+            for (const p of bPts) {
+                if (p.x < bMinX) bMinX = p.x;
+                if (p.x > bMaxX) bMaxX = p.x;
+                if (p.y < bMinY) bMinY = p.y;
+                if (p.y > bMaxY) bMaxY = p.y;
+            }
+
+            const nearestBoundaryIndexAndDist = (pt) => {
+                let bestIdx = -1;
+                let bestDistSq = Infinity;
+                for (let i = 0; i < bCount; i++) {
+                    const dx = pt.x - bPts[i].x;
+                    const dy = pt.y - bPts[i].y;
+                    const d2 = dx * dx + dy * dy;
+                    if (d2 < bestDistSq) {
+                        bestDistSq = d2;
+                        bestIdx = i;
+                    }
+                }
+                return { idx: bestIdx, dist: Math.sqrt(bestDistSq) };
+            };
+
+            // Candidats vectoriels sur le calque de dessin
+            const candidates = canvas.getObjects().filter(obj => {
+                if (!obj || !obj.visible) return false;
+                if (obj.isFilled || obj.isStriped) return false;
+                if (obj.isBaseline || obj.isZeroPoint || obj.isProjectionElement ||
+                    obj.isLandmark || obj.isVehicle || obj.isMeasurement ||
+                    obj.isScaleBar || obj.isControlPoint || obj.isSign) return false;
+                if (typeof obj.aiMarkingType === 'string' && obj.aiMarkingType.startsWith('sign_')) return false;
+                if (!['line', 'path', 'polyline', 'polygon', 'circle', 'ellipse', 'rect'].includes(obj.type)) return false;
+
+                const rect = obj.getBoundingRect(true, true);
+                const margin = 20;
+                return !(rect.left > bMaxX + margin ||
+                         rect.left + rect.width < bMinX - margin ||
+                         rect.top > bMaxY + margin ||
+                         rect.top + rect.height < bMinY - margin);
+            });
+
+            // Cas spécial : forme déjà fermée unique (cercle, ellipse, rectangle, polygone, chemin fermé)
+            // qui coïncide directement avec la totalité du contour de la zone remplie
+            for (const obj of candidates) {
+                if (obj.type === 'circle' || obj.type === 'ellipse' || obj.type === 'rect') {
+                    const rect = obj.getBoundingRect(true, true);
+                    const bW = bMaxX - bMinX;
+                    const bH = bMaxY - bMinY;
+                    const tol = Math.max(12, (Number(obj.strokeWidth) || 2) + 8);
+                    if (Math.abs(rect.left - bMinX) <= tol &&
+                        Math.abs(rect.top - bMinY) <= tol &&
+                        Math.abs(rect.width - bW) <= tol * 2 &&
+                        Math.abs(rect.height - bH) <= tol * 2) {
+                        return { inPlaceTarget: obj, objectsToRemove: [], hasMergedSegments: true };
+                    }
+                }
+            }
+
+            // Extraire et analyser toutes les primitives (L / Q / C) des objets candidats
+            const matchedPrims = [];
+            const objStats = new Map(); // obj -> { totalLen, matchedLen, matchedPrimsCount }
+            const boundaryCovered = new Uint8Array(bCount);
+
+            for (const obj of candidates) {
+                const prims = this._extractCanvasPrimitivesFromObject(obj);
+                if (prims.length === 0) continue;
+
+                let objTotalLen = 0;
+                let objMatchedLen = 0;
+                let objMatchedCount = 0;
+
+                for (const prim of prims) {
+                    const len = this._estimatePrimitiveLength(prim);
+                    if (len < 2) continue;
+                    objTotalLen += len;
+
+                    const samples = Math.max(12, Math.min(80, Math.ceil(len / 3)));
+                    const hitThresh = Math.max(8, (prim.strokeWidth / 2) + 5.5);
+
+                    // Trouver la plus longue plage contiguë d'échantillons longeant la frontière
+                    let bestRunStart = -1, bestRunEnd = -1, bestRunLen = 0;
+                    let curStart = -1;
+                    let missStreak = 0;
+                    const sampleHits = new Array(samples + 1);
+
+                    for (let s = 0; s <= samples; s++) {
+                        const t = s / samples;
+                        const pt = this._evalPrimitiveAt(prim, t);
+                        const res = nearestBoundaryIndexAndDist(pt);
+                        const isHit = res.dist <= hitThresh;
+                        sampleHits[s] = isHit ? res.idx : -1;
+
+                        if (isHit) {
+                            if (curStart === -1) curStart = s;
+                            missStreak = 0;
+                            const runLen = s - curStart + 1;
+                            if (runLen > bestRunLen) {
+                                bestRunLen = runLen;
+                                bestRunStart = curStart;
+                                bestRunEnd = s;
+                            }
+                        } else {
+                            missStreak++;
+                            if (missStreak > 2) {
+                                curStart = -1;
+                            }
+                        }
+                    }
+
+                    const matchedFraction = bestRunLen / (samples + 1);
+                    const matchedPx = matchedFraction * len;
+
+                    if (bestRunLen >= 4 && matchedPx >= 10) {
+                        objMatchedLen += matchedPx;
+                        objMatchedCount++;
+
+                        for (let s = bestRunStart; s <= bestRunEnd; s++) {
+                            if (sampleHits[s] >= 0) {
+                                boundaryCovered[sampleHits[s]] = 1;
+                                boundaryCovered[(sampleHits[s] + 1) % bCount] = 1;
+                                boundaryCovered[(sampleHits[s] - 1 + bCount) % bCount] = 1;
+                            }
+                        }
+
+                        let tMin = bestRunStart / samples;
+                        let tMax = bestRunEnd / samples;
+                        if (tMin <= 0.06) tMin = 0;
+                        if (tMax >= 0.94) tMax = 1;
+
+                        const trimmed = this._trimPrimitive(prim, tMin, tMax);
+                        const midPt = this._evalPrimitiveAt(trimmed, 0.5);
+                        const startRes = nearestBoundaryIndexAndDist(trimmed.p0);
+                        const midRes = nearestBoundaryIndexAndDist(midPt);
+                        const endRes = nearestBoundaryIndexAndDist(trimmed.p1);
+
+                        // Déterminer l'orientation de la primitive par rapport à l'ordre cyclique de bPts
+                        const dForward = ((midRes.idx - startRes.idx + bCount) % bCount) + ((endRes.idx - midRes.idx + bCount) % bCount);
+                        const dBackward = ((startRes.idx - midRes.idx + bCount) % bCount) + ((midRes.idx - endRes.idx + bCount) % bCount);
+                        const oriented = dForward <= dBackward ? trimmed : this._reversePrimitive(trimmed);
+
+                        matchedPrims.push({
+                            prim: oriented,
+                            sortIdx: midRes.idx,
+                            startIdx: dForward <= dBackward ? startRes.idx : endRes.idx,
+                            endIdx: dForward <= dBackward ? endRes.idx : startRes.idx,
+                            matchedPx
+                        });
+                    }
+                }
+
+                if (objMatchedCount > 0) {
+                    objStats.set(obj, {
+                        totalLen: objTotalLen,
+                        matchedLen: objMatchedLen,
+                        coverage: objTotalLen > 0 ? objMatchedLen / objTotalLen : 0
+                    });
+                }
+            }
+
+            // Objets qui appartiennent intégralement (ou >= 72%) à ce contour -> à fusionner & retirer du canvas
+            const objectsToRemove = [];
+            let inheritedStroke = null;
+            let inheritedStrokeWidth = 0;
+
+            for (const [obj, st] of objStats.entries()) {
+                if (!inheritedStroke && obj.stroke) inheritedStroke = obj.stroke;
+                if (!inheritedStrokeWidth && obj.strokeWidth) inheritedStrokeWidth = Math.max(1, Number(obj.strokeWidth));
+                if (st.coverage >= 0.72) {
+                    objectsToRemove.push(obj);
+                }
+            }
+
+            // Calculer la couverture totale du périmètre par les primitives vectorielles
+            let coveredCount = 0;
+            for (let i = 0; i < bCount; i++) {
+                if (boundaryCovered[i]) coveredCount++;
+            }
+            const perimeterCoverage = bCount > 0 ? coveredCount / bCount : 0;
+
+            // Si moins de 2 primitives ou couverture trop faible, utiliser le polygone RDP propre
+            // tout en fusionnant le contour et en retirant les éventuels segments absorbés
+            if (matchedPrims.length < 2 || perimeterCoverage < 0.55) {
+                return {
+                    pathData: fallbackPath,
+                    objectsToRemove,
+                    hasMergedSegments: objectsToRemove.length > 0,
+                    stroke: objectsToRemove.length > 0 ? (inheritedStroke || '#000000') : null,
+                    strokeWidth: objectsToRemove.length > 0 ? (inheritedStrokeWidth || 2) : 0,
+                    inPlaceTarget: null
+                };
+            }
+
+            // Ordonner les primitives autour de la boucle fermée
+            matchedPrims.sort((a, b) => a.sortIdx - b.sortIdx);
+
+            // Cloner la liste des primitives ordonnées
+            const loop = matchedPrims.map(item => ({
+                ...item.prim,
+                p0: { ...item.prim.p0 },
+                p1: { ...item.prim.p1 },
+                c: item.prim.c ? { ...item.prim.c } : undefined,
+                c1: item.prim.c1 ? { ...item.prim.c1 } : undefined,
+                c2: item.prim.c2 ? { ...item.prim.c2 } : undefined,
+                _startIdx: item.startIdx,
+                _endIdx: item.endIdx
+            }));
+
+            // Souder proprement chaque jonction consécutive (intersection exacte si 2 droites, ou soudure au milieu)
+            const finalSegments = [];
+            const M = loop.length;
+            for (let i = 0; i < M; i++) {
+                const cur = loop[i];
+                const next = loop[(i + 1) % M];
+                const gap = Math.hypot(cur.p1.x - next.p0.x, cur.p1.y - next.p0.y);
+
+                if (cur.kind === 'L' && next.kind === 'L' && gap <= 24) {
+                    const inter = this._intersectLines(cur.p0, cur.p1, next.p0, next.p1);
+                    if (inter &&
+                        Math.hypot(inter.x - cur.p1.x, inter.y - cur.p1.y) <= 28 &&
+                        Math.hypot(inter.x - next.p0.x, inter.y - next.p0.y) <= 28) {
+                        cur.p1 = { x: inter.x, y: inter.y };
+                        next.p0 = { x: inter.x, y: inter.y };
+                    } else {
+                        const mid = { x: (cur.p1.x + next.p0.x) / 2, y: (cur.p1.y + next.p0.y) / 2 };
+                        cur.p1 = { ...mid };
+                        next.p0 = { ...mid };
+                    }
+                } else if (gap <= 24) {
+                    const mid = { x: (cur.p1.x + next.p0.x) / 2, y: (cur.p1.y + next.p0.y) / 2 };
+                    cur.p1 = { ...mid };
+                    next.p0 = { ...mid };
+                }
+            }
+
+            // Construire la chaîne SVG fermée M ... L/Q/C ... Z (combler les éventuels trous > 24px via bPts)
+            for (let i = 0; i < M; i++) {
+                const cur = loop[i];
+                const next = loop[(i + 1) % M];
+                finalSegments.push(cur);
+
+                const gap = Math.hypot(cur.p1.x - next.p0.x, cur.p1.y - next.p0.y);
+                if (gap > 24) {
+                    // Combler la brèche le long du bord du floodFill entre cur._endIdx et next._startIdx
+                    const bridgePts = [];
+                    let idx = cur._endIdx;
+                    const maxSteps = bCount;
+                    let steps = 0;
+                    while (idx !== next._startIdx && steps < maxSteps) {
+                        bridgePts.push(bPts[idx]);
+                        idx = (idx + 1) % bCount;
+                        steps++;
+                    }
+                    const simpBridge = bridgePts.length >= 3 ? this.simplifyPolygonRDP(bridgePts, 3.0) : bridgePts;
+                    let prevPt = cur.p1;
+                    for (const bp of simpBridge) {
+                        if (Math.hypot(bp.x - prevPt.x, bp.y - prevPt.y) > 4 &&
+                            Math.hypot(bp.x - next.p0.x, bp.y - next.p0.y) > 4) {
+                            finalSegments.push({ kind: 'L', p0: prevPt, p1: bp });
+                            prevPt = bp;
+                        }
+                    }
+                    finalSegments.push({ kind: 'L', p0: prevPt, p1: { ...next.p0 } });
+                }
+            }
+
+            // Garantir l'étanchéité parfaite : fin du dernier segment === début du premier segment
+            const firstPt = finalSegments[0].p0;
+            const lastSeg = finalSegments[finalSegments.length - 1];
+            lastSeg.p1 = { x: firstPt.x, y: firstPt.y };
+
+            const fmt = (n) => Number(n.toFixed(2));
+            const parts = [`M ${fmt(firstPt.x)} ${fmt(firstPt.y)}`];
+            for (const seg of finalSegments) {
+                if (seg.kind === 'Q') {
+                    parts.push(`Q ${fmt(seg.c.x)} ${fmt(seg.c.y)} ${fmt(seg.p1.x)} ${fmt(seg.p1.y)}`);
+                } else if (seg.kind === 'C') {
+                    parts.push(`C ${fmt(seg.c1.x)} ${fmt(seg.c1.y)} ${fmt(seg.c2.x)} ${fmt(seg.c2.y)} ${fmt(seg.p1.x)} ${fmt(seg.p1.y)}`);
+                } else {
+                    parts.push(`L ${fmt(seg.p1.x)} ${fmt(seg.p1.y)}`);
+                }
+            }
+            parts.push('Z');
+
+            return {
+                pathData: parts.join(' '),
+                objectsToRemove,
+                hasMergedSegments: true,
+                stroke: inheritedStroke || '#000000',
+                strokeWidth: inheritedStrokeWidth || 2,
+                inPlaceTarget: null
+            };
         }
 
         // Fonctions utilitaires pour le remplissage
@@ -1945,7 +3172,8 @@ debugCursor() {
                     left: canvas.getCenter().left,
                     top: canvas.getCenter().top,
                     originX: 'center',
-                    originY: 'center'
+                    originY: 'center',
+                    isSign: true
                 });
                 canvas.add(signGroup).setActiveObject(signGroup).renderAll();
                 this.layerManager.undoRedoManager.saveState(canvas, this.state.getActiveLayer());
@@ -1976,8 +3204,61 @@ debugCursor() {
             });
         }
 
-        addCarToCanvas(widthM, lengthM, letter, color = '#000000', thickness = 2, dashed = false) {
-            console.log('🚗 DEBUT addCarToCanvas - widthM:', widthM, 'lengthM:', lengthM, 'letter:', letter, 'color:', color, 'thickness:', thickness, 'dashed:', dashed);
+        positionVehicleByCorner(car, cornerCoords, baseline, zeroPoint, pixelsPerMeter, lockCorner = true) {
+            if (!car || !cornerCoords || !baseline || !zeroPoint || !(pixelsPerMeter > 0)) return false;
+            const cornerKey = ['tl', 'tr', 'bl', 'br'].includes(cornerCoords.corner) ? cornerCoords.corner : 'br';
+            const targetCornerX = zeroPoint.left + (Number(cornerCoords.abscissa) * pixelsPerMeter);
+            const targetCornerY = baseline.top - (Number(cornerCoords.ordinate) * pixelsPerMeter);
+
+            const originByCorner = {
+                tl: { originX: 'left', originY: 'top' },
+                tr: { originX: 'right', originY: 'top' },
+                bl: { originX: 'left', originY: 'bottom' },
+                br: { originX: 'right', originY: 'bottom' }
+            };
+
+            if (lockCorner) {
+                const origin = originByCorner[cornerKey];
+                car.set({
+                    originX: origin.originX,
+                    originY: origin.originY,
+                    left: targetCornerX,
+                    top: targetCornerY,
+                    centeredRotation: false,
+                    lockMovementX: true,
+                    lockMovementY: true,
+                    lockScalingX: true,
+                    lockScalingY: true,
+                    lockedCorner: cornerKey,
+                    lockedCornerPos: { x: targetCornerX, y: targetCornerY }
+                });
+                if (typeof car.setControlsVisibility === 'function') {
+                    car.setControlsVisibility({
+                        tl: false, tr: false, bl: false, br: false,
+                        ml: false, mr: false, mt: false, mb: false,
+                        mtr: true, deleteControl: true
+                    });
+                }
+            }
+
+            car.setCoords();
+            const actualCorner = car.aCoords && car.aCoords[cornerKey];
+            if (!actualCorner) return false;
+
+            const dx = targetCornerX - actualCorner.x;
+            const dy = targetCornerY - actualCorner.y;
+            if (Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6) {
+                car.set({
+                    left: car.left + dx,
+                    top: car.top + dy
+                });
+                car.setCoords();
+            }
+            return true;
+        }
+
+        addCarToCanvas(widthM, lengthM, letter, color = '#000000', thickness = 2, dashed = false, cornerCoords = null) {
+            console.log('🚗 DEBUT addCarToCanvas - widthM:', widthM, 'lengthM:', lengthM, 'letter:', letter, 'color:', color, 'thickness:', thickness, 'dashed:', dashed, 'cornerCoords:', cornerCoords);
             const canvas = this.state.getActiveCanvas();
             if(!canvas) {
                 console.log('❌ Pas de canvas actif dans addCarToCanvas');
@@ -2013,13 +3294,27 @@ debugCursor() {
                 originY: 'center'
             });
 
+            const baseline = canvas.getObjects().find(o => o.isBaseline);
+            const zeroPoint = canvas.getObjects().find(o => o.isZeroPoint);
+            const pixelsPerMeter = (this.state.scaleInfo && this.state.scaleInfo.ratio > 0)
+                ? this.state.scaleInfo.ratio * 100
+                : 0;
+            const useExplicitCoords = !!(
+                cornerCoords &&
+                baseline &&
+                zeroPoint &&
+                pixelsPerMeter > 0 &&
+                !isNaN(Number(cornerCoords.abscissa)) &&
+                !isNaN(Number(cornerCoords.ordinate))
+            );
+
             // Calculer la position selon les spécifications
             const position = this.calculateVehiclePosition(canvas);
             
             const car = new fabric.Group([vehicleBody, windshield, frontLeft, frontRight, letterText], {
                 left: position.x,
                 top: position.y,
-                angle: position.angle,
+                angle: useExplicitCoords ? 0 : position.angle,
                 isVehicle: true,
                 originalColor: color,
                 id: vehicleId,
@@ -2027,7 +3322,12 @@ debugCursor() {
             });
 
             console.log('🚗 Ajout du véhicule au canvas...');
-            canvas.add(car).setActiveObject(car);
+            canvas.add(car);
+            if (useExplicitCoords) {
+                this.positionVehicleByCorner(car, cornerCoords, baseline, zeroPoint, pixelsPerMeter);
+            }
+            canvas.setActiveObject(car);
+            canvas.requestRenderAll();
             console.log('✅ Véhicule ajouté au canvas');
 
             console.log('🚗 Sauvegarde état pour undo/redo...');

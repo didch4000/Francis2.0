@@ -43,11 +43,18 @@
                 'stripeColor', 'stripeThickness', 'originalColor', 'id', 'measureId', 'projectionId',
                 'projectionVehicleId', 'projectionLandmarkId', 'projectionCorner', 'projectionRole',
                 'suppressedCorners', 'name', 'backgroundImage', 'isZeroText',
-                'globalCompositeOperation' // traits de la gomme (effacement destination-out)
+                'globalCompositeOperation', // traits de la gomme (effacement destination-out)
+                'isFilled', 'isSign', // zones remplies/hachurées et panneaux SVG
+                'isSkidMark', 'skidStyle', 'skidIsDouble', 'skidSpacingMeters', 'skidColor', 'skidThickness', 'skidLength', 'skidCurveOffset', 'skidChordOffset', // traces de freinage
+                'lockedCorner', 'lockedCornerPos', 'centeredRotation', 'lockMovementX', 'lockMovementY', 'lockScalingX', 'lockScalingY', // verrouillage d'un coin véhicule (pivot de rotation)
+                'createdByAI', 'aiMarkingType' // marquages créés via MCP ou adaptateur IA BYOK
             ];
 
             // Gomme : diamètre du trait d'effacement (px du calque)
             this.eraserSize = 30;
+
+            // Format d'impression cible ('a4-1', 'a4-2', 'a4-3', 'a3-1' ou null)
+            this.printFormat = null;
 
             // Informations d'échelle
             this.scaleInfo = { 
@@ -140,6 +147,7 @@
             };
             this.zoom = 1;
             this.zoomDisplayMode = 'percent';
+            this.printFormat = null;
         }
 
         // Méthodes de sérialisation pour la sauvegarde/chargement
@@ -151,6 +159,7 @@
                     layerCounter: this.layerCounter,
                     workflowState: this.workflowState,
                     scaleInfo: this.scaleInfo,
+                    printFormat: this.printFormat,
                     zoom: this.zoom,
                     zoomDisplayMode: this.zoomDisplayMode,
                     isZoomLocked: this.isZoomLocked
@@ -192,6 +201,7 @@
             this.zoom = saveData.state.zoom || 1;
             this.zoomDisplayMode = saveData.state.zoomDisplayMode || 'percent';
             this.isZoomLocked = saveData.state.isZoomLocked || false;
+            this.printFormat = saveData.state.printFormat || null;
 
             return saveData.layers;
         }
@@ -257,6 +267,69 @@
             return this.signsDataLoaded;
         }
     }
+
+    // Formats d'impression papier garantis à l'échelle exacte (référence 96 DPI : 3.77952755906 px/mm)
+    // Zone plan = page moins marge haute/titre (25 mm) et au moins le tiers bas réservé à la légende (70 mm en A4, 99 mm en A3).
+    window.PlanEditor = window.PlanEditor || {};
+    window.PlanEditor.PRINT_FORMATS = {
+        'a4-1': {
+            id: 'a4-1',
+            label: '1× A4',
+            paperFormat: 'a4',
+            orientation: 'landscape',
+            pagesX: 1,
+            pageWidthMm: 297,
+            pageHeightMm: 210,
+            printableWidthMm: 277,
+            printableHeightMm: 115,
+            legendReserveMm: 70,
+            frameW: 1047,
+            frameH: 435
+        },
+        'a4-2': {
+            id: 'a4-2',
+            label: '2× A4',
+            paperFormat: 'a4',
+            orientation: 'landscape',
+            pagesX: 2,
+            pageWidthMm: 297,
+            pageHeightMm: 210,
+            printableWidthMm: 554,
+            printableHeightMm: 115,
+            legendReserveMm: 70,
+            frameW: 2094,
+            frameH: 435
+        },
+        'a4-3': {
+            id: 'a4-3',
+            label: '3× A4',
+            paperFormat: 'a4',
+            orientation: 'landscape',
+            pagesX: 3,
+            pageWidthMm: 297,
+            pageHeightMm: 210,
+            printableWidthMm: 831,
+            printableHeightMm: 115,
+            legendReserveMm: 70,
+            frameW: 3141,
+            frameH: 435
+        },
+        'a3-1': {
+            id: 'a3-1',
+            label: '1× A3',
+            paperFormat: 'a3',
+            orientation: 'landscape',
+            pagesX: 1,
+            pageWidthMm: 420,
+            pageHeightMm: 297,
+            printableWidthMm: 400,
+            printableHeightMm: 173,
+            legendReserveMm: 99,
+            frameW: 1512,
+            frameH: 654
+        }
+    };
+    window.PlanEditor.DEFAULT_PRINT_FORMAT_ID = 'a4-1';
 
     // Exposer dans le namespace global
     window.PlanEditor.StateManager = StateManager;

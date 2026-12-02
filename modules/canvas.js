@@ -164,6 +164,11 @@
             fabric.Object.prototype.cornerColor = '#007aff';
             fabric.Object.prototype.cornerStyle = 'circle';
             fabric.Object.prototype.borderColor = '#007aff';
+
+            // Activer la sélection précise épousant la forme réelle des objets
+            if (window.PlanEditor && window.PlanEditor.ShapeSelection) {
+                window.PlanEditor.ShapeSelection.install();
+            }
         }
         
         renderDeleteIcon(ctx, left, top, styleOverride, fabricObject) {
@@ -186,6 +191,11 @@
         }
 
         setupCanvasListeners(canvas) {
+            // Appliquer les réglages de sélection précise épousant la forme des objets
+            if (window.PlanEditor && window.PlanEditor.ShapeSelection) {
+                window.PlanEditor.ShapeSelection.configureCanvas(canvas);
+            }
+
             // CORRECTION: Supprimer tous les anciens gestionnaires pour éviter la duplication
             canvas.off('mouse:down');
             canvas.off('mouse:move');  
@@ -215,15 +225,41 @@
                     if (this.lastClickTarget.group === o.target) isSameTarget = true;
                 }
 
-                if (timeDiff < 300 && timeDiff > 50 && isSameTarget) {
-                    console.log('⚡ [MANUAL DBLCLICK] Double clic manuel détecté via mouse:down');
-                    this.handleZeroPointDoubleClick(o.target, canvas);
+                if (timeDiff < 320 && timeDiff > 30) {
+                    const dblPtr = this.getCorrectedPointer(canvas, o.e);
+                    if (this.handleVehicleCornerDoubleClick(canvas, dblPtr, o.e)) {
+                        this.lastClickTime = 0;
+                        this.lastClickTarget = null;
+                        this._lockedDragAttempt = null;
+                        return;
+                    }
+                    if (isSameTarget) {
+                        console.log('⚡ [MANUAL DBLCLICK] Double clic manuel détecté via mouse:down');
+                        this.handleZeroPointDoubleClick(o.target, canvas);
+                    }
                 }
                 
                 this.lastClickTime = currentTime;
                 this.lastClickTarget = o.target;
 
                 if (this.state.isLoadingState || this.state.isSelectingArea) return;
+
+                // Détection d'une tentative de déplacement d'un véhicule dont un coin est verrouillé
+                if (this.state.currentMode === 'select' && o.target && o.target.isVehicle && o.target.lockedCorner) {
+                    const cornerAction = o.transform && o.transform.action;
+                    const isBodyDrag = !cornerAction || cornerAction === 'drag';
+                    if (isBodyDrag) {
+                        this._lockedDragAttempt = {
+                            vehicle: o.target,
+                            startPointer: this.getCorrectedPointer(canvas, o.e),
+                            shown: false
+                        };
+                    } else {
+                        this._lockedDragAttempt = null;
+                    }
+                } else {
+                    this._lockedDragAttempt = null;
+                }
                 
                 // Marquer le début de création de courbe pour bloquer toutes les sauvegardes
                 if (this.state.currentMode === 'curve') {
@@ -254,6 +290,19 @@
 
             // Mouse move event  
             canvas.on('mouse:move', (o) => {
+                if (this._lockedDragAttempt && !this._lockedDragAttempt.shown && !this.state.isLoadingState) {
+                    const ptr = this.getCorrectedPointer(canvas, o.e);
+                    const startPtr = this._lockedDragAttempt.startPointer;
+                    if (Math.hypot(ptr.x - startPtr.x, ptr.y - startPtr.y) >= 4) {
+                        this._lockedDragAttempt.shown = true;
+                        const v = this._lockedDragAttempt.vehicle;
+                        if (v && v.lockedCorner) {
+                            v.setCoords();
+                            const cornerPt = (v.aCoords && v.aCoords[v.lockedCorner]) || v.lockedCornerPos;
+                            this.showVehicleLockFeedback(canvas, cornerPt, o.e, false);
+                        }
+                    }
+                }
                 if (this.state.isLoadingState || !this.state.isDrawing || !this.state.guideShape) return;
                 // Utiliser le canvas de dessin si différent du canvas actuel
                 const drawingCanvas = this.state.drawingCanvas || canvas;
@@ -262,6 +311,7 @@
 
             // Mouse up event
             canvas.on('mouse:up', (o) => {
+                this._lockedDragAttempt = null;
                 if (this.state.isLoadingState || !this.state.isDrawing) return;
                 // Utiliser le canvas de dessin si différent du canvas actuel
                 const drawingCanvas = this.state.drawingCanvas || canvas;
@@ -278,9 +328,13 @@
                 }
             });
 
-            // Double click event for Zero Point
+            // Double click event for Zero Point & locked vehicle corner
             canvas.on('mouse:dblclick', (o) => {
                 console.log('⚡ [EVENT DEBUG] Canvas double click fired!', o);
+                const dblPtr = this.getCorrectedPointer(canvas, o.e);
+                if (this.handleVehicleCornerDoubleClick(canvas, dblPtr, o.e)) {
+                    return;
+                }
                 this.handleZeroPointDoubleClick(o.target, canvas);
             });
 
@@ -319,6 +373,11 @@
                 if (obj.isVehicle && !this.state.isModifyingVehicle) {
                     this.state.isModifyingVehicle = true;
                     console.log('🚗 [VEHICLE] Début modification véhicule (rotation)');
+                }
+
+                // Maintenir le coin verrouillé exactement sur ses coordonnées pendant la rotation
+                if (obj.isVehicle && obj.lockedCorner && obj.lockedCornerPos) {
+                    this.repinLockedVehicleCorner(obj);
                 }
             });
 
@@ -515,6 +574,44 @@
 
             // Selection events - handled in script.js
             this.setupSelectionEvents(canvas);
+
+            // Synchroniser les poignées des véhicules verrouillés (utile après undo/redo ou rechargement .fpj)
+            const syncLockedVehicleSelection = (e) => {
+                const target = (e && e.selected && e.selected.length === 1) ? e.selected[0] : canvas.getActiveObject();
+                if (target && target.isVehicle) {
+                    this.applyVehicleLockControls(target);
+                }
+            };
+            canvas.on('selection:created', syncLockedVehicleSelection);
+            canvas.on('selection:updated', syncLockedVehicleSelection);
+
+            // Dessiner un repère discret sur le coin verrouillé lorsqu'un véhicule verrouillé est sélectionné
+            if (canvas._vehicleLockAfterRender) {
+                canvas.off('after:render', canvas._vehicleLockAfterRender);
+            }
+            canvas._vehicleLockAfterRender = () => {
+                const active = canvas.getActiveObject();
+                if (!active || !active.isVehicle || !active.lockedCorner) return;
+                active.setCoords();
+                const pt = (active.aCoords && active.aCoords[active.lockedCorner]) || active.lockedCornerPos;
+                if (!pt) return;
+                const ctx = canvas.getContext();
+                if (!ctx) return;
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(pt.x, pt.y, 6, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(245, 158, 11, 0.92)';
+                ctx.fill();
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = '#ffffff';
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.arc(pt.x, pt.y, 2, 0, Math.PI * 2);
+                ctx.fillStyle = '#ffffff';
+                ctx.fill();
+                ctx.restore();
+            };
+            canvas.on('after:render', canvas._vehicleLockAfterRender);
             
             // Ajouter l'écouteur pour les nouveaux objets
             this.setupObjectAddedListener(canvas);
@@ -562,6 +659,154 @@
             }
         }
 
+
+        applyVehicleLockControls(vehicle) {
+            if (!vehicle || !vehicle.isVehicle || typeof vehicle.setControlsVisibility !== 'function') return;
+            if (vehicle.lockedCorner) {
+                vehicle.setControlsVisibility({
+                    tl: false, tr: false, bl: false, br: false,
+                    ml: false, mr: false, mt: false, mb: false,
+                    mtr: true, deleteControl: true
+                });
+            } else {
+                vehicle.setControlsVisibility({
+                    tl: true, tr: true, bl: true, br: true,
+                    ml: true, mr: true, mt: true, mb: true,
+                    mtr: true, deleteControl: true
+                });
+            }
+        }
+
+        repinLockedVehicleCorner(vehicle) {
+            if (!vehicle || !vehicle.isVehicle || !vehicle.lockedCorner || !vehicle.lockedCornerPos) return false;
+            vehicle.setCoords();
+            const cur = vehicle.aCoords && vehicle.aCoords[vehicle.lockedCorner];
+            if (!cur) return false;
+            const dx = vehicle.lockedCornerPos.x - cur.x;
+            const dy = vehicle.lockedCornerPos.y - cur.y;
+            if (Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6) {
+                vehicle.set({
+                    left: vehicle.left + dx,
+                    top: vehicle.top + dy
+                });
+                vehicle.setCoords();
+            }
+            return true;
+        }
+
+        unlockVehicleCorner(vehicle, canvas) {
+            if (!vehicle || !vehicle.isVehicle || !vehicle.lockedCorner) return false;
+            const now = Date.now();
+            if (vehicle._lastUnlockTime && (now - vehicle._lastUnlockTime) < 150) {
+                return false;
+            }
+            vehicle._lastUnlockTime = now;
+
+            vehicle.setCoords();
+            const tl = (typeof vehicle.getPointByOrigin === 'function')
+                ? vehicle.getPointByOrigin('left', 'top')
+                : ((vehicle.aCoords && vehicle.aCoords.tl) ? vehicle.aCoords.tl : { x: vehicle.left, y: vehicle.top });
+
+            vehicle.set({
+                originX: 'left',
+                originY: 'top',
+                left: tl.x,
+                top: tl.y,
+                centeredRotation: true,
+                lockMovementX: false,
+                lockMovementY: false,
+                lockScalingX: false,
+                lockScalingY: false,
+                lockedCorner: null,
+                lockedCornerPos: null
+            });
+            this.applyVehicleLockControls(vehicle);
+            vehicle.setCoords();
+
+            if (canvas) {
+                canvas.requestRenderAll();
+                const layer = this.state.layers.find(l => l.fabricCanvas === canvas) || this.state.getActiveLayer();
+                if (layer && this.layerManager && this.layerManager.undoRedoManager) {
+                    this.layerManager.undoRedoManager.saveState(canvas, layer);
+                }
+            }
+            return true;
+        }
+
+        handleVehicleCornerDoubleClick(canvas, pointer, domEvent = null) {
+            if (!canvas || !pointer || this.state.isLoadingState) return false;
+            if (this.state.currentMode !== 'select') return false;
+
+            const zoom = (this.state && this.state.zoom > 0) ? this.state.zoom : 1;
+            const hitRadius = Math.max(12, 18 / zoom);
+
+            const objects = canvas.getObjects();
+            for (let i = objects.length - 1; i >= 0; i--) {
+                const obj = objects[i];
+                if (!obj || !obj.isVehicle || !obj.lockedCorner) continue;
+                obj.setCoords();
+                const cornerPt = (obj.aCoords && obj.aCoords[obj.lockedCorner]) || obj.lockedCornerPos;
+                if (!cornerPt) continue;
+                const dist = Math.hypot(pointer.x - cornerPt.x, pointer.y - cornerPt.y);
+                if (dist <= hitRadius) {
+                    const unlocked = this.unlockVehicleCorner(obj, canvas);
+                    if (unlocked) {
+                        this.showVehicleLockFeedback(canvas, cornerPt, domEvent, true);
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        showVehicleLockFeedback(canvas, cornerPt, domEvent = null, unlocked = false) {
+            if (typeof document === 'undefined' || !document.body) return;
+            if (!this._vehicleLockBadgeEl) {
+                this._vehicleLockBadgeEl = document.createElement('div');
+                this._vehicleLockBadgeEl.className = 'vehicle-lock-badge';
+                document.body.appendChild(this._vehicleLockBadgeEl);
+            }
+            const badge = this._vehicleLockBadgeEl;
+
+            let screenX = domEvent && typeof domEvent.clientX === 'number' ? domEvent.clientX : window.innerWidth / 2;
+            let screenY = domEvent && typeof domEvent.clientY === 'number' ? domEvent.clientY : window.innerHeight / 2;
+            if (canvas && cornerPt && typeof canvas.getElement === 'function') {
+                const rect = canvas.getElement().getBoundingClientRect();
+                if (rect.width > 0 && rect.height > 0 && canvas.width > 0 && canvas.height > 0) {
+                    screenX = rect.left + (cornerPt.x * rect.width) / canvas.width;
+                    screenY = rect.top + (cornerPt.y * rect.height) / canvas.height;
+                }
+            }
+
+            badge.innerHTML = unlocked
+                ? '<span class="lock-icon">🔓</span><span>Coin déverrouillé — véhicule libre</span>'
+                : '<span class="lock-icon">🔒</span><span>Coin verrouillé — double-cliquez sur le coin pour déverrouiller</span>';
+
+            badge.classList.remove('show', 'shake', 'unlocked');
+            // Forcer le reflow pour relancer l'animation si déclenchée à nouveau
+            void badge.offsetWidth;
+
+            const clampedX = Math.max(120, Math.min(window.innerWidth - 120, screenX));
+            const clampedY = Math.max(54, Math.min(window.innerHeight - 36, screenY - 18));
+            badge.style.left = `${clampedX}px`;
+            badge.style.top = `${clampedY}px`;
+
+            badge.classList.add('show');
+            if (unlocked) {
+                badge.classList.add('unlocked');
+            } else {
+                badge.classList.add('shake');
+            }
+
+            if (this._vehicleLockBadgeTimer) {
+                clearTimeout(this._vehicleLockBadgeTimer);
+            }
+            this._vehicleLockBadgeTimer = setTimeout(() => {
+                if (this._vehicleLockBadgeEl) {
+                    this._vehicleLockBadgeEl.classList.remove('show', 'shake');
+                }
+            }, 2400);
+        }
 
         handleZeroPointDoubleClick(target, canvas) {
             if (!target) return;
@@ -823,6 +1068,23 @@ startDrawing(canvas, pointer) {
             this.state.guideShape = new fabric.Line([drawAdjustedX, drawAdjustedY, drawAdjustedX, drawAdjustedY], guideOptions);
             canvas.add(this.state.guideShape);
             break;
+        case 'skid-mark': {
+            const doubleCb = document.getElementById('skid-double-checkbox');
+            if (doubleCb && doubleCb.checked) {
+                const l1 = new fabric.Line([pointer.x, pointer.y, pointer.x, pointer.y], guideOptions);
+                const l2 = new fabric.Line([pointer.x, pointer.y, pointer.x, pointer.y], guideOptions);
+                this.state.guideShape = new fabric.Group([l1, l2], {
+                    selectable: false,
+                    evented: false,
+                    isSkidDoubleGuide: true
+                });
+                canvas.add(this.state.guideShape);
+            } else {
+                this.state.guideShape = new fabric.Line([pointer.x, pointer.y, pointer.x, pointer.y], guideOptions);
+                canvas.add(this.state.guideShape);
+            }
+            break;
+        }
         default:
             this.state.guideShape = new fabric.Line([pointer.x, pointer.y, pointer.x, pointer.y], guideOptions);
             canvas.add(this.state.guideShape);
@@ -845,6 +1107,45 @@ updateGuideShape(pointer) {
     if (currentMode === 'circle') {
         const radius = Math.hypot(pointer.x - startPoint.x, pointer.y - startPoint.y);
         guideShape.set({ radius: radius });
+    } else if (currentMode === 'skid-mark' && guideShape.isSkidDoubleGuide) {
+        const drawingCanvas = this.state.drawingCanvas || this.state.getActiveCanvas();
+        const dx = pointer.x - startPoint.x;
+        const dy = pointer.y - startPoint.y;
+        const len = Math.hypot(dx, dy);
+        const px = len > 0 ? -dy / len : 0;
+        const py = len > 0 ? dx / len : 1;
+        const slider = document.getElementById('skid-spacing-slider');
+        const spacingMeters = slider ? (parseFloat(slider.value) || 1.5) : 1.5;
+        const toolsManager = this.state.toolsManager || window.PlanEditor?.instances?.toolsManager;
+        const spacingPx = toolsManager && typeof toolsManager.getSkidSpacingPx === 'function'
+            ? toolsManager.getSkidSpacingPx(spacingMeters)
+            : spacingMeters * (this.state.scaleInfo?.ratio > 0 ? this.state.scaleInfo.ratio * 100 : 18.9);
+        const halfSep = spacingPx / 2;
+        const finalOptions = this.getDrawOptions();
+        const guideOpts = {
+            selectable: false,
+            evented: false,
+            stroke: 'rgba(0,0,0,0.5)',
+            strokeDashArray: [5, 5],
+            strokeWidth: finalOptions.strokeWidth
+        };
+        if (drawingCanvas) {
+            drawingCanvas.remove(guideShape);
+            const l1 = new fabric.Line([
+                startPoint.x + px * halfSep, startPoint.y + py * halfSep,
+                pointer.x + px * halfSep, pointer.y + py * halfSep
+            ], guideOpts);
+            const l2 = new fabric.Line([
+                startPoint.x - px * halfSep, startPoint.y - py * halfSep,
+                pointer.x - px * halfSep, pointer.y - py * halfSep
+            ], guideOpts);
+            this.state.guideShape = new fabric.Group([l1, l2], {
+                selectable: false,
+                evented: false,
+                isSkidDoubleGuide: true
+            });
+            drawingCanvas.add(this.state.guideShape);
+        }
     } else if (guideShape.type === 'line') {
         if (currentMode === 'baseline') {
             guideShape.set({ x2: pointer.x, y2: startPoint.y });
@@ -1227,12 +1528,13 @@ finishDrawing(canvas, endPoint, saveCurrentState) {
 
         getDrawOptions() {
             // ✅ FIX : Selon le mode actif, utiliser les bons sélecteurs
-            const isShapeTool = ['crossing', 'yield', 'skid-mark'].includes(this.state.currentMode);
+            const isShapeTool = ['crossing', 'yield'].includes(this.state.currentMode);
+            const isSkidTool = this.state.currentMode === 'skid-mark';
             const isBaseline = this.state.currentMode === 'baseline';
 
-            // Pour les outils formes, utiliser les sélecteurs de forme
-            const colorPickerId = isShapeTool ? 'color-picker-shape' : 'color-picker';
-            const thicknessSelectorId = isShapeTool ? 'thickness-selector-shape' : 'thickness-selector';
+            // Pour les outils formes ou freinage, utiliser leurs sélecteurs dédiés
+            const colorPickerId = isSkidTool ? 'color-picker-skid' : (isShapeTool ? 'color-picker-shape' : 'color-picker');
+            const thicknessSelectorId = isSkidTool ? 'thickness-selector-skid' : (isShapeTool ? 'thickness-selector-shape' : 'thickness-selector');
 
             const colorPicker = document.getElementById(colorPickerId);
             const thicknessSelector = document.getElementById(thicknessSelectorId);
@@ -1837,10 +2139,12 @@ setupSelectionEvents(canvas) {
             // Cacher les autres options d'outils pendant l'édition de texte
             const drawingOptions = document.getElementById('drawing-options-tools');
             const shapeOptions = document.getElementById('shape-options-tools');
+            const skidOptions = document.getElementById('skid-options-tools');
             const fillOptions = document.getElementById('fill-options-tools');
             
             if (drawingOptions) drawingOptions.style.display = 'none';
             if (shapeOptions) shapeOptions.style.display = 'none';
+            if (skidOptions) skidOptions.style.display = 'none';
             if (fillOptions) fillOptions.style.display = 'none';
             
             // Afficher les contrôles de texte

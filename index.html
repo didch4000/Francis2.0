@@ -3,12 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Éditeur de Plans avec Panneaux de Signalisation</title>
+    <title>Francis 2.0</title>
     <!-- Ajout de la bibliothèque Fabric.js -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
     <!-- Ajout de la bibliothèque jsPDF -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=20261201-3">
 </head>
 <body>
     <div class="app-wrapper">
@@ -113,6 +113,41 @@
                     <option value="16">Très Épaisse</option>
                 </select>
             </div>
+            <div class="tool-group options-group" id="skid-options-tools" style="display: none;">
+                <strong>Freinage :</strong>
+                <label for="color-picker-skid">Couleur:</label> <input type="color" id="color-picker-skid" value="#000000">
+                <label for="thickness-selector-skid">Épaisseur:</label>
+                <select id="thickness-selector-skid">
+                    <option value="1">Très fine</option>
+                    <option value="2" selected>Fine</option>
+                    <option value="4">Moyenne</option>
+                    <option value="8">Épaisse</option>
+                </select>
+                <span class="skid-double-control">
+                    <label for="skid-double-checkbox">Double trace:</label>
+                    <input type="checkbox" id="skid-double-checkbox">
+                </span>
+                <span id="skid-spacing-container" style="display: none; align-items: center; gap: 6px;">
+                    <label for="skid-spacing-slider">Écartement:</label>
+                    <input type="range" id="skid-spacing-slider" min="0.6" max="2.6" step="0.1" value="1.5" style="width: 80px;">
+                    <span id="skid-spacing-display">1,5 m</span>
+                </span>
+                <span class="skid-style-group" id="skid-style-buttons" title="Représentation de la trace de freinage">
+                    <span>Style:</span>
+                    <button type="button" class="skid-style-btn active" data-skid-style="tapered" title="Progressive (trapèze)">
+                        <svg width="26" height="12" viewBox="0 0 26 12"><polygon points="1,5 25,2 25,10 1,7" fill="currentColor"/></svg>
+                    </button>
+                    <button type="button" class="skid-style-btn" data-skid-style="solid" title="Continue (blocage franc)">
+                        <svg width="26" height="12" viewBox="0 0 26 12"><line x1="2" y1="6" x2="24" y2="6" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg>
+                    </button>
+                    <button type="button" class="skid-style-btn" data-skid-style="abs" title="Hachurée / ABS (freinage saccadé)">
+                        <svg width="26" height="12" viewBox="0 0 26 12"><line x1="2" y1="6" x2="24" y2="6" stroke="currentColor" stroke-width="4" stroke-dasharray="5,3"/></svg>
+                    </button>
+                    <button type="button" class="skid-style-btn" data-skid-style="tread" title="Sculptée / Pneu (stries)">
+                        <svg width="26" height="12" viewBox="0 0 26 12" fill="none" stroke="currentColor" stroke-width="1.4"><line x1="2" y1="2.5" x2="24" y2="2.5"/><line x1="2" y1="9.5" x2="24" y2="9.5"/><path d="M4,9.5 L8,2.5 M9,9.5 L13,2.5 M14,9.5 L18,2.5 M19,9.5 L23,2.5"/></svg>
+                    </button>
+                </span>
+            </div>
             <div class="tool-group options-group" id="text-options-tools" style="display: none;">
                 <strong>Texte :</strong>
                 <label for="color-picker-text">Couleur:</label> <input type="color" id="color-picker-text" value="#000000">
@@ -157,10 +192,13 @@
                     <input type="range" id="stripe-thickness-slider" min="1" max="10" value="2" style="width: 80px;">
                     <span id="stripe-thickness-display">2px</span>
                  </span>
-                <span style="display: flex; align-items: center; gap: 8px; margin-left: 10px;">
+                <span id="fill-tolerance-container" style="display: flex; align-items: center; gap: 8px; margin-left: 10px;">
                     <label for="fill-tolerance-slider">Tolérance:</label>
                     <input type="range" id="fill-tolerance-slider" min="1" max="100" value="30" style="width: 80px;">
                     <span id="fill-tolerance-display">30</span>
+                </span>
+                <span id="fill-segment-edit-container" style="display: none; align-items: center; gap: 6px; margin-left: 10px; padding-left: 10px; border-left: 1px solid #555; flex-shrink: 0;">
+                    <button id="btn-edit-fill-segments" type="button" class="fill-segment-edit-btn" title="Modifier chaque sommet et segment individuellement tout en gardant la forme fermée (ou double-clic sur la zone). Sur une courbe : glissez le point central pour ajuster la courbure. Shift+clic : ajouter un sommet | Ctrl+clic : courber/redresser | Alt+clic sur un sommet : supprimer.">✏️ Modifier segments</button>
                 </span>
             </div>
             <div class="tool-group instructions-group" id="instructions-tools">
@@ -261,6 +299,12 @@
                         <button type="button" class="webview-scale-btn" data-scale="250">1:250</button>
                         <button type="button" class="webview-scale-btn" data-scale="500">1:500</button>
                         <button type="button" class="webview-scale-btn" data-scale="1000">1:1000</button>
+                        <span class="webview-preview-sep"></span>
+                        <span class="webview-preview-label">Format papier :</span>
+                        <button type="button" class="webview-format-btn" data-print-format="a4-1">1× A4</button>
+                        <button type="button" class="webview-format-btn" data-print-format="a4-2">2× A4</button>
+                        <button type="button" class="webview-format-btn" data-print-format="a4-3">3× A4</button>
+                        <button type="button" class="webview-format-btn" data-print-format="a3-1">1× A3</button>
                     </div>
                     <div id="webview-preview-bottombar">
                         <span id="webview-preview-dims"></span>
@@ -386,7 +430,7 @@
 
     <!-- Fenêtre modale pour les véhicules -->
     <div id="vehicle-modal" class="modal">
-        <div class="modal-content" style="max-width: 500px; height: auto;">
+        <div class="modal-content" style="max-width: 560px; height: auto;">
             <header class="modal-header">
                 <h2>Propriétés du Véhicule</h2>
                 <span class="close-button" id="close-vehicle-modal">×</span>
@@ -395,12 +439,12 @@
                 <p>Configurez les propriétés du véhicule.</p>
                 <div class="form-group">
                     <label for="vehicle-width-input">Largeur :</label>
-                    <input type="number" id="vehicle-width-input" value="1.8" placeholder="ex: 1.8">
+                    <input type="number" id="vehicle-width-input" value="1.8" step="0.1" placeholder="ex: 1.8">
                     <span>m</span>
                 </div>
                 <div class="form-group">
                     <label for="vehicle-length-input">Longueur :</label>
-                    <input type="number" id="vehicle-length-input" value="4.5" placeholder="ex: 4.5">
+                    <input type="number" id="vehicle-length-input" value="4.5" step="0.1" placeholder="ex: 4.5">
                     <span>m</span>
                 </div>
                 <div class="form-group">
@@ -422,6 +466,115 @@
                         <span>Trait pointillé</span>
                     </label>
                 </div>
+
+                <div class="form-group vehicle-coords-toggle">
+                    <label for="vehicle-use-coords-input" style="display: flex; align-items: center; gap: 10px; cursor: pointer;">
+                        <input type="checkbox" id="vehicle-use-coords-input" style="width: auto;">
+                        <span>Placer selon les coordonnées d'un coin (optionnel)</span>
+                    </label>
+                </div>
+
+                <div id="vehicle-coords-section" style="display: none;">
+                    <div class="vehicle-infographic-wrap">
+                        <svg id="vehicle-coords-infographic" viewBox="0 0 480 175" xmlns="http://www.w3.org/2000/svg" aria-label="Infographie abscisses et ordonnées du véhicule">
+                            <!-- Ligne de base (LB) & Point 0 -->
+                            <line x1="16" y1="128" x2="464" y2="128" stroke="#ff5252" stroke-width="2"/>
+                            <text x="462" y="121" text-anchor="end" fill="#ff7676" font-size="11" font-weight="bold">LB</text>
+                            <circle cx="56" cy="128" r="5" fill="#ff5252" stroke="#ffffff" stroke-width="1.5"/>
+                            <text x="56" y="117" text-anchor="middle" fill="#ff7676" font-size="12" font-weight="bold">0</text>
+
+                            <!-- Indication sens du véhicule -->
+                            <text x="285" y="16" text-anchor="middle" fill="#cbd5e1" font-size="11">Avant →</text>
+
+                            <!-- Carrosserie du véhicule (vue de dessus identique au canevas) -->
+                            <rect x="205" y="26" width="160" height="60" fill="#f8fafc" stroke="#1e293b" stroke-width="2" rx="1"/>
+                            <line x1="311.7" y1="26" x2="311.7" y2="86" stroke="#1e293b" stroke-width="1.8"/>
+                            <line x1="311.7" y1="26" x2="365" y2="56" stroke="#1e293b" stroke-width="1.8"/>
+                            <line x1="311.7" y1="86" x2="365" y2="56" stroke="#1e293b" stroke-width="1.8"/>
+                            <text id="vehicle-diagram-letter" x="232" y="63" text-anchor="middle" fill="#0f172a" font-size="22" font-weight="bold">A</text>
+
+                            <!-- Ligne de projection verticale vers la LB -->
+                            <line id="veh-diag-drop-line" x1="365" y1="86" x2="365" y2="128" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3"/>
+                            <circle id="veh-diag-foot-dot" cx="365" cy="128" r="3.5" fill="#38bdf8"/>
+
+                            <!-- Cote horizontale : Abscisse (X) -->
+                            <g id="veh-diag-abscissa-group">
+                                <line id="veh-diag-abscissa-tick0" x1="56" y1="130" x2="56" y2="152" stroke="#38bdf8" stroke-width="1" stroke-dasharray="2 2"/>
+                                <line id="veh-diag-abscissa-tick1" x1="365" y1="130" x2="365" y2="152" stroke="#38bdf8" stroke-width="1" stroke-dasharray="2 2"/>
+                                <line id="veh-diag-abscissa-line" x1="56" y1="146" x2="365" y2="146" stroke="#38bdf8" stroke-width="2"/>
+                                <polygon id="veh-diag-abscissa-arrow-l" points="56,146 63,142.5 63,149.5" fill="#38bdf8"/>
+                                <polygon id="veh-diag-abscissa-arrow-r" points="365,146 358,142.5 358,149.5" fill="#38bdf8"/>
+                                <text id="veh-diag-abscissa-label" x="210.5" y="162" text-anchor="middle" fill="#38bdf8" font-size="11.5" font-weight="bold">Abscisse (X)</text>
+                            </g>
+
+                            <!-- Cote verticale : Ordonnée (Y) -->
+                            <g id="veh-diag-ordinate-group">
+                                <line id="veh-diag-ordinate-tick-top" x1="367" y1="86" x2="383" y2="86" stroke="#4ade80" stroke-width="1" stroke-dasharray="2 2"/>
+                                <line id="veh-diag-ordinate-tick-bot" x1="367" y1="128" x2="383" y2="128" stroke="#4ade80" stroke-width="1" stroke-dasharray="2 2"/>
+                                <line id="veh-diag-ordinate-line" x1="379" y1="86" x2="379" y2="128" stroke="#4ade80" stroke-width="2"/>
+                                <polygon id="veh-diag-ordinate-arrow-t" points="379,86 375.5,93 382.5,93" fill="#4ade80"/>
+                                <polygon id="veh-diag-ordinate-arrow-b" points="379,128 375.5,121 382.5,121" fill="#4ade80"/>
+                                <text id="veh-diag-ordinate-label" x="387" y="105" text-anchor="start" fill="#4ade80" font-size="11.5" font-weight="bold">Ordonnée (Y)</text>
+                                <text id="veh-diag-ordinate-sign" x="387" y="118" text-anchor="start" fill="#86efac" font-size="9.5">↑ + / ↓ −</text>
+                            </g>
+
+                            <!-- 4 coins interactifs cliquables -->
+                            <g class="veh-diag-corner" data-corner="tl">
+                                <title>Arrière gauche (ARG)</title>
+                                <circle class="corner-hit" cx="205" cy="26" r="12" fill="transparent"/>
+                                <circle class="corner-dot" cx="205" cy="26" r="5"/>
+                                <text x="209" y="17" text-anchor="start">ARG</text>
+                            </g>
+                            <g class="veh-diag-corner" data-corner="tr">
+                                <title>Avant gauche (AVG)</title>
+                                <circle class="corner-hit" cx="365" cy="26" r="12" fill="transparent"/>
+                                <circle class="corner-dot" cx="365" cy="26" r="5"/>
+                                <text x="361" y="17" text-anchor="end">AVG</text>
+                            </g>
+                            <g class="veh-diag-corner" data-corner="bl">
+                                <title>Arrière droit (ARD)</title>
+                                <circle class="corner-hit" cx="205" cy="86" r="12" fill="transparent"/>
+                                <circle class="corner-dot" cx="205" cy="86" r="5"/>
+                                <text x="209" y="102" text-anchor="start">ARD</text>
+                            </g>
+                            <g class="veh-diag-corner active" data-corner="br">
+                                <title>Avant droit (AVD)</title>
+                                <circle class="corner-hit" cx="365" cy="86" r="12" fill="transparent"/>
+                                <circle class="corner-dot" cx="365" cy="86" r="5"/>
+                                <text x="361" y="102" text-anchor="end">AVD</text>
+                            </g>
+                        </svg>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="vehicle-corner-select">Coin de référence :</label>
+                        <select id="vehicle-corner-select">
+                            <option value="br" selected>Avant droit (AVD)</option>
+                            <option value="tr">Avant gauche (AVG)</option>
+                            <option value="bl">Arrière droit (ARD)</option>
+                            <option value="tl">Arrière gauche (ARG)</option>
+                        </select>
+                    </div>
+
+                    <div class="vehicle-coords-row">
+                        <div class="vehicle-coord-field">
+                            <label for="vehicle-abscissa-input"><span class="coord-badge-x">X</span> Abscisse :</label>
+                            <div class="vehicle-coord-input-wrap">
+                                <input type="number" id="vehicle-abscissa-input" step="any" placeholder="ex: 12.5">
+                                <span>m</span>
+                            </div>
+                        </div>
+                        <div class="vehicle-coord-field">
+                            <label for="vehicle-ordinate-input"><span class="coord-badge-y">Y</span> Ordonnée :</label>
+                            <div class="vehicle-coord-input-wrap">
+                                <input type="number" id="vehicle-ordinate-input" step="any" placeholder="ex: 3.2">
+                                <span>m</span>
+                            </div>
+                        </div>
+                    </div>
+                    <p class="vehicle-coords-hint">Abscisse (X) : distance le long de la LB depuis le point 0 (+ droite / − gauche) · Ordonnée (Y) : distance perpendiculaire à la LB (+ haut / − bas).</p>
+                </div>
+
                 <button id="submit-vehicle-btn">Ajouter le Véhicule</button>
             </main>
         </div>
@@ -512,6 +665,22 @@
                 <span class="close-button" id="close-legend-modal">×</span>
             </header>
             <main class="modal-body">
+                <div id="pdf-print-options">
+                    <div class="pdf-print-options-row">
+                        <label for="pdf-format-select">Format papier :</label>
+                        <select id="pdf-format-select">
+                            <option value="a4-1">1× A4 Paysage (29,7 × 21 cm)</option>
+                            <option value="a4-2">2× A4 Paysage (raccord côte à côte)</option>
+                            <option value="a4-3">3× A4 Paysage (raccord côte à côte)</option>
+                            <option value="a3-1">1× A3 Paysage (42 × 29,7 cm)</option>
+                        </select>
+                        <label class="pdf-exact-scale-label">
+                            <input type="checkbox" id="pdf-exact-scale-checkbox" checked>
+                            Respecter l'échelle exacte (imprimer à 100 %)
+                        </label>
+                    </div>
+                    <div id="pdf-scale-info-banner"></div>
+                </div>
                 <p>Veuillez vérifier et modifier la légende si nécessaire.</p>
                 <textarea id="legend-textarea" rows="10" style="width: 100%; box-sizing: border-box;"></textarea>
                 <button id="submit-legend-btn">Valider et Exporter en PDF</button>
@@ -583,20 +752,21 @@
     </script>
     
     <!-- 2. Ensuite les modules dans l'ordre de dépendance -->
-    <script src="modules/state.js?v=20260916-3"></script>
-    <script src="modules/layers.js?v=20260916-3"></script>
-    <script src="modules/canvas.js?v=20260916-3"></script>
-    <script src="modules/tools.js?v=20260921-1"></script>
+    <script src="modules/state.js?v=20261201-1"></script>
+    <script src="modules/layers.js?v=20261128-2"></script>
+    <script src="modules/shape-selection.js?v=20261130-2"></script>
+    <script src="modules/canvas.js?v=20261201-1"></script>
+    <script src="modules/tools.js?v=20261201-2"></script>
     <script src="modules/project.js?v=20260916-3"></script>
-    <script src="modules/ui.js?v=20260916-3"></script>
-    <script src="modules/export.js?v=20260916-3"></script>
-    <script src="modules/walonmap.js?v=20260917-3"></script>
-    <script src="modules/events.js?v=20260916-5"></script>
+    <script src="modules/ui.js?v=20261201-2"></script>
+    <script src="modules/export.js?v=20261129-4"></script>
+    <script src="modules/walonmap.js?v=20261201-1"></script>
+    <script src="modules/events.js?v=20261201-1"></script>
 	<script src="modules/projections.js?v=20260916-3"></script>
     <script src="modules/layer-transform.js?v=20260916-3"></script>
     <!-- 2bis. Mode guidé (primo-utilisateurs) -->
-    <script src="modules/guide.js?v=20260921-3"></script>
+    <script src="modules/guide.js?v=20261201-5"></script>
     <!-- 3. Enfin l'initialisation -->
-    <script src="app.js?v=20260916-6"></script>
+    <script src="app.js?v=20261130-2"></script>
 </body>
 </html>

@@ -135,6 +135,7 @@
                     console.log('✅ Guide initialisé');
                 }
 
+
                 console.log('✅ Application initialisée avec succès');
             };
 

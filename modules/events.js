@@ -203,24 +203,26 @@
                 this.state.setWorkflowState('image_loaded');
                 this.toolsManager.setMode('layer-move');
 
+                // Mémoriser le format d'impression choisi dans la preview Walonmap
+                this.state.printFormat = payload.printFormat || null;
+
                 // Calibration automatique : la largeur réelle de la vue est connue
                 // (emprise Lambert 72, boîte englobante si le fond est tourné ;
                 // la rotation conserve l'échelle)
                 const bboxWidthM = payload.bbox.xmax - payload.bbox.xmin;
                 // Échelle propre à l'image : bboxWidth en cm / (largeur px / 37.795 px par cm à 96 DPI)
                 const imageScaleDenominator = Math.round((bboxWidthM * 100) / (payload.widthPx / 37.7952755906));
-                // L'image doit remplir au minimum tout l'espace d'affichage
-                // (largeur ET hauteur) : zoom de couverture = le plus grand des
-                // deux ratios écran/image. handleAutoCalibration ne descendra
-                // jamais sous ce zoom, même si l'échelle finale choisie
-                // afficherait l'image plus petite que la zone de canvas.
+                // Lorsqu'un format papier précis a été choisi (1×/2×/3× A4, 1× A3), ne pas
+                // forcer le zoom de couverture (sinon un plan 2×/3× A4 serait rogné).
                 const canvasContainer = document.getElementById('canvas-container');
-                const minDisplayZoom = (canvasContainer && canvasContainer.clientWidth > 0 && canvasContainer.clientHeight > 0)
-                    ? Math.max(
-                        canvasContainer.clientWidth / payload.widthPx,
-                        canvasContainer.clientHeight / payload.heightPx
-                    )
-                    : 0;
+                const minDisplayZoom = payload.printFormat
+                    ? 0
+                    : ((canvasContainer && canvasContainer.clientWidth > 0 && canvasContainer.clientHeight > 0)
+                        ? Math.max(
+                            canvasContainer.clientWidth / payload.widthPx,
+                            canvasContainer.clientHeight / payload.heightPx
+                        )
+                        : 0);
                 this.toolsManager.handleAutoCalibration({
                     realDistanceMeters: bboxWidthM,
                     pixels: payload.widthPx,
@@ -306,18 +308,25 @@
             // reste ENTIÈREMENT visible (la ligne de base peut jouxter le
             // bord, aucun rognage toléré).
             const canvasContainer = document.getElementById('canvas-container');
-            const fill = Math.max(
-                canvasContainer.clientWidth / payload.widthPx,
-                canvasContainer.clientHeight / payload.heightPx
-            );
             const fit = Math.min(
                 canvasContainer.clientWidth / payload.widthPx,
                 canvasContainer.clientHeight / payload.heightPx
             );
-            if (this.state.zoom < fill - 1e-9) {
-                this.applyZoom(fill, true); // forceApply : le zoom vient d'être déverrouillé
-            } else if (this.state.zoom > fit + 1e-9) {
-                this.applyZoom(fit, true);
+            if (payload.printFormat) {
+                // Adapter la fenêtre de l'éditeur pour afficher intégralement le format papier choisi
+                if (Number.isFinite(fit) && fit > 0) {
+                    this.applyZoom(fit, true);
+                }
+            } else {
+                const fill = Math.max(
+                    canvasContainer.clientWidth / payload.widthPx,
+                    canvasContainer.clientHeight / payload.heightPx
+                );
+                if (this.state.zoom < fill - 1e-9) {
+                    this.applyZoom(fill, true); // forceApply : le zoom vient d'être déverrouillé
+                } else if (this.state.zoom > fit + 1e-9) {
+                    this.applyZoom(fit, true);
+                }
             }
 
             // Ligne de base tracée dans la visionneuse : reproduite comme
@@ -339,14 +348,183 @@
             this.uiManager.setupStripeColorPicker();
             this.uiManager.setupFillToleranceSlider();
 
-            // Contrôle d'épaisseur
-            const thicknessSelector = document.getElementById('thickness-selector');
-            thicknessSelector.addEventListener('change', () => {
-                const canvas = this.state.getActiveCanvas();
-                if (canvas && canvas.isDrawingMode) {
-                    canvas.freeDrawingBrush.width = parseInt(thicknessSelector.value, 10);
+            // Bouton d'édition individuelle des segments d'une zone remplie / hachurée
+            const editSegmentsBtn = document.getElementById('btn-edit-fill-segments');
+            if (editSegmentsBtn) {
+                editSegmentsBtn.addEventListener('click', () => {
+                    const canvas = this.state.getActiveCanvas();
+                    const activeObject = canvas && canvas.getActiveObject();
+                    const ss = window.PlanEditor?.ShapeSelection;
+                    if (activeObject && ss && ss.isEditableClosedFilledShape(activeObject)) {
+                        ss.toggleSegmentEditMode(activeObject);
+                    }
+                });
+            }
+            document.addEventListener('segment-edit-mode-changed', () => {
+                if (this.uiManager && typeof this.uiManager.updateFillOptionsUI === 'function') {
+                    this.uiManager.updateFillOptionsUI();
                 }
             });
+
+            // Contrôles de dessin (épaisseur, couleur, pointillés, espacement) :
+            // appliqués en direct à l'objet sélectionné en mode 'select'
+            const colorPicker = document.getElementById('color-picker');
+            const thicknessSelector = document.getElementById('thickness-selector');
+            const dashedCheckbox = document.getElementById('dashed-checkbox');
+            const dashSpacingSelector = document.getElementById('dash-spacing-selector');
+            const colorPickerShape = document.getElementById('color-picker-shape');
+            const thicknessSelectorShape = document.getElementById('thickness-selector-shape');
+
+            if (colorPicker) {
+                colorPicker.addEventListener('input', () => {
+                    this.toolsManager?.applyStyleChangeToSelection({
+                        color: colorPicker.value,
+                        saveHistory: false
+                    });
+                });
+                colorPicker.addEventListener('change', () => {
+                    this.toolsManager?.applyStyleChangeToSelection({
+                        color: colorPicker.value,
+                        saveHistory: true
+                    });
+                });
+            }
+
+            if (thicknessSelector) {
+                thicknessSelector.addEventListener('change', () => {
+                    const width = parseInt(thicknessSelector.value, 10);
+                    const canvas = this.state.getActiveCanvas();
+                    if (canvas && canvas.isDrawingMode && width > 0) {
+                        canvas.freeDrawingBrush.width = width;
+                    }
+                    if (width > 0) {
+                        const selectedOpt = thicknessSelector.selectedOptions?.[0];
+                        if (selectedOpt && !selectedOpt.hasAttribute('data-custom-thickness')) {
+                            this.toolsManager?._clearCustomThicknessOption(thicknessSelector);
+                        }
+                        this.toolsManager?.applyStyleChangeToSelection({
+                            strokeWidth: width,
+                            saveHistory: true
+                        });
+                    }
+                });
+            }
+
+            if (dashedCheckbox) {
+                dashedCheckbox.addEventListener('change', () => {
+                    this.toolsManager?.applyStyleChangeToSelection({
+                        dashed: dashedCheckbox.checked,
+                        dashSpacing: dashSpacingSelector ? parseInt(dashSpacingSelector.value, 10) || 4 : 4,
+                        saveHistory: true
+                    });
+                });
+            }
+
+            if (dashSpacingSelector) {
+                dashSpacingSelector.addEventListener('change', () => {
+                    if (!dashedCheckbox || dashedCheckbox.checked) {
+                        this.toolsManager?.applyStyleChangeToSelection({
+                            dashed: true,
+                            dashSpacing: parseInt(dashSpacingSelector.value, 10) || 4,
+                            saveHistory: true
+                        });
+                    }
+                });
+            }
+
+            if (colorPickerShape) {
+                colorPickerShape.addEventListener('input', () => {
+                    this.toolsManager?.applyStyleChangeToSelection({
+                        color: colorPickerShape.value,
+                        saveHistory: false
+                    });
+                });
+                colorPickerShape.addEventListener('change', () => {
+                    this.toolsManager?.applyStyleChangeToSelection({
+                        color: colorPickerShape.value,
+                        saveHistory: true
+                    });
+                });
+            }
+
+            if (thicknessSelectorShape) {
+                thicknessSelectorShape.addEventListener('change', () => {
+                    const width = parseInt(thicknessSelectorShape.value, 10);
+                    if (width > 0) {
+                        const selectedOpt = thicknessSelectorShape.selectedOptions?.[0];
+                        if (selectedOpt && !selectedOpt.hasAttribute('data-custom-thickness')) {
+                            this.toolsManager?._clearCustomThicknessOption(thicknessSelectorShape);
+                        }
+                        this.toolsManager?.applyStyleChangeToSelection({
+                            strokeWidth: width,
+                            saveHistory: true
+                        });
+                    }
+                });
+            }
+
+            // Contrôles spécifiques des traces de freinage (simple / double, écartement, 4 styles)
+            const colorPickerSkid = document.getElementById('color-picker-skid');
+            const thicknessSelectorSkid = document.getElementById('thickness-selector-skid');
+            const skidDoubleCheckbox = document.getElementById('skid-double-checkbox');
+            const skidSpacingContainer = document.getElementById('skid-spacing-container');
+            const skidSpacingSlider = document.getElementById('skid-spacing-slider');
+            const skidSpacingDisplay = document.getElementById('skid-spacing-display');
+            const skidStyleButtons = document.getElementById('skid-style-buttons');
+
+            if (colorPickerSkid) {
+                colorPickerSkid.addEventListener('input', () => {
+                    this.toolsManager?.updateSelectedSkidMark({ color: colorPickerSkid.value }, { saveHistory: false });
+                });
+                colorPickerSkid.addEventListener('change', () => {
+                    this.toolsManager?.updateSelectedSkidMark({ color: colorPickerSkid.value }, { saveHistory: true });
+                });
+            }
+
+            if (thicknessSelectorSkid) {
+                thicknessSelectorSkid.addEventListener('change', () => {
+                    const width = parseInt(thicknessSelectorSkid.value, 10);
+                    if (width > 0) {
+                        this.toolsManager?.updateSelectedSkidMark({ thickness: width }, { saveHistory: true });
+                    }
+                });
+            }
+
+            if (skidDoubleCheckbox) {
+                skidDoubleCheckbox.addEventListener('change', () => {
+                    if (skidSpacingContainer) {
+                        skidSpacingContainer.style.display = skidDoubleCheckbox.checked ? 'inline-flex' : 'none';
+                    }
+                    this.toolsManager?.updateSelectedSkidMark({ isDouble: skidDoubleCheckbox.checked }, { saveHistory: true });
+                });
+            }
+
+            if (skidSpacingSlider) {
+                skidSpacingSlider.addEventListener('input', () => {
+                    const spacing = parseFloat(skidSpacingSlider.value) || 1.5;
+                    if (skidSpacingDisplay) {
+                        skidSpacingDisplay.textContent = `${spacing.toFixed(1).replace('.', ',')} m`;
+                    }
+                    this.toolsManager?.updateSelectedSkidMark({ spacingMeters: spacing }, { saveHistory: false });
+                });
+                skidSpacingSlider.addEventListener('change', () => {
+                    const spacing = parseFloat(skidSpacingSlider.value) || 1.5;
+                    this.toolsManager?.updateSelectedSkidMark({ spacingMeters: spacing }, { saveHistory: true });
+                });
+            }
+
+            if (skidStyleButtons) {
+                skidStyleButtons.addEventListener('click', (e) => {
+                    const btn = e.target.closest('.skid-style-btn');
+                    if (!btn) return;
+                    const style = btn.dataset.skidStyle;
+                    if (!style) return;
+                    skidStyleButtons.querySelectorAll('.skid-style-btn').forEach(b => {
+                        b.classList.toggle('active', b === btn);
+                    });
+                    this.toolsManager?.updateSelectedSkidMark({ style }, { saveHistory: true });
+                });
+            }
 
             // Contrôles de repères
             this.uiManager.setupLandmarkVisibilityControls();
@@ -362,20 +540,25 @@
             const thicknessSelectorShape = document.getElementById('thickness-selector-shape');
             const colorPickerText = document.getElementById('color-picker-text');
             const colorPickerFill = document.getElementById('color-picker-fill');
+            const colorPickerSkid = document.getElementById('color-picker-skid');
 
             // Synchronisation des couleurs entre tous les groupes d'options
             if (colorPicker && colorPickerShape) {
                 // Synchroniser couleur shape -> drawing
                 colorPickerShape.addEventListener('change', () => {
+                    if (this.toolsManager?.isSyncingSelectionControls) return;
                     colorPicker.value = colorPickerShape.value;
                     if (colorPickerText) colorPickerText.value = colorPickerShape.value;
                     if (colorPickerFill) colorPickerFill.value = colorPickerShape.value;
+                    if (colorPickerSkid) colorPickerSkid.value = colorPickerShape.value;
                 });
                 // Synchroniser couleur drawing -> shape
                 colorPicker.addEventListener('change', () => {
+                    if (this.toolsManager?.isSyncingSelectionControls) return;
                     colorPickerShape.value = colorPicker.value;
                     if (colorPickerText) colorPickerText.value = colorPicker.value;
                     if (colorPickerFill) colorPickerFill.value = colorPicker.value;
+                    if (colorPickerSkid) colorPickerSkid.value = colorPicker.value;
                 });
             }
 
@@ -383,9 +566,11 @@
             if (colorPicker && colorPickerText) {
                 // Synchroniser couleur text -> drawing
                 colorPickerText.addEventListener('change', () => {
+                    if (this.toolsManager?.isSyncingSelectionControls) return;
                     colorPicker.value = colorPickerText.value;
                     if (colorPickerShape) colorPickerShape.value = colorPickerText.value;
                     if (colorPickerFill) colorPickerFill.value = colorPickerText.value;
+                    if (colorPickerSkid) colorPickerSkid.value = colorPickerText.value;
                 });
             }
 
@@ -393,24 +578,45 @@
             if (colorPicker && colorPickerFill) {
                 // Synchroniser couleur fill -> drawing
                 colorPickerFill.addEventListener('change', () => {
+                    if (this.toolsManager?.isSyncingSelectionControls) return;
                     colorPicker.value = colorPickerFill.value;
                     if (colorPickerShape) colorPickerShape.value = colorPickerFill.value;
                     if (colorPickerText) colorPickerText.value = colorPickerFill.value;
+                    if (colorPickerSkid) colorPickerSkid.value = colorPickerFill.value;
+                });
+            }
+
+            // Synchronisation couleur freinage avec les autres
+            if (colorPicker && colorPickerSkid) {
+                colorPickerSkid.addEventListener('change', () => {
+                    if (this.toolsManager?.isSyncingSelectionControls) return;
+                    colorPicker.value = colorPickerSkid.value;
+                    if (colorPickerShape) colorPickerShape.value = colorPickerSkid.value;
+                    if (colorPickerText) colorPickerText.value = colorPickerSkid.value;
+                    if (colorPickerFill) colorPickerFill.value = colorPickerSkid.value;
                 });
             }
 
             if (thicknessSelector && thicknessSelectorShape) {
                 // Synchroniser épaisseur shape -> drawing
                 thicknessSelectorShape.addEventListener('change', () => {
-                    thicknessSelector.value = thicknessSelectorShape.value;
-                    const canvas = this.state.getActiveCanvas();
-                    if (canvas && canvas.isDrawingMode) {
-                        canvas.freeDrawingBrush.width = parseInt(thicknessSelectorShape.value, 10);
+                    if (this.toolsManager?.isSyncingSelectionControls) return;
+                    const width = parseInt(thicknessSelectorShape.value, 10);
+                    if (width > 0) {
+                        this.toolsManager?._setThicknessSelectorValue(thicknessSelector, width);
+                        const canvas = this.state.getActiveCanvas();
+                        if (canvas && canvas.isDrawingMode) {
+                            canvas.freeDrawingBrush.width = width;
+                        }
                     }
                 });
                 // Synchroniser épaisseur drawing -> shape
                 thicknessSelector.addEventListener('change', () => {
-                    thicknessSelectorShape.value = thicknessSelector.value;
+                    if (this.toolsManager?.isSyncingSelectionControls) return;
+                    const width = parseInt(thicknessSelector.value, 10);
+                    if (width > 0) {
+                        this.toolsManager?._setThicknessSelectorValue(thicknessSelectorShape, width);
+                    }
                 });
             }
         }
@@ -826,6 +1032,13 @@
         }
 
         handleEscapeKey() {
+            const canvas = this.state.getActiveCanvas();
+            const activeObject = canvas && canvas.getActiveObject();
+            const ss = window.PlanEditor?.ShapeSelection;
+            if (activeObject && ss && ss.isEditingSegments(activeObject)) {
+                ss.exitSegmentEditMode(activeObject);
+                return;
+            }
             if (this.state.isDrawing) {
                 this.canvasManager.cancelLineDraw();
             }
@@ -1674,6 +1887,7 @@ handleLoadingStateChange(isLoading) {
         showVehicleModal() {
             console.log('🚗 DEBUT showVehicleModal()');
             this.uiManager.showVehicleModal();
+            const vehicleModal = document.getElementById('vehicle-modal');
             const submitVehicleBtn = document.getElementById('submit-vehicle-btn');
             const btnCloseVehicleModal = document.getElementById('close-vehicle-modal');
             const vehicleWidthInput = document.getElementById('vehicle-width-input');
@@ -1683,23 +1897,22 @@ handleLoadingStateChange(isLoading) {
             const vehicleThicknessInput = document.getElementById('vehicle-thickness-input');
             const vehicleThicknessDisplay = document.getElementById('vehicle-thickness-display');
             const vehicleDashedInput = document.getElementById('vehicle-dashed-input');
+            const vehicleUseCoordsInput = document.getElementById('vehicle-use-coords-input');
+            const vehicleCoordsSection = document.getElementById('vehicle-coords-section');
+            const vehicleCornerSelect = document.getElementById('vehicle-corner-select');
+            const vehicleAbscissaInput = document.getElementById('vehicle-abscissa-input');
+            const vehicleOrdinateInput = document.getElementById('vehicle-ordinate-input');
 
-            // ✅ CORRECTION FINALE : TOUJOURS supprimer les anciens event listeners avant d'ajouter les nouveaux
-            console.log('🚗 État des flags - Submit:', !!submitVehicleBtn._vehicleListenerAdded, 'Close:', !!btnCloseVehicleModal._vehicleListenerAdded);
-            
-            // TOUJOURS supprimer les anciens event listeners s'ils existent
             if (submitVehicleBtn._handleSubmit) {
-                console.log('⚠️ Suppression systématique des anciens event listeners');
                 submitVehicleBtn.removeEventListener('click', submitVehicleBtn._handleSubmit);
-                submitVehicleBtn._eventListenerCount = Math.max(0, (submitVehicleBtn._eventListenerCount || 1) - 1);
-                console.log('🗑️ Ancien event listener submit supprimé, reste:', submitVehicleBtn._eventListenerCount);
             }
             if (btnCloseVehicleModal._handleCleanup) {
                 btnCloseVehicleModal.removeEventListener('click', btnCloseVehicleModal._handleCleanup);
-                console.log('🗑️ Ancien event listener close supprimé');
             }
-            
-            // Marquer que les event listeners sont ajoutés
+            if (vehicleModal._handleOutsideClick) {
+                window.removeEventListener('click', vehicleModal._handleOutsideClick);
+            }
+
             submitVehicleBtn._vehicleListenerAdded = true;
             btnCloseVehicleModal._vehicleListenerAdded = true;
 
@@ -1711,42 +1924,22 @@ handleLoadingStateChange(isLoading) {
             };
 
             const cleanup = () => {
-                console.log('🚗 CLEANUP - Nettoyage des flags et fermeture modal');
-                console.log('🚗 Bouton Close cliqué - EVENT LISTENER FONCTIONNE');
-                const vehicleModal = document.getElementById('vehicle-modal');
-                
-                // Diagnostiquer les styles CSS AVANT fermeture
-                const computedStyleBefore = window.getComputedStyle(vehicleModal);
-                console.log('🚗 Styles CSS AVANT fermeture - display:', computedStyleBefore.display, 'visibility:', computedStyleBefore.visibility);
-                
                 vehicleModal.style.display = 'none';
                 vehicleModal.style.visibility = 'hidden';
-                
-                // Diagnostiquer les styles CSS APRÈS fermeture
-                const computedStyleAfter = window.getComputedStyle(vehicleModal);
-                console.log('🚗 Styles CSS APRÈS fermeture - display:', computedStyleAfter.display, 'visibility:', computedStyleAfter.visibility);
-                
-                // Nettoyer les flags pour permettre la prochaine ouverture
                 submitVehicleBtn._vehicleListenerAdded = false;
                 btnCloseVehicleModal._vehicleListenerAdded = false;
-                console.log('✅ Flags nettoyés, modal fermée');
+                if (vehicleModal._handleOutsideClick) {
+                    window.removeEventListener('click', vehicleModal._handleOutsideClick);
+                    vehicleModal._handleOutsideClick = null;
+                }
             };
 
             const handleSubmit = () => {
-                console.log('🚗 DEBUT handleSubmit() - ajout véhicule');
-                console.log('🚗 Bouton Submit cliqué - EVENT LISTENER FONCTIONNE');
-                
-                // ✅ PROTECTION CONTRE DOUBLE EXÉCUTION
-                if (handleSubmit._isExecuting) {
-                    console.log('⚠️ handleSubmit déjà en cours d\'exécution - ARRÊT');
-                    return;
-                }
+                if (handleSubmit._isExecuting) return;
                 handleSubmit._isExecuting = true;
-                console.log('🔒 Protection double exécution activée');
-                
+
                 const canvas = this.state.getActiveCanvas();
                 if (!canvas) {
-                    console.log('❌ Pas de canvas actif');
                     handleSubmit._isExecuting = false;
                     cleanup();
                     return;
@@ -1756,7 +1949,7 @@ handleLoadingStateChange(isLoading) {
                 const lengthM = parseFloat(vehicleLengthInput.value.replace(',', '.'));
                 const letter = vehicleLetterInput.value.trim().toUpperCase();
                 const color = vehicleColorInput.value;
-                const thickness = parseInt(vehicleThicknessInput.value);
+                const thickness = parseInt(vehicleThicknessInput.value, 10);
                 const dashed = vehicleDashedInput.checked;
 
                 if (isNaN(widthM) || isNaN(lengthM) || widthM <= 0 || lengthM <= 0) {
@@ -1771,56 +1964,98 @@ handleLoadingStateChange(isLoading) {
                     return;
                 }
 
+                let cornerCoords = null;
+                if (vehicleUseCoordsInput && vehicleUseCoordsInput.checked) {
+                    const abscissa = parseFloat((vehicleAbscissaInput?.value || '').trim().replace(',', '.'));
+                    const ordinate = parseFloat((vehicleOrdinateInput?.value || '').trim().replace(',', '.'));
+                    if (isNaN(abscissa) || isNaN(ordinate)) {
+                        alert("Veuillez entrer des coordonnées numériques valides (abscisse et ordonnée en mètres).");
+                        handleSubmit._isExecuting = false;
+                        return;
+                    }
+                    cornerCoords = {
+                        corner: vehicleCornerSelect ? vehicleCornerSelect.value : 'br',
+                        abscissa,
+                        ordinate
+                    };
+                }
+
                 try {
-                    console.log('🚗 Appel toolsManager.addCarToCanvas avec:', widthM, lengthM, letter, color, thickness, dashed);
-                    this.toolsManager.addCarToCanvas(widthM, lengthM, letter, color, thickness, dashed);
-                    console.log('✅ addCarToCanvas terminé avec succès');
+                    this.toolsManager.addCarToCanvas(widthM, lengthM, letter, color, thickness, dashed, cornerCoords);
                 } catch (error) {
                     console.error('❌ Erreur lors de l\'ajout du véhicule:', error);
                 } finally {
-                    console.log('🚗 Nettoyage final de la modal');
                     handleSubmit._isExecuting = false;
-                    console.log('🔓 Protection double exécution désactivée');
                     cleanup();
                 }
             };
 
-            // Ajouter les event listeners sur les éléments originaux ET les stocker pour suppression future
-            console.log('🚗 Ajout des event listeners...');
-            
-            // Stocker les fonctions pour pouvoir les supprimer plus tard
             submitVehicleBtn._handleSubmit = handleSubmit;
             btnCloseVehicleModal._handleCleanup = cleanup;
-            
-            // Compter les event listeners existants (approximatif)
-            const existingCount = submitVehicleBtn._eventListenerCount || 0;
-            submitVehicleBtn._eventListenerCount = existingCount + 1;
-            console.log('📊 Nombre d\'event listeners submit (approximatif):', submitVehicleBtn._eventListenerCount);
-            
+
             submitVehicleBtn.addEventListener('click', handleSubmit);
-            console.log('✅ Event listener submit ajouté');
             btnCloseVehicleModal.addEventListener('click', cleanup);
-            console.log('✅ Event listener close ajouté');
-            vehicleWidthInput.addEventListener('keydown', handleKeyDown);
-            vehicleLengthInput.addEventListener('keydown', handleKeyDown);
-            vehicleLetterInput.addEventListener('keydown', handleKeyDown);
-            console.log('✅ Event listeners keydown ajoutés');
-            
-            // Event listener pour mettre à jour l'affichage de l'épaisseur
-            const updateThicknessDisplay = () => {
+
+            vehicleWidthInput.onkeydown = handleKeyDown;
+            vehicleLengthInput.onkeydown = handleKeyDown;
+            vehicleLetterInput.onkeydown = handleKeyDown;
+            if (vehicleAbscissaInput) vehicleAbscissaInput.onkeydown = handleKeyDown;
+            if (vehicleOrdinateInput) vehicleOrdinateInput.onkeydown = handleKeyDown;
+
+            vehicleThicknessInput.oninput = () => {
                 vehicleThicknessDisplay.textContent = vehicleThicknessInput.value + 'px';
             };
-            vehicleThicknessInput.addEventListener('input', updateThicknessDisplay);
-            
-            // Gestion du clic à l'extérieur de la modal
-            const vehicleModal = document.getElementById('vehicle-modal');
+
+            vehicleLetterInput.oninput = () => {
+                const l = vehicleLetterInput.value.trim().toUpperCase() || 'A';
+                this.uiManager.updateVehicleCoordsInfographic(
+                    vehicleCornerSelect ? vehicleCornerSelect.value : 'br',
+                    l
+                );
+            };
+
+            if (vehicleUseCoordsInput) {
+                vehicleUseCoordsInput.onchange = () => {
+                    const enabled = vehicleUseCoordsInput.checked;
+                    if (vehicleCoordsSection) {
+                        vehicleCoordsSection.style.display = enabled ? 'block' : 'none';
+                    }
+                    if (enabled) {
+                        const l = vehicleLetterInput.value.trim().toUpperCase() || 'A';
+                        this.uiManager.updateVehicleCoordsInfographic(
+                            vehicleCornerSelect ? vehicleCornerSelect.value : 'br',
+                            l
+                        );
+                        if (vehicleAbscissaInput) vehicleAbscissaInput.focus();
+                    }
+                };
+            }
+
+            if (vehicleCornerSelect) {
+                vehicleCornerSelect.onchange = () => {
+                    const l = vehicleLetterInput.value.trim().toUpperCase() || 'A';
+                    this.uiManager.updateVehicleCoordsInfographic(vehicleCornerSelect.value, l);
+                };
+            }
+
+            document.querySelectorAll('#vehicle-coords-infographic .veh-diag-corner').forEach(cornerEl => {
+                cornerEl.onclick = () => {
+                    const cornerKey = cornerEl.dataset.corner;
+                    if (!cornerKey) return;
+                    if (vehicleCornerSelect) {
+                        vehicleCornerSelect.value = cornerKey;
+                    }
+                    const l = vehicleLetterInput.value.trim().toUpperCase() || 'A';
+                    this.uiManager.updateVehicleCoordsInfographic(cornerKey, l);
+                };
+            });
+
             const handleOutsideClick = (e) => {
                 if (e.target === vehicleModal) {
-                    console.log('🚗 Clic à l\'extérieur de la modal - fermeture');
                     cleanup();
-                    window.removeEventListener('click', handleOutsideClick);
                 }
             };
+            vehicleModal._handleOutsideClick = handleOutsideClick;
             window.addEventListener('click', handleOutsideClick);
         }
 
@@ -1885,13 +2120,50 @@ handleLoadingStateChange(isLoading) {
         setupLegendModalSubmit(title) {
             const submitLegendBtn = document.getElementById('submit-legend-btn');
             const legendTextarea = document.getElementById('legend-textarea');
+            const formatSelect = document.getElementById('pdf-format-select');
+            const exactCheckbox = document.getElementById('pdf-exact-scale-checkbox');
+
+            const isCalibrated = !!(this.state.scaleInfo && this.state.scaleInfo.ratio > 0);
+            if (formatSelect) {
+                const defaultFmt = (this.state.printFormat && this.state.printFormat.id) || 'a4-1';
+                formatSelect.value = defaultFmt;
+                formatSelect.onchange = () => {
+                    if (this.exportManager && typeof this.exportManager.updatePdfOptionsBanner === 'function') {
+                        this.exportManager.updatePdfOptionsBanner(formatSelect.value, exactCheckbox ? exactCheckbox.checked : true);
+                    }
+                };
+            }
+            if (exactCheckbox) {
+                exactCheckbox.disabled = !isCalibrated;
+                exactCheckbox.checked = isCalibrated;
+                exactCheckbox.onchange = () => {
+                    if (this.exportManager && typeof this.exportManager.updatePdfOptionsBanner === 'function') {
+                        this.exportManager.updatePdfOptionsBanner(formatSelect ? formatSelect.value : 'a4-1', exactCheckbox.checked);
+                    }
+                };
+            }
+            if (this.exportManager && typeof this.exportManager.updatePdfOptionsBanner === 'function') {
+                this.exportManager.updatePdfOptionsBanner(
+                    formatSelect ? formatSelect.value : 'a4-1',
+                    exactCheckbox ? exactCheckbox.checked : false
+                );
+            }
             
             // ✅ CORRECTION : Utilisation de onclick pour écraser automatiquement les anciens handlers
             // Cela évite la duplication des événements si l'utilisateur annule et recommence
             submitLegendBtn.onclick = () => {
                 const legendText = legendTextarea.value;
+                const pdfOptions = {
+                    formatId: formatSelect ? formatSelect.value : ((this.state.printFormat && this.state.printFormat.id) || 'a4-1'),
+                    exactScale: exactCheckbox ? (exactCheckbox.checked && isCalibrated) : isCalibrated
+                };
                 this.uiManager.hideLegendModal();
-                this.exportManager.exportToPDF(title, legendText, this.exportManager.pendingScalePosition || 'bottom-left');
+                this.exportManager.exportToPDF(
+                    title,
+                    legendText,
+                    this.exportManager.pendingScalePosition || 'bottom-left',
+                    pdfOptions
+                );
 
                 // Nettoyage après exécution
                 submitLegendBtn.onclick = null;

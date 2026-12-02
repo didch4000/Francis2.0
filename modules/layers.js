@@ -659,8 +659,14 @@
                 width: canvasWidth,
                 height: canvasHeight,
                 stopContextMenu: true,
-                devicePixelRatio: options.pixelRatio || 1
+                devicePixelRatio: options.pixelRatio || 1,
+                perPixelTargetFind: false,
+                targetFindTolerance: 12
             });
+
+            if (window.PlanEditor && window.PlanEditor.ShapeSelection) {
+                window.PlanEditor.ShapeSelection.configureCanvas(fabricCanvas);
+            }
 
             const newLayer = {
                 id: layerId,

@@ -915,7 +915,14 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
     color: #aaa;
     font-size: 13px;
 }
-.webview-scale-btn {
+.webview-preview-sep {
+    width: 1px;
+    height: 20px;
+    background-color: #555;
+    margin: 0 4px;
+}
+.webview-scale-btn,
+.webview-format-btn {
     padding: 6px 12px;
     background-color: #1e1e1e;
     border: 1px solid #555;
@@ -924,13 +931,37 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
     cursor: pointer;
     font-size: 13px;
 }
-.webview-scale-btn:hover {
+.webview-scale-btn:hover,
+.webview-format-btn:hover {
     border-color: #007acc;
 }
-.webview-scale-btn.active {
+.webview-scale-btn.active,
+.webview-format-btn.active {
     background-color: #007acc;
     border-color: #005fa3;
     color: white;
+}
+.webview-preview-page-divider {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 0;
+    border-left: 2px dashed rgba(255, 176, 0, 0.85);
+    pointer-events: none;
+}
+.webview-preview-page-badge {
+    position: absolute;
+    top: 6px;
+    transform: translateX(-50%);
+    padding: 2px 7px;
+    background-color: rgba(20, 20, 20, 0.82);
+    border: 1px solid rgba(255, 176, 0, 0.75);
+    border-radius: 10px;
+    color: #ffb000;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    pointer-events: none;
 }
 /* Bascule 180° de la preview : flottante à mi-hauteur du côté droit, au-dessus
    de la stage (z-index 1) mais sous le voile de chargement (z-index 2) —
@@ -965,6 +996,7 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
     border-top: 1px solid #555;
 }
 #webview-preview-topbar {
+    flex-wrap: wrap;
     border-top: none;
     border-bottom: 1px solid #555;
 }
@@ -1011,6 +1043,54 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
 #webview-preview-loading {
     z-index: 2;
     pointer-events: auto;
+}
+
+/* Options d'impression à l'échelle exacte dans la modale PDF */
+#pdf-print-options {
+    background-color: #252526;
+    border: 1px solid #444;
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.pdf-print-options-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+}
+#pdf-format-select {
+    background-color: #1e1e1e;
+    color: #eee;
+    border: 1px solid #555;
+    border-radius: 4px;
+    padding: 4px 8px;
+    font-size: 13px;
+}
+.pdf-exact-scale-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    color: #eee;
+}
+#pdf-scale-info-banner {
+    font-size: 12px;
+    line-height: 1.4;
+    padding: 6px 10px;
+    border-radius: 4px;
+    background-color: rgba(0, 122, 204, 0.16);
+    border-left: 3px solid #007acc;
+    color: #d8ecff;
+}
+#pdf-scale-info-banner.warning {
+    background-color: rgba(255, 176, 0, 0.14);
+    border-left-color: #ffb000;
+    color: #ffe3a3;
 }
 
 
@@ -1139,31 +1219,38 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
 
 /* Styles pour les modales de formulaire */
 #scale-modal .modal-body .form-group,
-#landmark-modal .modal-body .form-group {
-    margin-bottom: 15px;
+#landmark-modal .modal-body .form-group,
+#vehicle-modal .modal-body .form-group {
+    margin-bottom: 12px;
     display: flex;
     align-items: center;
     gap: 10px;
 }
 #scale-modal .modal-body label,
-#landmark-modal .modal-body label {
+#landmark-modal .modal-body label,
+#vehicle-modal .modal-body label {
     min-width: 180px;
 }
 #scale-modal .modal-body input[type="number"],
 #scale-modal .modal-body input[type="checkbox"],
-#landmark-modal .modal-body input[type="number"] {
-    padding: 8px;
+#landmark-modal .modal-body input[type="number"],
+#vehicle-modal .modal-body input[type="number"],
+#vehicle-modal .modal-body input[type="text"],
+#vehicle-modal .modal-body select {
+    padding: 7px 8px;
     background-color: #3f3f3f;
     border: 1px solid #555;
     color: #eee;
     border-radius: 4px;
 }
-#scale-modal .modal-body input[type="checkbox"] {
+#scale-modal .modal-body input[type="checkbox"],
+#vehicle-modal .modal-body input[type="checkbox"] {
     width: auto;
     margin-right: 5px;
 }
 #scale-modal .modal-body button,
 #landmark-modal .modal-body button,
+#vehicle-modal .modal-body button,
 #legend-modal .modal-body button,
 #scale-position-modal .modal-body button {
     padding: 10px 15px;
@@ -1173,14 +1260,132 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
     border-radius: 4px;
     cursor: pointer;
     display: block;
-    margin-top: 20px;
+    margin-top: 16px;
     width: 100%;
+    font-weight: 600;
 }
 #scale-modal .modal-body button:hover,
 #landmark-modal .modal-body button:hover,
+#vehicle-modal .modal-body button:hover,
 #legend-modal .modal-body button:hover,
 #scale-position-modal .modal-body button:hover {
     background-color: #005fa3;
+}
+
+/* Section coordonnées d'un coin & infographie dans la modale véhicule */
+#vehicle-modal .modal-content {
+    margin: 3% auto;
+    max-height: 92vh;
+}
+.vehicle-coords-toggle {
+    padding-top: 10px;
+    margin-top: 4px;
+    border-top: 1px solid #444;
+}
+.vehicle-coords-toggle label {
+    min-width: 0 !important;
+    font-weight: 500;
+    color: #e2e8f0;
+}
+#vehicle-coords-section {
+    background-color: #22252a;
+    border: 1px solid #444;
+    border-radius: 6px;
+    padding: 12px;
+    margin-top: 6px;
+    margin-bottom: 6px;
+}
+.vehicle-infographic-wrap {
+    background-color: #191c20;
+    border: 1px solid #353a42;
+    border-radius: 5px;
+    padding: 6px 8px;
+    margin-bottom: 12px;
+}
+.vehicle-infographic-wrap svg {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+.veh-diag-corner {
+    cursor: pointer;
+}
+.veh-diag-corner .corner-dot {
+    fill: #64748b;
+    stroke: #ffffff;
+    stroke-width: 1.5;
+    transition: fill 0.15s ease, r 0.15s ease;
+}
+.veh-diag-corner text {
+    fill: #94a3b8;
+    font-size: 10px;
+    font-weight: 700;
+    user-select: none;
+}
+.veh-diag-corner:hover .corner-dot {
+    fill: #fbbf24;
+}
+.veh-diag-corner:hover text {
+    fill: #fde68a;
+}
+.veh-diag-corner.active .corner-dot {
+    fill: #f59e0b;
+    stroke: #ffffff;
+    stroke-width: 2;
+}
+.veh-diag-corner.active text {
+    fill: #fbbf24;
+}
+.vehicle-coords-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-bottom: 8px;
+}
+.vehicle-coord-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+#vehicle-modal .modal-body .vehicle-coord-field label {
+    min-width: 0;
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.vehicle-coord-input-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.vehicle-coord-input-wrap input[type="number"] {
+    width: 100%;
+    min-width: 0;
+}
+.coord-badge-x,
+.coord-badge-y {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #0f172a;
+}
+.coord-badge-x {
+    background-color: #38bdf8;
+}
+.coord-badge-y {
+    background-color: #4ade80;
+}
+.vehicle-coords-hint {
+    margin: 2px 0 0 0;
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: #9ca3af;
 }
 
 /* Modale de position de l'échelle : cases aux coins + boutons côte à côte */
@@ -1641,6 +1846,92 @@ body.fullscreen-active .layers-panel.hidden {
     border-color: #0078d4 !important;
 }
 
+.fill-segment-edit-btn {
+    width: auto !important;
+    min-width: max-content !important;
+    height: 30px !important;
+    padding: 0 10px !important;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+    cursor: pointer;
+    border-radius: 4px;
+    background-color: #3c3c3c;
+    border: 1px solid #666;
+    color: #f0f0f0;
+}
+
+.fill-segment-edit-btn:hover {
+    background-color: #4a4a4a;
+    border-color: #888;
+}
+
+.fill-segment-edit-btn.active {
+    background-color: #0078d4 !important;
+    border-color: #2196f3 !important;
+    color: #ffffff !important;
+}
+
+.skid-double-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+}
+
+.skid-double-control label {
+    cursor: pointer;
+    margin: 0;
+    line-height: 1;
+}
+
+.tool-group .skid-double-control input[type="checkbox"] {
+    display: inline-block;
+    width: 15px;
+    height: 15px;
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.skid-style-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.skid-style-btn {
+    width: 34px !important;
+    height: 28px !important;
+    min-width: unset !important;
+    padding: 2px 3px !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background-color: #3c3c3c;
+    border: 1px solid #555;
+    border-radius: 4px;
+    color: #e6e6e6;
+    cursor: pointer;
+}
+
+.skid-style-btn:hover {
+    border-color: #007acc;
+    background-color: #4a4a4a;
+}
+
+.skid-style-btn.active {
+    background-color: #0078d4 !important;
+    border-color: #2196f3 !important;
+    color: #ffffff !important;
+}
+
 #font-bold-btn {
     font-weight: 900;
 }
@@ -1726,4 +2017,153 @@ body.fullscreen-active .layers-panel.hidden {
 /* Corriger l'erreur textBaseline */
 * {
     text-baseline: initial !important;
+}
+
+/* Badge cadenas lors d'une tentative de déplacement d'un véhicule à coin verrouillé */
+.vehicle-lock-badge {
+    position: fixed;
+    transform: translate(-50%, -100%);
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 12px;
+    background: rgba(24, 28, 34, 0.94);
+    color: #fef3c7;
+    border: 1.5px solid #f59e0b;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+    z-index: 10050;
+}
+
+.vehicle-lock-badge .lock-icon {
+    font-size: 15px;
+    line-height: 1;
+}
+
+.vehicle-lock-badge.show {
+    opacity: 1;
+}
+
+.vehicle-lock-badge.unlocked {
+    color: #dcfce7;
+    border-color: #22c55e;
+}
+
+.vehicle-lock-badge.shake {
+    animation: vehicleLockShake 0.36s ease-in-out;
+}
+
+@keyframes vehicleLockShake {
+    0%, 100% { transform: translate(-50%, -100%); }
+    20% { transform: translate(calc(-50% - 6px), -100%); }
+    40% { transform: translate(calc(-50% + 6px), -100%); }
+    60% { transform: translate(calc(-50% - 4px), -100%); }
+    80% { transform: translate(calc(-50% + 4px), -100%); }
+}
+
+/* Aperçu au survol du bouton "Ajouter un Panneau" */
+.signs-hover-preview {
+    display: none;
+    position: fixed;
+    z-index: 10060;
+    width: 268px;
+    background: #24272e;
+    border: 1px solid #4b5563;
+    border-radius: 8px;
+    padding: 10px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+    color: #e5e7eb;
+    opacity: 0;
+    transform: translateY(-4px);
+    transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.signs-hover-preview.visible {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+.signs-preview-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+    font-weight: 600;
+    color: #f3f4f6;
+    margin-bottom: 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid #374151;
+}
+
+.signs-preview-count {
+    font-size: 11px;
+    font-weight: 500;
+    color: #93c5fd;
+}
+
+.signs-preview-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.signs-preview-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 5px 4px;
+    background: #32363f;
+    border: 1px solid #454b57;
+    border-radius: 5px;
+    cursor: pointer;
+    color: #d1d5db;
+    transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.14s ease;
+}
+
+.signs-preview-item:hover {
+    background: #3f4654;
+    border-color: #007acc;
+    transform: scale(1.06);
+}
+
+.signs-preview-item img {
+    width: 34px;
+    height: 34px;
+    object-fit: contain;
+    display: block;
+}
+
+.signs-preview-item span {
+    font-size: 10px;
+    line-height: 1.1;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.signs-preview-more {
+    width: 100%;
+    padding: 6px 8px;
+    background: #007acc;
+    border: none;
+    border-radius: 5px;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
+
+.signs-preview-more:hover {
+    background: #005fa3;
 }

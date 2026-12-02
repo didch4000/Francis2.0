@@ -1,4 +1,13 @@
 // modules/guide.js - Mode guidé pour primo-utilisateurs
+// Version 1.14 - Verrouillage contextuel des boutons de l'interface Walonmap
+// et de la barre d'outils selon l'étape guidée en cours afin d'éviter de
+// court-circuiter les bulles de guidage (Compris / Continuer)
+// Version 1.13 - Suppression de la dernière bulle (« 🎉 Croquis exporté ! ») :
+// le guidage se termine proprement dès le clic sur « Exporter en PDF »
+// Version 1.12 - Étape « Exportez en PDF » : réintroduction de la bulle de guidage
+// et suppression du menu déroulant des étapes (#fg-checklist) à partir de cette étape
+// Version 1.11 - Bouton « Importer » de la preview Walonmap grisé et bloqué
+// tant que l'utilisateur n'a pas cliqué sur « Continuer » à l'étape « Réglez l'échelle »
 // Version 1.10 - Étape « Sauvegardez votre projet » : texte recentré sur la
 // sauvegarde régulière ; le halo sur 💾 devient durable (l'écrasement de
 // className par updateProjectToolsState, tools.js, le retirait)
@@ -78,6 +87,29 @@
         'btn-close-webview'
     ];
 
+    // Contrôles interactifs de la visionneuse Walonmap susceptibles d'être
+    // verrouillés sélectivement par étape (via step.webviewAllowed) pour
+    // empêcher de court-circuiter une bulle de guidage.
+    const WEBVIEW_CONTROLS = [
+        '#webview-search-input',
+        '#webview-basemap-select',
+        '.webview-picc-wrap',
+        '#webview-layer-picc',
+        '#btn-webview-picc-menu',
+        '#btn-webview-zoom-in',
+        '#btn-webview-zoom-out',
+        '#btn-webview-import',
+        '#btn-close-webview',
+        '#btn-webview-baseline-trace',
+        '#btn-webview-baseline-skip',
+        '#btn-webview-baseline-cancel',
+        '.webview-scale-btn',
+        '.webview-format-btn',
+        '#btn-webview-preview-flip',
+        '#btn-webview-preview-import',
+        '#btn-webview-preview-cancel'
+    ];
+
     // Étapes du parcours. advanceOn : sélecteur dont un clic termine l'étape ;
     // event : CustomEvent terminant l'étape ; wait : prédicat de complétion.
     const STEPS = [
@@ -92,18 +124,21 @@
             target: '#webview-search-input', blocking: false,
             eviter: '#webview-search-results',
             event: 'walonmap-address-selected',
+            webviewAllowed: ['#webview-search-input', '#btn-webview-zoom-in', '#btn-webview-zoom-out'],
             boutons: [{ label: 'Je suis au bon endroit', action: 'advance' }]
         },
         {
             id: 'fond', list: 'fond', titre: 'Choisir le fond (facultatif)',
             texte: "Choisissez le fond que vous souhaitez. Ajustez le niveau de zoom voulu (1:250 étant le plus détaillé) en utilisant + et -.",
             target: '#webview-basemap-select', blocking: false, optionnelle: true,
+            webviewAllowed: ['#webview-basemap-select', '.webview-picc-wrap', '#webview-layer-picc', '#btn-webview-picc-menu', '#btn-webview-zoom-in', '#btn-webview-zoom-out'],
             boutons: [{ label: 'Continuer', action: 'advance' }]
         },
         {
             id: 'importer', list: 'importer', titre: 'Centrer la vue',
             texte: "Centrer la vue sur l'endroit voulu en la déplaçant à l'aide de la souris. Si un élément du plan affiché vous dérange, cliquez sur la flèche à côté de PICC pour décocher l'élément dérangeant. Une fois que vous êtes satisfait, appuyez sur le bouton Utiliser comme fond",
             target: '#btn-webview-import', blocking: false, halo: true,
+            webviewAllowed: ['.webview-picc-wrap', '#webview-layer-picc', '#btn-webview-picc-menu', '#btn-webview-zoom-in', '#btn-webview-zoom-out', '#btn-webview-import'],
             advanceOn: '#btn-webview-import'
         },
         {
@@ -114,18 +149,28 @@
             id: 'baseline', list: 'baseline', titre: 'Ligne de base',
             target: '#webview-baseline-bar', blocking: false, sansBulle: true,
             halo: '#btn-webview-baseline-trace',
+            webviewAllowed: ['#btn-webview-baseline-trace', '#btn-webview-baseline-skip', '#btn-webview-baseline-cancel', '#btn-webview-zoom-in', '#btn-webview-zoom-out'],
             wait: () => document.getElementById('webview-preview').style.display !== 'none'
         },
         {
             id: 'echelle', list: 'baseline', titre: "Réglez l'échelle",
             texte: "Choisissez l'échelle du croquis — 1:200 convient le plus souvent.",
             target: '#webview-preview-topbar', blocking: false, optionnelle: true,
+            webviewAllowed: ['.webview-scale-btn'],
+            boutons: [{ label: 'Continuer', action: 'advance' }]
+        },
+        {
+            id: 'format', list: 'baseline', titre: "Format d'impression",
+            texte: "Choisissez le format de feuille souhaité pour l'export PDF :<br>• <strong>1× A4</strong> : croquis compact sur une seule feuille A4.<br>• <strong>2× A4</strong> ou <strong>3× A4</strong> : croquis étendu sur 2 ou 3 feuilles A4 à assembler côte à côte (idéal au 1:200).<br>• <strong>1× A3</strong> : grande feuille unique A3.<br>Le cadre en pointillé s'adapte automatiquement à l'échelle réelle.",
+            target: '.webview-format-btn', blocking: false, optionnelle: true,
+            webviewAllowed: ['.webview-format-btn'],
             boutons: [{ label: 'Continuer', action: 'advance' }]
         },
         {
             id: 'cadrer', list: 'baseline', titre: 'Cadrer la zone',
             texte: "Faites glisser l'image pour ne garder que l'image affichée dans le cadre en pointillé puis appuyez sur le bouton Importer. La ligne rouge en pointillés matérialise votre ligne de base. Le bouton pivoter 180° sert à orienter le plan pour que, de préférence, la ligne de base se trouve sous l'emplacement des véhicules afin d'afficher les distances en positif.",
             target: '#webview-preview-stage', blocking: false,
+            webviewAllowed: ['#btn-webview-preview-import', '#btn-webview-preview-flip', '.webview-scale-btn', '.webview-format-btn'],
             halo: ['#btn-webview-preview-import', '#btn-webview-preview-flip'],
             advanceOn: '#btn-webview-preview-import'
         },
@@ -178,20 +223,11 @@
             boutons: [{ label: 'Continuer', action: 'advance' }]
         },
         {
-            // Pas de bulle (demande utilisateur) : le halo suffit à désigner
-            // le bouton ; l'étape se termine au clic sur « Exporter en PDF »
             id: 'export', list: 'export', titre: 'Exportez en PDF',
-            target: '#btn-export-pdf', blocking: false, sansBulle: true, halo: true,
+            texte: "Lorsque votre croquis est finalisé, cliquez sur le bouton <strong>Exporter en PDF</strong> ci-dessus. Pensez au préalable à masquer le calque « Vue du ciel » (icône 👁️) si vous ne souhaitez pas l'inclure dans le document final.",
+            target: '#btn-export-pdf', blocking: false, halo: true, masquerChecklist: true,
+            boutons: [{ label: 'Fermer', action: 'fermer' }],
             advanceOn: '#btn-export-pdf'
-        },
-        {
-            id: 'fin', list: 'export', titre: '🎉 Croquis exporté !',
-            texte: "Votre croquis est enregistré en PDF. Vous pouvez continuer à le peaufiner ou recommencer.",
-            target: '#btn-export-pdf', blocking: false, optionnelle: true,
-            boutons: [
-                { label: 'Continuer en mode libre', action: 'passer-mode-libre' },
-                { label: 'Fermer', action: 'fermer' }
-            ]
         }
     ];
 
@@ -273,7 +309,7 @@
             // étape de la visionneuse ne se conserve que si elle est ouverte)
             let stepId = resumeStepId || 'carte';
             const hasDrawing = this.state.layers.some(l => l.name === this.state.DRAWING_LAYER_NAME);
-            const webviewPhase = ['lieu', 'fond', 'importer', 'baseline', 'echelle', 'cadrer', 'importer2', 'traitement'];
+            const webviewPhase = ['lieu', 'fond', 'importer', 'baseline', 'echelle', 'format', 'cadrer', 'importer2', 'traitement'];
             const webviewVisible = document.getElementById('webview-container').style.display !== 'none';
             if (this.state.workflowState === 'ready_for_drawing' || hasDrawing) {
                 stepId = 'croquis';
@@ -287,6 +323,7 @@
             this.mode = 'free';
             document.body.classList.remove('guided');
             this.applyRestriction(false);
+            this.applyStepControlLocks(null);
             this.clearHalo();
             if (this.repositionTimer) { clearInterval(this.repositionTimer); this.repositionTimer = null; }
             ['fg-bubble', 'fg-checklist'].forEach(id => {
@@ -370,6 +407,17 @@
 body.guided #guide-message { display: none !important; }
 /* Révélation progressive : outils hors parcours grisés */
 body.guided-restrict .fg-restreint { opacity: .35; filter: grayscale(1); cursor: not-allowed; }
+body.guided .fg-step-locked,
+body.guided .fg-step-locked:hover {
+    opacity: .35 !important; filter: grayscale(1) !important; cursor: not-allowed !important;
+}
+body.guided #btn-webview-preview-import.fg-step-locked,
+body.guided #btn-webview-preview-import.fg-step-locked:hover,
+body.guided #btn-webview-import.fg-step-locked,
+body.guided #btn-webview-import.fg-step-locked:hover {
+    background-color: #3a3a3a !important; border-color: #555 !important;
+    color: #888 !important; opacity: .65 !important;
+}
 `;
             document.head.appendChild(st);
         }
@@ -411,15 +459,25 @@ body.guided-restrict .fg-restreint { opacity: .35; filter: grayscale(1); cursor:
         }
 
         injectGuidedUI() {
-            if (document.getElementById('fg-bubble')) return;
-            const bubble = document.createElement('div');
-            bubble.id = 'fg-bubble';
-            bubble.style.display = 'none';
-            const checklist = document.createElement('div');
-            checklist.id = 'fg-checklist';
-            const toast = document.createElement('div');
-            toast.id = 'fg-toast';
-            document.body.append(bubble, checklist, toast);
+            let bubble = document.getElementById('fg-bubble');
+            if (!bubble) {
+                bubble = document.createElement('div');
+                bubble.id = 'fg-bubble';
+                bubble.style.display = 'none';
+                document.body.appendChild(bubble);
+            }
+            let checklist = document.getElementById('fg-checklist');
+            if (!checklist) {
+                checklist = document.createElement('div');
+                checklist.id = 'fg-checklist';
+                document.body.appendChild(checklist);
+            }
+            let toast = document.getElementById('fg-toast');
+            if (!toast) {
+                toast = document.createElement('div');
+                toast.id = 'fg-toast';
+                document.body.appendChild(toast);
+            }
             this.ui = { bubble, checklist, toast };
             this.renderChecklist();
         }
@@ -432,11 +490,20 @@ body.guided-restrict .fg-restreint { opacity: .35; filter: grayscale(1); cursor:
             this.stepId = id;
             this.persist();
             this.clearHalo();
-            this.renderChecklist();
 
-            // Restriction : grisage des outils pendant toute la préparation
-            const phase = ['carte', 'lieu', 'fond', 'importer', 'baseline', 'echelle', 'cadrer', 'traitement'];
+            if (step.masquerChecklist) {
+                const cl = this.ui.checklist || document.getElementById('fg-checklist');
+                if (cl) cl.remove();
+                this.ui.checklist = null;
+            } else {
+                this.renderChecklist();
+            }
+
+            // Restriction : grisage des outils hors parcours pendant toute la
+            // préparation ainsi que pendant les bulles explicatives des calques (« Compris »)
+            const phase = ['carte', 'lieu', 'fond', 'importer', 'baseline', 'echelle', 'format', 'cadrer', 'traitement', 'calques', 'vue-du-ciel', 'calque-dessin'];
             this.applyRestriction(phase.includes(id));
+            this.applyStepControlLocks(step);
 
             // Texte adapté (étape "lb" : selon la présence d'une ligne déjà tracée)
             let texte = step.texte;
@@ -456,7 +523,7 @@ body.guided-restrict .fg-restreint { opacity: .35; filter: grayscale(1); cursor:
             if (id === 'traitement' || step.sansBulle) {
                 // étapes sans bulle : bandeau applicatif ou simple attente
                 this.hideBubble();
-                this.renderChecklist();
+                if (!step.masquerChecklist) this.renderChecklist();
             } else {
                 this.showBubble(step, texte);
             }
@@ -481,7 +548,11 @@ body.guided-restrict .fg-restreint { opacity: .35; filter: grayscale(1); cursor:
 
         next() {
             const i = STEPS.findIndex(s => s.id === this.stepId);
-            if (i >= 0 && i < STEPS.length - 1) this.setStep(STEPS[i + 1].id);
+            if (i >= 0 && i < STEPS.length - 1) {
+                this.setStep(STEPS[i + 1].id);
+            } else if (i === STEPS.length - 1) {
+                this.stopGuided(false);
+            }
         }
 
         stepIndex() {
@@ -703,13 +774,41 @@ body.guided-restrict .fg-restreint { opacity: .35; filter: grayscale(1); cursor:
                 });
             });
 
+            // Empêcher l'ouverture des menus déroulants / focus sur les contrôles verrouillés
+            document.addEventListener('mousedown', (e) => {
+                if (this.mode !== 'guided') return;
+                const lockedEl = e.target.closest && e.target.closest('.fg-step-locked');
+                if (lockedEl) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                }
+            }, true);
+
+            // Bloquer l'activation clavier (Entrée, Espace, flèches) sur les contrôles verrouillés
+            document.addEventListener('keydown', (e) => {
+                if (this.mode !== 'guided') return;
+                if (!['Enter', ' ', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+                const lockedEl = e.target.closest && e.target.closest('.fg-step-locked');
+                if (lockedEl) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                }
+            }, true);
+
             // Garde-fous : clics hors parcours pendant une étape blocante,
-            // et outils grisés pendant la préparation
+            // et outils / boutons Walonmap grisés hors étape en cours
             document.addEventListener('click', (e) => {
                 if (this.mode !== 'guided') return;
                 const step = this.currentStep();
                 const restricted = document.body.classList.contains('guided-restrict');
                 if (!step || !step.blocking) {
+                    const lockedEl = e.target.closest && e.target.closest('.fg-step-locked');
+                    if (lockedEl) {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        this.toast(`${this._getStepLockMessage(step)} 😉`);
+                        return;
+                    }
                     if (restricted) {
                         const btn = e.target.closest && e.target.closest(RESTRICTED_BTNS.map(b => `#${b}`).join(','));
                         if (btn) {
@@ -738,6 +837,49 @@ body.guided-restrict .fg-restreint { opacity: .35; filter: grayscale(1); cursor:
             RESTRICTED_BTNS.forEach(id => {
                 const el = document.getElementById(id);
                 if (el) el.classList.toggle('fg-restreint', !!on);
+            });
+        }
+
+        _getStepLockMessage(step) {
+            const btnLabel = step && Array.isArray(step.boutons) && step.boutons[0] && step.boutons[0].label;
+            return btnLabel
+                ? `Appuyez d'abord sur « ${btnLabel} » dans le guide`
+                : "Terminez d'abord l'étape en cours dans le guide";
+        }
+
+        // Grise et bloque les boutons/contrôles Walonmap qui ne correspondent pas à l'étape en cours
+        applyStepControlLocks(step) {
+            document.querySelectorAll('.fg-step-locked').forEach(el => {
+                el.classList.remove('fg-step-locked');
+                el.removeAttribute('aria-disabled');
+                if (el.dataset && el.dataset.fgStepOrigTitle !== undefined) {
+                    if (el.dataset.fgStepOrigTitle) el.setAttribute('title', el.dataset.fgStepOrigTitle);
+                    else el.removeAttribute('title');
+                    delete el.dataset.fgStepOrigTitle;
+                }
+            });
+
+            if (this.mode !== 'guided' || !step || !Array.isArray(step.webviewAllowed)) {
+                return;
+            }
+
+            const hint = this._getStepLockMessage(step);
+            const allowedSelectors = step.webviewAllowed;
+
+            WEBVIEW_CONTROLS.forEach(sel => {
+                document.querySelectorAll(sel).forEach(el => {
+                    const isAllowed = allowedSelectors.some(allowedSel => {
+                        try { return !!(el.matches && el.matches(allowedSel)); } catch (e) { return false; }
+                    });
+                    if (!isAllowed) {
+                        el.classList.add('fg-step-locked');
+                        el.setAttribute('aria-disabled', 'true');
+                        if (el.dataset && el.dataset.fgStepOrigTitle === undefined) {
+                            el.dataset.fgStepOrigTitle = el.getAttribute('title') || '';
+                        }
+                        el.setAttribute('title', hint);
+                    }
+                });
             });
         }
 

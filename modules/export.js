@@ -167,61 +167,57 @@
             this.downloadCanvas(tempCanvas, 'plan_export.png');
         }
 
-        async exportToPDF(title, legendText, scalePosition = 'bottom-left') {
-            if (this.state.layers.length === 0) {
-                alert("Il n'y a rien à exporter.");
-                return;
-            }
+        _getPrintFormatConfig(formatId) {
+            const formats = (window.PlanEditor && window.PlanEditor.PRINT_FORMATS) || {};
+            const id = formatId || (this.state.printFormat && this.state.printFormat.id) || 'a4-1';
+            return formats[id] || formats['a4-1'] || {
+                id: 'a4-1',
+                label: '1× A4',
+                paperFormat: 'a4',
+                orientation: 'landscape',
+                pagesX: 1,
+                pageWidthMm: 297,
+                pageHeightMm: 210,
+                printableWidthMm: 277,
+                printableHeightMm: 115,
+                legendReserveMm: 70,
+                frameW: 1047,
+                frameH: 435
+            };
+        }
 
-            // Forcer le rendu de tous les calques avant l'exportation
-            this.state.layers.forEach(l => {
-                l.fabricCanvas.calcOffset();
-                l.fabricCanvas.renderAll();
-            });
-
-            // --- REUTILISATION DE LA LOGIQUE ROBUSTE DE DETERMINATION DES DIMENSIONS (COPIÉ DE EXPORTTOPNG) ---
-
-            // 1. "Plan rogné" : C'est la référence absolue de la zone de travail si elle existe.
-            let referenceLayer = this.state.layers.find(l => l.name && (l.name === "Plan rogné" || l.name.indexOf('rogn') !== -1));
-
-            // 2. "Calque de dessin" : Si pas de plan rogné, on utilise le calque de dessin.
+        _resolveExportReference() {
+            // 1. "Plan rogné" : référence absolue de la zone de travail si elle existe
+            let referenceLayer = this.state.layers.find(l => l.name && (l.name === 'Plan rogné' || l.name.indexOf('rogn') !== -1));
+            // 2. "Calque de dessin"
             if (!referenceLayer) {
                 referenceLayer = this.state.layers.find(l => l.name === this.state.DRAWING_LAYER_NAME);
             }
-
-            // 3. Fallback : Le premier calque de la liste (Top Layer).
+            // 3. Fallback : premier calque
             if (!referenceLayer && this.state.layers.length > 0) {
                 referenceLayer = this.state.layers[0];
             }
-
             // 4. Dernier recours
             if (!referenceLayer) {
                 referenceLayer = this.state.layers[this.state.layers.length - 1];
             }
 
-            console.log(`🖨️ [EXPORT PDF] Dimensions basées sur le calque : "${referenceLayer ? referenceLayer.name : 'Aucun'}" (${referenceLayer ? referenceLayer.fabricCanvas.width : 0}x${referenceLayer ? referenceLayer.fabricCanvas.height : 0})`);
-
-            // Calculer les dimensions finales
             let exportWidth = referenceLayer ? referenceLayer.fabricCanvas.width : 800;
             let exportHeight = referenceLayer ? referenceLayer.fabricCanvas.height : 600;
 
-            // Si le calque de référence a une image de fond, on peut aussi vérifier ses dimensions naturelles
             if (referenceLayer && referenceLayer.fabricCanvas.backgroundImage) {
                 const bgImage = referenceLayer.fabricCanvas.backgroundImage;
                 const bgScaledWidth = bgImage.width * bgImage.scaleX;
                 const bgScaledHeight = bgImage.height * bgImage.scaleY;
-                
+
                 if (exportWidth > bgScaledWidth + 5 && exportWidth > 2000) {
-                    console.log(`🖨️ [EXPORT PDF] Correction des dimensions basée sur l'image de fond: ${bgScaledWidth}x${bgScaledHeight} (Canvas: ${exportWidth}x${exportHeight})`);
                     exportWidth = Math.floor(bgScaledWidth);
                     exportHeight = Math.floor(bgScaledHeight);
                 }
             }
 
-            // Stratégie de secours ultime : Si le canvas reste immense (> 2000px), 
-            // on regarde si le contenu du dessin est localisé et on rogne dessus.
             let contentBounds = null;
-            if (exportWidth > 2000) {
+            if (exportWidth > 2000 && !(this.state.printFormat && this.state.printFormat.pagesX > 1)) {
                 const drawingLayer = this.state.layers.find(l => l.name === this.state.DRAWING_LAYER_NAME);
                 if (drawingLayer && drawingLayer.fabricCanvas.getObjects().length > 0) {
                     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -243,12 +239,11 @@
                         minY = Math.max(0, minY - margin);
                         maxX = Math.min(exportWidth, maxX + margin);
                         maxY = Math.min(exportHeight, maxY + margin);
-                        
+
                         const boundsWidth = maxX - minX;
                         const boundsHeight = maxY - minY;
 
                         if (boundsWidth < exportWidth * 0.8) {
-                            console.log(`✂️ [EXPORT PDF] Rognage automatique sur le contenu du dessin: ${boundsWidth}x${boundsHeight} à (${minX},${minY})`);
                             exportWidth = Math.floor(boundsWidth);
                             exportHeight = Math.floor(boundsHeight);
                             contentBounds = { x: minX, y: minY };
@@ -256,6 +251,134 @@
                     }
                 }
             }
+
+            return { referenceLayer, exportWidth, exportHeight, contentBounds };
+        }
+
+        computePdfLayout(imgWidth, imgHeight, formatId, exactScale) {
+            const formatCfg = this._getPrintFormatConfig(formatId);
+            const pageW = formatCfg.pageWidthMm;
+            const pageH = formatCfg.pageHeightMm;
+            const margin = 10;
+            const topOffsetMm = margin + 15; // 25 mm (marge haute + titre)
+            const legendReserveMm = formatCfg.legendReserveMm || Math.ceil(pageH / 3); // au moins 1/3 bas pour la légende
+            const availW = pageW - 2 * margin;
+            const availH = pageH - topOffsetMm - legendReserveMm;
+            const aspectRatio = imgWidth / Math.max(1, imgHeight);
+
+            const ratioPxPerCm = this.state.scaleInfo ? (this.state.scaleInfo.ratio || 0) : 0;
+            const pixelsPerMeter = ratioPxPerCm * 100;
+            const targetDenom = this.state.scaleInfo
+                ? (this.state.scaleInfo.finalScaleDenominator || this.state.scaleInfo.userDefinedScaleDenominator || 0)
+                : 0;
+
+            if (exactScale && pixelsPerMeter > 0 && targetDenom > 0) {
+                const totalWidthMm = (imgWidth / pixelsPerMeter) * (1000 / targetDenom);
+                const totalHeightMm = (imgHeight / pixelsPerMeter) * (1000 / targetDenom);
+                const neededPages = Math.max(1, Math.ceil((totalWidthMm - 1.5) / availW));
+                const numPages = neededPages;
+                const overflowHeight = totalHeightMm > availH + 1.5;
+                return {
+                    mode: 'exact',
+                    formatCfg,
+                    pageW,
+                    pageH,
+                    margin,
+                    topOffsetMm,
+                    legendReserveMm,
+                    availW,
+                    availH,
+                    pixelsPerMeter,
+                    effectiveDenominator: targetDenom,
+                    totalWidthMm,
+                    totalHeightMm,
+                    numPages,
+                    overflowHeight
+                };
+            }
+
+            // Mode "Ajuster sur 1 page" : calculer l'échelle réelle imprimée résultante
+            let fitWidthMm, fitHeightMm;
+            if (availW / aspectRatio <= availH) {
+                fitWidthMm = availW;
+                fitHeightMm = availW / aspectRatio;
+            } else {
+                fitHeightMm = availH;
+                fitWidthMm = availH * aspectRatio;
+            }
+
+            const realDenominator = (pixelsPerMeter > 0 && fitWidthMm > 0)
+                ? Math.round(((imgWidth / pixelsPerMeter) * 1000) / fitWidthMm)
+                : targetDenom;
+
+            return {
+                mode: 'fit',
+                formatCfg,
+                pageW,
+                pageH,
+                margin,
+                topOffsetMm,
+                legendReserveMm,
+                availW,
+                availH,
+                pixelsPerMeter,
+                effectiveDenominator: realDenominator,
+                totalWidthMm: fitWidthMm,
+                totalHeightMm: fitHeightMm,
+                numPages: 1,
+                overflowHeight: false
+            };
+        }
+
+        updatePdfOptionsBanner(formatId, exactScale) {
+            const banner = document.getElementById('pdf-scale-info-banner');
+            if (!banner) return;
+
+            const { exportWidth, exportHeight } = this._resolveExportReference();
+            const layout = this.computePdfLayout(exportWidth, exportHeight, formatId, exactScale);
+            const fmtCm = mm => (mm / 10).toLocaleString('fr-FR', { maximumFractionDigits: 1 });
+
+            if (!layout.pixelsPerMeter || !layout.effectiveDenominator) {
+                banner.className = 'warning';
+                banner.textContent = "Échelle du plan non calibrée : l'image sera ajustée dans les 2/3 supérieurs (1/3 bas réservé à la légende) sans rapport métrique verrouillé.";
+                return;
+            }
+
+            const wMeters = (exportWidth / layout.pixelsPerMeter).toLocaleString('fr-FR', { maximumFractionDigits: 1 });
+            const hMeters = (exportHeight / layout.pixelsPerMeter).toLocaleString('fr-FR', { maximumFractionDigits: 1 });
+
+            if (layout.mode === 'exact') {
+                const pagesTxt = layout.numPages > 1
+                    ? `${layout.numPages} pages ${layout.formatCfg.paperFormat.toUpperCase()} côte à côte`
+                    : `1 page ${layout.formatCfg.paperFormat.toUpperCase()}`;
+                let msg = `Échelle exacte verrouillée 1:${Math.round(layout.effectiveDenominator)} — ${pagesTxt} (${fmtCm(layout.totalWidthMm)} × ${fmtCm(layout.totalHeightMm)} cm pour ${wMeters} × ${hMeters} m terrain, 1/3 bas réservé à la légende).`;
+                if (layout.overflowHeight) {
+                    banner.className = 'warning';
+                    msg += ` Attention : la hauteur (${fmtCm(layout.totalHeightMm)} cm) dépasse la hauteur utile au-dessus de la légende (${fmtCm(layout.availH)} cm) et sera rognée. Choisissez 1× A3 ou décochez l'échelle exacte.`;
+                } else {
+                    banner.className = '';
+                }
+                banner.textContent = msg;
+            } else {
+                banner.className = 'warning';
+                banner.textContent = `Ajustement sur 1 page ${layout.formatCfg.paperFormat.toUpperCase()} (${fmtCm(layout.totalWidthMm)} × ${fmtCm(layout.totalHeightMm)} cm, 1/3 bas réservé à la légende) : l'échelle réelle sur papier sera 1:${Math.round(layout.effectiveDenominator)}.`;
+            }
+        }
+
+        async exportToPDF(title, legendText, scalePosition = 'bottom-left', pdfOptions = {}) {
+            if (this.state.layers.length === 0) {
+                alert("Il n'y a rien à exporter.");
+                return;
+            }
+
+            // Forcer le rendu de tous les calques avant l'exportation
+            this.state.layers.forEach(l => {
+                l.fabricCanvas.calcOffset();
+                l.fabricCanvas.renderAll();
+            });
+
+            const { referenceLayer, exportWidth, exportHeight, contentBounds } = this._resolveExportReference();
+            console.log(`🖨️ [EXPORT PDF] Dimensions basées sur le calque : "${referenceLayer ? referenceLayer.name : 'Aucun'}" (${exportWidth}x${exportHeight})`);
 
             const tempCanvas = document.createElement('canvas');
             tempCanvas.width = exportWidth;
@@ -299,43 +422,58 @@
                 }
             }
 
-            // Barre d'échelle avec fond blanc
+            const formatId = pdfOptions.formatId || (this.state.printFormat && this.state.printFormat.id) || 'a4-1';
+            const exactScale = pdfOptions.exactScale !== false && this.state.scaleInfo.ratio > 0;
+            const layout = this.computePdfLayout(tempCanvas.width, tempCanvas.height, formatId, exactScale);
+
+            // Barre d'échelle avec fond blanc et valeur d'échelle réellement imprimée
             if (this.state.scaleInfo.ratio > 0 && scalePosition !== 'none') {
-                this.drawScaleBarForPDF(tempCtx, tempCanvas, scalePosition);
+                this.drawScaleBarForPDF(tempCtx, tempCanvas, scalePosition, layout.effectiveDenominator);
             }
 
             // Génération du PDF
-            this.generatePDF(tempCanvas, title, legendText);
+            this.generatePDF(tempCanvas, title, legendText, layout);
+        }
+
+        // Longueur adaptée et compacte de la barre d'échelle graphique (5 m au 1:200 pour éviter d'obstruer le plan)
+        getScaleBarLengthMeters(scaleDenominator = null) {
+            const denom = scaleDenominator
+                || (this.state.scaleInfo && (this.state.scaleInfo.finalScaleDenominator || this.state.scaleInfo.userDefinedScaleDenominator))
+                || 200;
+            if (denom <= 100) return 2;
+            if (denom <= 250) return 5;
+            if (denom <= 500) return 10;
+            return 20;
         }
 
         // Calcule les coordonnées de la barre d'échelle selon la position choisie
-        getScaleBarCoords(canvas, position) {
+        getScaleBarCoords(canvas, position, scaleDenominator = null) {
             const pixelsPerMeter = this.state.scaleInfo.ratio * 100;
-            const barLengthMeters = 10;
+            const barLengthMeters = this.getScaleBarLengthMeters(scaleDenominator);
             const barWidthPixels = barLengthMeters * pixelsPerMeter;
-            const margin = 40;
+            const margin = 22;
 
             let x, y;
             switch (position) {
                 case 'top-left':
-                    x = margin;
-                    y = margin + 40;
+                    x = margin + 8;
+                    y = margin + 28;
                     break;
                 case 'top-right':
-                    x = canvas.width - margin - barWidthPixels;
-                    y = margin + 40;
+                    x = Math.max(margin + 8, canvas.width - margin - barWidthPixels - 8);
+                    y = margin + 28;
                     break;
                 case 'bottom-right':
-                    x = canvas.width - margin - barWidthPixels;
-                    y = canvas.height - margin;
+                    x = Math.max(margin + 8, canvas.width - margin - barWidthPixels - 8);
+                    y = canvas.height - margin - 14;
                     break;
                 case 'bottom-left':
                 default:
-                    x = margin;
-                    y = canvas.height - margin;
+                    x = margin + 8;
+                    y = canvas.height - margin - 14;
                     break;
             }
-            return { x, y, barWidthPixels };
+            return { x, y, barWidthPixels, barLengthMeters };
         }
 
         drawScaleBar(ctx, canvas, position = 'bottom-left') {
@@ -343,18 +481,17 @@
             // d'un éventuel décalage de rognage (contentBounds) appliqué au contexte
             ctx.setTransform(1, 0, 0, 1, 0, 0);
 
-            const { x, y, barWidthPixels } = this.getScaleBarCoords(canvas, position);
-            const barLengthMeters = 10;
-            const tickHeight = 10;
+            const { x, y, barWidthPixels, barLengthMeters } = this.getScaleBarCoords(canvas, position);
+            const tickHeight = 8;
 
             ctx.globalAlpha = 1.0;
             ctx.strokeStyle = 'black';
             ctx.fillStyle = 'black';
             ctx.lineWidth = 2;
-            ctx.font = '16px sans-serif';
+            ctx.font = 'bold 13px sans-serif';
             ctx.textAlign = 'center';
 
-            ctx.fillText(`${barLengthMeters} m`, x + barWidthPixels / 2, y - 15);
+            ctx.fillText(`${barLengthMeters} m`, x + barWidthPixels / 2, y - 10);
             ctx.beginPath();
             ctx.moveTo(x, y);
             ctx.lineTo(x + barWidthPixels, y);
@@ -371,35 +508,39 @@
             if (this.state.scaleInfo.userDefinedScaleDenominator) {
                 const scaleText = `Échelle 1:${Math.round(this.state.scaleInfo.userDefinedScaleDenominator)}`;
                 ctx.textAlign = 'left';
-                ctx.font = '14px sans-serif';
-                ctx.fillText(scaleText, x, y + 25);
+                ctx.font = '12px sans-serif';
+                ctx.fillText(scaleText, x, y + 18);
             }
         }
 
-        drawScaleBarForPDF(ctx, canvas, position = 'bottom-left') {
+        drawScaleBarForPDF(ctx, canvas, position = 'bottom-left', overrideScaleDenominator = null) {
             // Réinitialiser la transformation pour que la position soit indépendante
             // d'un éventuel décalage de rognage (contentBounds) appliqué au contexte
             ctx.setTransform(1, 0, 0, 1, 0, 0);
 
-            const { x, y, barWidthPixels } = this.getScaleBarCoords(canvas, position);
-            const barLengthMeters = 10;
-            const tickHeight = 10;
+            const { x, y, barWidthPixels, barLengthMeters } = this.getScaleBarCoords(canvas, position, overrideScaleDenominator);
+            const tickHeight = 8;
+            const denomToDisplay = overrideScaleDenominator || this.state.scaleInfo.userDefinedScaleDenominator;
+            const scaleText = denomToDisplay ? `Échelle 1:${Math.round(denomToDisplay)}` : '';
 
-            // Fond blanc pour la barre d'échelle
-            const rectX = x - 10;
-            const rectY = y - 40;
-            const rectWidth = barWidthPixels + 20;
-            const rectHeight = 60;
-            ctx.fillStyle = 'white';
+            ctx.font = '12px sans-serif';
+            const labelWidth = scaleText ? ctx.measureText(scaleText).width : 0;
+
+            // Fond blanc compact adapté à la taille réelle de la barre et du texte
+            const rectX = x - 8;
+            const rectY = y - 26;
+            const rectWidth = Math.max(barWidthPixels, labelWidth) + 16;
+            const rectHeight = scaleText ? 52 : 36;
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
             ctx.fillRect(rectX, rectY, rectWidth, rectHeight);
 
             ctx.globalAlpha = 1.0;
             ctx.strokeStyle = 'black';
             ctx.fillStyle = 'black';
             ctx.lineWidth = 2;
-            ctx.font = '16px sans-serif';
+            ctx.font = 'bold 13px sans-serif';
             ctx.textAlign = 'center';
-            ctx.fillText(`${barLengthMeters} m`, x + barWidthPixels / 2, y - 15);
+            ctx.fillText(`${barLengthMeters} m`, x + barWidthPixels / 2, y - 10);
             ctx.beginPath();
             ctx.moveTo(x, y);
             ctx.lineTo(x + barWidthPixels, y);
@@ -412,62 +553,125 @@
             ctx.moveTo(x + barWidthPixels, y - tickHeight / 2);
             ctx.lineTo(x + barWidthPixels, y + tickHeight / 2);
             ctx.stroke();
+
+            if (scaleText) {
+                ctx.textAlign = 'left';
+                ctx.font = '12px sans-serif';
+                ctx.fillText(scaleText, x, y + 18);
+            }
         }
 
-        generatePDF(canvas, title, legendText) {
-            const imgData = canvas.toDataURL('image/jpeg', 0.9);
-
+        generatePDF(canvas, title, legendText, layout = null) {
             const { jsPDF } = window.jspdf;
-            const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+            const effectiveLayout = layout || this.computePdfLayout(canvas.width, canvas.height, null, true);
+            const { formatCfg, margin, topOffsetMm, legendReserveMm, availW, availH, pixelsPerMeter, effectiveDenominator, numPages, mode } = effectiveLayout;
+
+            const doc = new jsPDF({
+                orientation: formatCfg.orientation || 'landscape',
+                unit: 'mm',
+                format: formatCfg.paperFormat || 'a4'
+            });
 
             const pageWidth = doc.internal.pageSize.getWidth();
             const pageHeight = doc.internal.pageSize.getHeight();
-            const margin = 10;
+            const y_pdf = topOffsetMm || (margin + 15);
+            const legendZoneTopY = pageHeight - (legendReserveMm || Math.ceil(pageHeight / 3));
 
-            // Titre
-            doc.setFontSize(18);
-            doc.text(title, pageWidth / 2, margin + 5, { align: 'center' });
+            const renderPageChrome = (pageIndex, totalPages, imageBottomY) => {
+                // Titre : affiché sur une seule page (page 1 pour 1 ou 2 pages, page 2 pour 3 pages)
+                const titlePageIndex = totalPages >= 3 ? Math.floor((totalPages - 1) / 2) : 0;
+                doc.setTextColor(0, 0, 0);
+                if (pageIndex === titlePageIndex) {
+                    doc.setFontSize(18);
+                    doc.text(title, pageWidth / 2, margin + 5, { align: 'center' });
+                }
 
-            // Calcul des dimensions de l'image
-            const imgWidth = canvas.width;
-            const imgHeight = canvas.height;
-            const availableWidth = pageWidth - 2 * margin;
-            const availableHeight = pageHeight - 2 * margin - 30;
+                if (totalPages > 1) {
+                    doc.setFontSize(10);
+                    doc.text(`Page ${pageIndex + 1} / ${totalPages}`, pageWidth - margin, margin + 5, { align: 'right' });
+                }
 
-            let newImgWidth, newImgHeight;
-            const aspectRatio = imgWidth / imgHeight;
+                // Légende sur la première page, dans le tiers bas réservé de la feuille
+                if (pageIndex === 0 && legendText) {
+                    const legendTextY = Math.max(imageBottomY + 4, legendZoneTopY + 3);
+                    doc.setDrawColor(210, 210, 210);
+                    doc.setLineWidth(0.25);
+                    doc.line(margin, legendTextY - 2, pageWidth - margin, legendTextY - 2);
+                    doc.setDrawColor(0, 0, 0);
 
-            if (availableWidth / aspectRatio <= availableHeight) {
-                newImgWidth = availableWidth;
-                newImgHeight = availableWidth / aspectRatio;
+                    doc.setFontSize(9);
+                    doc.text(legendText, margin, legendTextY + 1, {
+                        align: 'left',
+                        baseline: 'top',
+                        maxWidth: availW * 0.85
+                    });
+                }
+
+                // Rappel d'impression à l'échelle exacte en pied de page
+                if (effectiveDenominator > 0) {
+                    doc.setFontSize(8);
+                    doc.setTextColor(80, 80, 80);
+                    const scaleNote = mode === 'exact'
+                        ? `Imprimer à 100 % (Taille réelle) — Échelle exacte 1:${Math.round(effectiveDenominator)}`
+                        : `Plan ajusté à la page — Échelle réelle imprimée 1:${Math.round(effectiveDenominator)}`;
+                    doc.text(scaleNote, pageWidth / 2, pageHeight - margin, {
+                        align: 'center',
+                        baseline: 'bottom'
+                    });
+                    doc.setTextColor(0, 0, 0);
+                }
+
+                // Signature sur la dernière page
+                if (pageIndex === totalPages - 1) {
+                    doc.setFontSize(10);
+                    doc.text("Dont acte", pageWidth - margin, pageHeight - margin, {
+                        align: 'right',
+                        baseline: 'bottom'
+                    });
+                }
+            };
+
+            if (mode === 'exact' && pixelsPerMeter > 0 && effectiveDenominator > 0) {
+                const slicePx = (availW * effectiveDenominator / 1000) * pixelsPerMeter;
+                const maxCropHeightPx = Math.min(
+                    canvas.height,
+                    Math.round((availH * effectiveDenominator / 1000) * pixelsPerMeter)
+                );
+                const sliceHeightPx = effectiveLayout.overflowHeight ? maxCropHeightPx : canvas.height;
+                const sliceHeightMm = (sliceHeightPx / pixelsPerMeter) * (1000 / effectiveDenominator);
+
+                for (let p = 0; p < numPages; p++) {
+                    if (p > 0) {
+                        doc.addPage(formatCfg.paperFormat || 'a4', formatCfg.orientation || 'landscape');
+                    }
+
+                    const x0 = Math.round(p * slicePx);
+                    const x1 = (p === numPages - 1) ? canvas.width : Math.min(canvas.width, Math.round((p + 1) * slicePx));
+                    const sliceW = Math.max(1, x1 - x0);
+                    const sliceWidthMm = (sliceW / pixelsPerMeter) * (1000 / effectiveDenominator);
+
+                    const sliceCanvas = document.createElement('canvas');
+                    sliceCanvas.width = sliceW;
+                    sliceCanvas.height = sliceHeightPx;
+                    const sliceCtx = sliceCanvas.getContext('2d');
+                    sliceCtx.fillStyle = 'white';
+                    sliceCtx.fillRect(0, 0, sliceW, sliceHeightPx);
+                    sliceCtx.drawImage(canvas, x0, 0, sliceW, sliceHeightPx, 0, 0, sliceW, sliceHeightPx);
+
+                    // Centré sur 1 page, sinon collé à gauche pour un raccordement précis des feuilles
+                    const x_pdf = numPages === 1 ? (pageWidth - sliceWidthMm) / 2 : margin;
+                    const imgData = sliceCanvas.toDataURL('image/png');
+                    doc.addImage(imgData, 'PNG', x_pdf, y_pdf, sliceWidthMm, sliceHeightMm);
+
+                    renderPageChrome(p, numPages, y_pdf + sliceHeightMm);
+                }
             } else {
-                newImgHeight = availableHeight;
-                newImgWidth = availableHeight * aspectRatio;
+                const { totalWidthMm, totalHeightMm } = effectiveLayout;
+                const x_pdf = (pageWidth - totalWidthMm) / 2;
+                const imgData = canvas.toDataURL('image/png');
+                doc.addImage(imgData, 'PNG', x_pdf, y_pdf, totalWidthMm, totalHeightMm);
+                renderPageChrome(0, 1, y_pdf + totalHeightMm);
             }
-
-            const x_pdf = (pageWidth - newImgWidth) / 2;
-            const y_pdf = margin + 15;
-
-            // Ajout de l'image
-            doc.addImage(imgData, 'JPEG', x_pdf, y_pdf, newImgWidth, newImgHeight);
-
-            // Légende
-            if (legendText) {
-                doc.setFontSize(8);
-                const legendY = y_pdf + newImgHeight + 5;
-                doc.text(legendText, x_pdf, legendY, { 
-                    align: 'left', 
-                    baseline: 'top',
-                    maxWidth: newImgWidth / 2
-                });
-            }
-
-            // Signature
-            doc.setFontSize(10);
-            doc.text("Dont acte", pageWidth - margin, pageHeight - margin, { 
-                align: 'right', 
-                baseline: 'bottom' 
-            });
 
             // Téléchargement
             const filename = (title.replace(/[^a-z0-9]/gi, '_').toLowerCase() || 'plan') + '.pdf';
