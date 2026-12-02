@@ -216,20 +216,20 @@
     // issus du GetCapabilities https://cartoweb.wmts.ngi.be/1.0.0/WMTSCapabilities.xml
     const IGN_TILE_URL = (z, row, col) =>
         `https://cartoweb.wmts.ngi.be/1.0.0/topo/default/3812/${z}/${row}/${col}.png`;
-    const IGN_GRID_TOPLEFT = { x: 450000, y: 800000 }; // coin nord-ouest de la grille, en LB08
+    const IGN_GRID_TOPLEFT = { x: 101.177, y: 1104999.06 }; // coin nord-ouest officiel de la grille 3812 (WMTSCapabilities)
     const IGN_TILE_PX = 256;
     const IGN_LODS = [
-        { z: 0,  res: 1058.3333333, cols: 2,    rows: 2 },
-        { z: 1,  res: 529.1666667,  cols: 3,    rows: 3 },
-        { z: 2,  res: 211.6666667,  cols: 7,    rows: 6 },
-        { z: 3,  res: 132.2916667,  cols: 11,   rows: 9 },
-        { z: 4,  res: 66.1458333,   cols: 21,   rows: 17 },
-        { z: 5,  res: 26.4583333,   cols: 53,   rows: 42 },
-        { z: 6,  res: 13.2291667,   cols: 105,  rows: 84 },
-        { z: 7,  res: 6.6145833,    cols: 209,  rows: 167 },
-        { z: 8,  res: 2.6458333,    cols: 522,  rows: 417 },
-        { z: 9,  res: 1.3229167,    cols: 1043, rows: 833 },
-        { z: 10, res: 0.6614583,    cols: 2085, rows: 1666 }
+        { z: 0,  res: 1058.3333333, cols: 5,    rows: 4 },
+        { z: 1,  res: 529.1666667,  cols: 10,   rows: 7 },
+        { z: 2,  res: 211.6666667,  cols: 24,   rows: 16 },
+        { z: 3,  res: 132.2916667,  cols: 39,   rows: 26 },
+        { z: 4,  res: 66.1458333,   cols: 77,   rows: 51 },
+        { z: 5,  res: 26.4583333,   cols: 192,  rows: 127 },
+        { z: 6,  res: 13.2291667,   cols: 384,  rows: 253 },
+        { z: 7,  res: 6.6145833,    cols: 768,  rows: 505 },
+        { z: 8,  res: 2.6458333,    cols: 1920, rows: 1263 },
+        { z: 9,  res: 1.3229167,    cols: 3839, rows: 2525 },
+        { z: 10, res: 0.6614583,    cols: 7677, rows: 5050 }
     ];
 
     // Reprojection LB72 (EPSG:31370) -> LB08 (EPSG:3812) :
