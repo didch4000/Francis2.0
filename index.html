@@ -8,7 +8,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
     <!-- Ajout de la bibliothèque jsPDF -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=20261201-3">
+    <link rel="stylesheet" href="style.css?v=20261202-3">
 </head>
 <body>
     <div class="app-wrapper">
@@ -324,7 +324,8 @@
                 <button id="add-image-btn" title="Ajouter une image de fond">🖼️</button>
                 <input type="file" id="image-loader" accept="image/*" style="display:none;">
                 <button id="add-image-layer-btn" title="Ajouter un calque image">➕🖼️</button>
-                <button id="btn-import-drone" title="Importer une vue Drone" disabled>🚁</button>
+                <button id="btn-import-drone" title="Importer une vue Drone (expérimental)" disabled>🚁</button>
+                <button id="btn-project-drone-vehicle" title="Projeter un véhicule depuis la vue drone (correction parallaxe)" disabled>🚗⬇️</button>
                 <input type="file" id="image-layer-loader" accept="image/*" style="display:none;">
                 <input type="file" id="drone-layer-loader" accept="image/*" style="display:none;">
                 <button id="start-drawing-btn" title="Créer un calque de dessin" style="display: none;">✏️</button>
@@ -716,6 +717,188 @@
         </div>
     </div>
 
+    <!-- Fenêtre modale de calage de la vue drone sur 2 points du plan -->
+    <div id="drone-align-modal" class="modal drone-align-modal" style="display: none;">
+        <div class="modal-content drone-align-content">
+            <header class="modal-header drone-align-header">
+                <div class="drone-align-title-wrap">
+                    <h2>🚁 Mettre la vue drone à l'échelle (écartement au sol)</h2>
+                    <span id="drone-align-step-banner" class="drone-align-step-banner"></span>
+                </div>
+                <span class="close-button" id="close-drone-align-modal" title="Annuler (Échap)">×</span>
+            </header>
+            <main class="drone-align-body">
+                <div class="drone-align-panels">
+                    <!-- Panneau gauche : Vue drone -->
+                    <section class="drone-align-panel" data-side="drone">
+                        <div class="drone-align-panel-bar">
+                            <span class="drone-align-panel-title">1. Vue drone</span>
+                            <div class="drone-align-panel-pills">
+                                <span id="drone-pt1-badge" class="drone-pt-badge pt1 pending">P1</span>
+                                <span id="drone-pt2-badge" class="drone-pt-badge pt2 pending">P2</span>
+                            </div>
+                            <div class="drone-align-zoom-controls">
+                                <button type="button" id="drone-panel-zoom-out" title="Zoom arrière">−</button>
+                                <button type="button" id="drone-panel-zoom-fit" title="Ajuster à la vue">↺</button>
+                                <button type="button" id="drone-panel-zoom-in" title="Zoom avant">+</button>
+                            </div>
+                        </div>
+                        <div class="drone-align-viewport" id="drone-align-drone-viewport">
+                            <canvas id="drone-align-drone-canvas"></canvas>
+                        </div>
+                    </section>
+                    <!-- Panneau droit : Plan / Vue du ciel -->
+                    <section class="drone-align-panel" data-side="plan">
+                        <div class="drone-align-panel-bar">
+                            <span class="drone-align-panel-title">2. Plan de référence</span>
+                            <div class="drone-align-view-switch" id="drone-align-view-switch" style="display: none;">
+                                <button type="button" class="drone-view-btn active" data-view="ortho">Vue du ciel</button>
+                                <button type="button" class="drone-view-btn" data-view="plan">Plan</button>
+                                <button type="button" class="drone-view-btn" data-view="all">Tout</button>
+                            </div>
+                            <div class="drone-align-panel-pills">
+                                <span id="plan-pt1-badge" class="drone-pt-badge pt1 pending">P1</span>
+                                <span id="plan-pt2-badge" class="drone-pt-badge pt2 pending">P2</span>
+                            </div>
+                            <div class="drone-align-zoom-controls">
+                                <button type="button" id="plan-panel-zoom-out" title="Zoom arrière">−</button>
+                                <button type="button" id="plan-panel-zoom-fit" title="Ajuster à la vue">↺</button>
+                                <button type="button" id="plan-panel-zoom-in" title="Zoom avant">+</button>
+                            </div>
+                        </div>
+                        <div class="drone-align-viewport" id="drone-align-plan-viewport">
+                            <canvas id="drone-align-plan-canvas"></canvas>
+                        </div>
+                    </section>
+                </div>
+            </main>
+            <footer class="drone-align-footer">
+                <div class="drone-align-tip">
+                    <span id="drone-align-summary">💡 Mesurez un même <strong>écartement au sol</strong> (ex. largeur de chaussée d'une ligne blanche à l'autre) sur les deux vues. Les points n'ont pas besoin d'être au même endroit le long de la route.</span>
+                </div>
+                <div class="drone-align-actions">
+                    <button type="button" id="drone-align-reset-btn" class="drone-align-btn secondary">↺ Effacer les points</button>
+                    <button type="button" id="drone-align-cancel-btn" class="drone-align-btn secondary">Annuler</button>
+                    <button type="button" id="drone-align-apply-btn" class="drone-align-btn primary" disabled>✓ Appliquer l'échelle</button>
+                </div>
+            </footer>
+        </div>
+    </div>
+
+    <!-- Fenêtre modale de projection d'un véhicule depuis la vue drone (correction de parallaxe) -->
+    <div id="drone-vehicle-modal" class="modal drone-align-modal" style="display: none;">
+        <div class="modal-content drone-align-content drone-vehicle-content">
+            <header class="modal-header drone-align-header">
+                <div class="drone-align-title-wrap">
+                    <h2>🚗⬇️ Projeter un véhicule depuis la vue drone (correction parallaxe)</h2>
+                    <span id="drone-veh-step-banner" class="drone-align-step-banner"></span>
+                </div>
+                <span class="close-button" id="close-drone-vehicle-modal" title="Fermer (Échap)">×</span>
+            </header>
+            <main class="drone-vehicle-body">
+                <section class="drone-align-panel drone-vehicle-canvas-panel">
+                    <div class="drone-align-panel-bar">
+                        <span class="drone-align-panel-title">Vue drone calée</span>
+                        <div class="drone-align-panel-pills">
+                            <span id="dv-pt1-badge" class="drone-pt-badge pt1 pending">1. Arrière</span>
+                            <span id="dv-pt2-badge" class="drone-pt-badge pt2 pending">2. Avant</span>
+                            <span id="dv-pt3-badge" class="drone-pt-badge pt3 pending">3. Flanc</span>
+                        </div>
+                        <div class="drone-align-zoom-controls">
+                            <button type="button" id="dv-zoom-out" title="Zoom arrière">−</button>
+                            <button type="button" id="dv-zoom-fit" title="Ajuster à la vue">↺</button>
+                            <button type="button" id="dv-zoom-in" title="Zoom avant">+</button>
+                        </div>
+                    </div>
+                    <div class="drone-align-viewport" id="drone-veh-viewport">
+                        <canvas id="drone-veh-canvas"></canvas>
+                    </div>
+                </section>
+                <aside class="drone-vehicle-sidebar">
+                    <div class="dv-card">
+                        <div class="dv-card-title">
+                            <span>Paramètres de parallaxe</span>
+                            <span id="dv-exif-badge" class="dv-exif-badge" style="display: none;">EXIF</span>
+                        </div>
+                        <div class="dv-field">
+                            <label for="dv-altitude-input">Altitude du drone <strong>H</strong></label>
+                            <div class="dv-input-row">
+                                <input type="number" id="dv-altitude-input" value="15" min="3" max="200" step="0.5">
+                                <span>m</span>
+                            </div>
+                        </div>
+                        <div class="dv-field">
+                            <label for="dv-height-input">Hauteur carrosserie <strong>h</strong></label>
+                            <div class="dv-input-row">
+                                <input type="number" id="dv-height-input" value="1.45" min="0.2" max="5" step="0.05">
+                                <span>m</span>
+                            </div>
+                            <div class="dv-presets">
+                                <button type="button" class="dv-preset-btn active" data-h="1.45">Voiture 1,45m</button>
+                                <button type="button" class="dv-preset-btn" data-h="1.75">SUV 1,75m</button>
+                                <button type="button" class="dv-preset-btn" data-h="2.5">Utilitaire 2,5m</button>
+                                <button type="button" class="dv-preset-btn" data-h="1.1">Moto 1,1m</button>
+                            </div>
+                        </div>
+                        <div class="dv-field dv-calibrate-h-box">
+                            <label for="dv-known-length-input">Altitude inconnue ? Déduire H depuis la longueur réelle :</label>
+                            <div class="dv-input-row">
+                                <input type="number" id="dv-known-length-input" placeholder="ex: 4.7" min="1" max="25" step="0.05">
+                                <span>m</span>
+                                <button type="button" id="dv-deduce-h-btn" class="dv-mini-btn" disabled>Calculer H</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="dv-card dv-metrics-card">
+                        <div class="dv-card-title">Résultat de la projection</div>
+                        <div id="dv-metrics-content" class="dv-metrics-grid">
+                            <div class="dv-metric-empty">Cliquez 3 points sur un véhicule (Arrière → Avant → Flanc) pour voir sa projection au sol.</div>
+                        </div>
+                    </div>
+
+                    <div class="dv-card">
+                        <div class="dv-card-title">Apparence du véhicule</div>
+                        <div class="dv-inline-fields">
+                            <div class="dv-field">
+                                <label for="dv-letter-input">Lettre</label>
+                                <input type="text" id="dv-letter-input" value="A" maxlength="3" style="text-transform: uppercase;">
+                            </div>
+                            <div class="dv-field">
+                                <label for="dv-color-input">Couleur</label>
+                                <input type="color" id="dv-color-input" value="#000000">
+                            </div>
+                            <div class="dv-field">
+                                <label for="dv-thickness-input">Trait</label>
+                                <select id="dv-thickness-input">
+                                    <option value="1">1</option>
+                                    <option value="2" selected>2</option>
+                                    <option value="4">4</option>
+                                </select>
+                            </div>
+                        </div>
+                        <label class="dv-checkbox-row">
+                            <input type="checkbox" id="dv-dashed-input">
+                            <span>Contour en pointillés</span>
+                        </label>
+                    </div>
+
+                    <div id="dv-toast" class="dv-toast" style="display: none;"></div>
+                </aside>
+            </main>
+            <footer class="drone-align-footer">
+                <div class="drone-align-tip">
+                    <span>🟠 Pointillé orange = silhouette apparente sur la photo • 🟢 Vert = <strong>silhouette redimensionnée (1 − h/H)</strong>, centrée sur vos 3 points.</span>
+                </div>
+                <div class="drone-align-actions">
+                    <button type="button" id="dv-reset-btn" class="drone-align-btn secondary">↺ Effacer les points</button>
+                    <button type="button" id="dv-close-btn" class="drone-align-btn secondary">Fermer</button>
+                    <button type="button" id="dv-place-btn" class="drone-align-btn primary" disabled>✓ Placer sur le plan</button>
+                </div>
+            </footer>
+        </div>
+    </div>
+
     <!-- Fenêtre modale pour le disclaimer -->
     <div id="disclaimer-modal" class="modal" style="display: flex; z-index: 20000;">
         <div class="modal-content" style="max-width: 600px; height: auto; text-align: center; border: 2px solid #ff4444;">
@@ -753,19 +936,19 @@
     
     <!-- 2. Ensuite les modules dans l'ordre de dépendance -->
     <script src="modules/state.js?v=20261201-1"></script>
-    <script src="modules/layers.js?v=20261128-2"></script>
+    <script src="modules/layers.js?v=20261202-2"></script>
     <script src="modules/shape-selection.js?v=20261130-2"></script>
-    <script src="modules/canvas.js?v=20261201-1"></script>
-    <script src="modules/tools.js?v=20261201-2"></script>
+    <script src="modules/canvas.js?v=20261202-1"></script>
+    <script src="modules/tools.js?v=20261202-3"></script>
     <script src="modules/project.js?v=20260916-3"></script>
-    <script src="modules/ui.js?v=20261201-2"></script>
+    <script src="modules/ui.js?v=20261202-3"></script>
     <script src="modules/export.js?v=20261129-4"></script>
     <script src="modules/walonmap.js?v=20261202-1"></script>
-    <script src="modules/events.js?v=20261201-1"></script>
+    <script src="modules/events.js?v=20261202-5"></script>
 	<script src="modules/projections.js?v=20260916-3"></script>
     <script src="modules/layer-transform.js?v=20260916-3"></script>
     <!-- 2bis. Mode guidé (primo-utilisateurs) -->
-    <script src="modules/guide.js?v=20261201-5"></script>
+    <script src="modules/guide.js?v=20261202-1"></script>
     <!-- 3. Enfin l'initialisation -->
     <script src="app.js?v=20261130-2"></script>
 </body>

@@ -688,6 +688,14 @@
                     if (droneLoader) droneLoader.click();
                 });
             }
+
+            // Bouton Projection d'un véhicule depuis la vue drone (correction de parallaxe)
+            const btnProjectDroneVehicle = document.getElementById('btn-project-drone-vehicle');
+            if (btnProjectDroneVehicle) {
+                btnProjectDroneVehicle.addEventListener('click', () => {
+                    this.openDroneVehicleProjectionModal();
+                });
+            }
         }
 
         setupFileEvents() {
@@ -1666,51 +1674,1432 @@ handleLoadingStateChange(isLoading) {
             e.target.value = '';
         }
 
+        extractDroneMetadataFromFile(file) {
+            return new Promise((resolve) => {
+                if (!file || typeof file.slice !== 'function') {
+                    resolve(null);
+                    return;
+                }
+                const headerBlob = file.slice(0, Math.min(file.size || 0, 262144));
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                    try {
+                        const bytes = new Uint8Array(ev.target.result);
+                        let text = '';
+                        for (let i = 0; i < bytes.length; i++) {
+                            const b = bytes[i];
+                            text += (b >= 32 && b <= 126) ? String.fromCharCode(b) : ' ';
+                        }
+                        const relMatch =
+                            text.match(/RelativeAltitude\s*=\s*"([+-]?\d+(?:\.\d+)?)"/i) ||
+                            text.match(/<[^>]*RelativeAltitude[^>]*>\s*([+-]?\d+(?:\.\d+)?)\s*</i) ||
+                            text.match(/AboveGroundAltitude\s*=\s*"([+-]?\d+(?:\.\d+)?)"/i);
+                        const pitchMatch =
+                            text.match(/GimbalPitchDegree\s*=\s*"([+-]?\d+(?:\.\d+)?)"/i) ||
+                            text.match(/<[^>]*GimbalPitchDegree[^>]*>\s*([+-]?\d+(?:\.\d+)?)\s*</i);
+
+                        const relativeAltitude = relMatch ? Math.abs(parseFloat(relMatch[1])) : null;
+                        const gimbalPitch = pitchMatch ? parseFloat(pitchMatch[1]) : null;
+
+                        if (relativeAltitude !== null && !isNaN(relativeAltitude) && relativeAltitude > 0.5) {
+                            console.log(`🚁 [EXIF] Métadonnées drone détectées : RelativeAltitude=${relativeAltitude}m, GimbalPitch=${gimbalPitch}°`);
+                            resolve({ relativeAltitude, gimbalPitch });
+                            return;
+                        }
+                    } catch (err) {
+                        console.warn('⚠️ [EXIF] Lecture métadonnées drone ignorée:', err);
+                    }
+                    resolve(null);
+                };
+                reader.onerror = () => resolve(null);
+                reader.readAsArrayBuffer(headerBlob);
+            });
+        }
+
         handleDroneFileLoad(e) {
             const file = e.target.files[0];
             if (!file) return;
+            const metaPromise = this.extractDroneMetadataFromFile(file);
             const reader = new FileReader();
-            reader.onload = (event) => this.processDroneImage(event.target.result);
+            reader.onload = (event) => {
+                metaPromise.then((droneMeta) => {
+                    this.processDroneImage(event.target.result, droneMeta);
+                });
+            };
             reader.readAsDataURL(file);
             e.target.value = '';
         }
 
-        processDroneImage(dataUrl) {
+        processDroneImage(dataUrl, droneMeta = null) {
             const img = new Image();
             img.onload = () => {
-                // Créer le calque drone comme un calque supplémentaire
-                // Calcul de l'échelle initiale pour qu'il ne soit pas trop grand/petit par rapport à la vue actuelle
-                
-                // On l'ajoute comme un calque supplémentaire (pas base)
-                // On utilise une échelle arbitraire temporaire, elle sera corrigée par la calibration
-                this.layerManager.createLayer("Vue drone", img, {
-                    insertBelowDrawing: true,
-                    opacity: 0.7 // Semi-transparent par défaut pour faciliter l'alignement
-                });
-
-                // Mettre à jour les z-index pour s'assurer que le drone est au-dessus du plan rogné
-                this.layerManager.updateZIndexes();
-
-                // Configurer pour le contraste élevé
-                this.setHighContrastDefaults();
-
-                // Marquer comme import de drone pour la logique de calibration
-                this.state.isDroneImport = true;
-
-                // ✅ FIX : Activer explicitement le bouton scale pour la calibration drone
-                const btnScale = document.getElementById('btn-scale');
-                if (btnScale) {
-                    btnScale.disabled = false;
-                    console.log('✅ Bouton scale activé pour calibration drone');
-                }
-
-                // Alerte spécifique pour le drone
-                alert("🚁 Vue Drone importée.\n\nVEUILLEZ CALIBRER L'IMAGE :\nTracez une ligne sur une distance connue sur la photo du drone (ex: entre deux marquages) pour ajuster son échelle à celle du plan.");
-
-                // Forcer le mode calibration manuelle directement
-                this.toolsManager.setMode('scale');
+                this.openDroneAlignModal(img, droneMeta);
+            };
+            img.onerror = () => {
+                alert("Impossible de charger l'image drone sélectionnée.");
             };
             img.src = dataUrl;
+        }
+
+        // Calcule la mise à l'échelle exacte de la vue drone à partir de l'écartement
+        // entre 2 points au sol (ex. largeur de chaussée d'une ligne blanche à l'autre) :
+        // seul le rapport des distances distP / distD est fiable ; on ne déduit donc pas
+        // la rotation des points (angle = 0°) et on centre la vue drone sur le milieu de
+        // l'écartement mesuré sur le plan pour un ajustement manuel immédiat.
+        computeTwoPointDroneTransform(d1, d2, p1, p2, imgW, imgH) {
+            const dxD = d2.x - d1.x;
+            const dyD = d2.y - d1.y;
+            const dxP = p2.x - p1.x;
+            const dyP = p2.y - p1.y;
+
+            const distD = Math.hypot(dxD, dyD);
+            const distP = Math.hypot(dxP, dyP);
+
+            if (distD < 10 || distP < 10) {
+                return null;
+            }
+
+            const scale = distP / distD;
+            const theta = 0;
+            const angleDeg = 0;
+
+            const width = imgW * scale;
+            const height = imgH * scale;
+
+            // Centrer l'image drone redimensionnée sur le milieu de l'écartement mesuré sur le plan
+            const midP = {
+                x: (p1.x + p2.x) / 2,
+                y: (p1.y + p2.y) / 2
+            };
+            const x = midP.x - width / 2;
+            const y = midP.y - height / 2;
+
+            return {
+                scale,
+                theta,
+                angleDeg,
+                x,
+                y,
+                width,
+                height,
+                distD,
+                distP
+            };
+        }
+
+        // Construit le canvas composite du plan de référence dans le repère exact de #zoom-wrapper
+        buildDronePlanReferenceCanvas(viewMode = 'ortho') {
+            const drawingLayer = this.state.layers.find(l => l.name === this.state.DRAWING_LAYER_NAME);
+            const croppedLayer = this.state.layers.find(l => l.name && (l.name === 'Plan rogné' || l.name.indexOf('rogn') !== -1));
+            const fondLayer = this.state.layers.find(l => l.name === 'Fond' || l.name === 'Image de fond');
+            const refLayer = drawingLayer || croppedLayer || fondLayer || this.state.layers[0];
+
+            const refW = refLayer ? Math.max(1, Math.round(refLayer.fabricCanvas.width)) : 1047;
+            const refH = refLayer ? Math.max(1, Math.round(refLayer.fabricCanvas.height)) : 435;
+
+            const offscreen = document.createElement('canvas');
+            offscreen.width = refW;
+            offscreen.height = refH;
+            const ctx = offscreen.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, refW, refH);
+
+            const isOrthoLayer = (l) => l.name && (l.name.toLowerCase().includes('ciel') || l.name.toLowerCase().includes('ortho'));
+            const isDroneLayer = (l) => l.name && l.name.toLowerCase().includes('drone');
+            const isDrawingLayer = (l) => l.name === this.state.DRAWING_LAYER_NAME;
+
+            const ordered = [...this.state.layers].reverse();
+            let layersToDraw = [];
+
+            if (viewMode === 'ortho') {
+                layersToDraw = ordered.filter(l => isOrthoLayer(l));
+                if (layersToDraw.length === 0) {
+                    layersToDraw = ordered.filter(l => !isDroneLayer(l) && !isDrawingLayer(l) && l.visible);
+                }
+            } else if (viewMode === 'plan') {
+                layersToDraw = ordered.filter(l => !isOrthoLayer(l) && !isDroneLayer(l) && !isDrawingLayer(l));
+                if (layersToDraw.length === 0) {
+                    layersToDraw = ordered.filter(l => !isDroneLayer(l) && l.visible);
+                }
+            } else {
+                layersToDraw = ordered.filter(l => !isDroneLayer(l) && l.visible);
+            }
+
+            if (layersToDraw.length === 0) {
+                layersToDraw = ordered.filter(l => !isDroneLayer(l));
+            }
+
+            for (const layer of layersToDraw) {
+                const fc = layer.fabricCanvas;
+                if (!fc || !fc.lowerCanvasEl) continue;
+                fc.renderAll();
+                const srcEl = fc.lowerCanvasEl;
+                const w = fc.width;
+                const h = fc.height;
+                if (!w || !h || !srcEl.width || !srcEl.height) continue;
+
+                ctx.save();
+                ctx.globalAlpha = (viewMode === 'ortho' && isOrthoLayer(layer)) ? 1.0 : (typeof layer.opacity === 'number' ? layer.opacity : 1.0);
+                const cx = (layer.x || 0) + w / 2;
+                const cy = (layer.y || 0) + h / 2;
+                ctx.translate(cx, cy);
+                ctx.rotate(((layer.angle || 0) * Math.PI) / 180);
+                ctx.translate(-cx, -cy);
+                ctx.drawImage(srcEl, 0, 0, srcEl.width, srcEl.height, layer.x || 0, layer.y || 0, w, h);
+                ctx.restore();
+            }
+
+            return offscreen;
+        }
+
+        openDroneAlignModal(droneImg, droneMeta = null) {
+            const modal = document.getElementById('drone-align-modal');
+            if (!modal) {
+                console.error('❌ Modale #drone-align-modal introuvable');
+                return;
+            }
+
+            // Fermer une éventuelle session précédente proprement
+            if (typeof this._cleanupDroneAlignModal === 'function') {
+                this._cleanupDroneAlignModal();
+            }
+
+            const droneViewport = document.getElementById('drone-align-drone-viewport');
+            const droneCanvas = document.getElementById('drone-align-drone-canvas');
+            const planViewport = document.getElementById('drone-align-plan-viewport');
+            const planCanvas = document.getElementById('drone-align-plan-canvas');
+            const stepBanner = document.getElementById('drone-align-step-banner');
+            const summaryEl = document.getElementById('drone-align-summary');
+            const applyBtn = document.getElementById('drone-align-apply-btn');
+            const resetBtn = document.getElementById('drone-align-reset-btn');
+            const cancelBtn = document.getElementById('drone-align-cancel-btn');
+            const closeBtn = document.getElementById('close-drone-align-modal');
+            const viewSwitch = document.getElementById('drone-align-view-switch');
+            const dronePt1Badge = document.getElementById('drone-pt1-badge');
+            const dronePt2Badge = document.getElementById('drone-pt2-badge');
+            const planPt1Badge = document.getElementById('plan-pt1-badge');
+            const planPt2Badge = document.getElementById('plan-pt2-badge');
+            const dronePanelEl = modal.querySelector('.drone-align-panel[data-side="drone"]');
+            const planPanelEl = modal.querySelector('.drone-align-panel[data-side="plan"]');
+
+            const hasOrtho = this.state.layers.some(l => l.name && (l.name.toLowerCase().includes('ciel') || l.name.toLowerCase().includes('ortho')));
+            const hasPlanBase = this.state.layers.some(l => l.name && !l.name.toLowerCase().includes('ciel') && !l.name.toLowerCase().includes('ortho') && !l.name.toLowerCase().includes('drone') && l.name !== this.state.DRAWING_LAYER_NAME);
+            let currentViewMode = hasOrtho ? 'ortho' : 'all';
+
+            if (viewSwitch) {
+                viewSwitch.style.display = (hasOrtho && hasPlanBase) ? 'inline-flex' : 'none';
+                viewSwitch.querySelectorAll('.drone-view-btn').forEach(btn => {
+                    btn.classList.toggle('active', btn.dataset.view === currentViewMode);
+                });
+            }
+
+            let planRefCanvas = this.buildDronePlanReferenceCanvas(currentViewMode);
+
+            const alignState = {
+                drone: [null, null],
+                plan: [null, null]
+            };
+
+            const cleanups = [];
+            const addListener = (target, type, fn, opts) => {
+                if (!target) return;
+                target.addEventListener(type, fn, opts);
+                cleanups.push(() => target.removeEventListener(type, fn, opts));
+            };
+
+            const createInteractivePanel = (side, viewport, canvas, getSource) => {
+                const view = { scale: 1, tx: 0, ty: 0, fitScale: 1 };
+                let dragMode = null; // 'pan' | 'point'
+                let draggedPointIdx = -1;
+                let downClient = null;
+                let startTx = 0;
+                let startTy = 0;
+                let moved = false;
+
+                const screenToImage = (sx, sy) => ({
+                    x: (sx - view.tx) / view.scale,
+                    y: (sy - view.ty) / view.scale
+                });
+
+                const imageToScreen = (ix, iy) => ({
+                    x: ix * view.scale + view.tx,
+                    y: iy * view.scale + view.ty
+                });
+
+                const getViewportCoords = (e) => {
+                    const rect = viewport.getBoundingClientRect();
+                    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+                };
+
+                const hitTestPoint = (sx, sy) => {
+                    const pts = alignState[side];
+                    let bestIdx = -1;
+                    let bestDist = 16;
+                    for (let i = 0; i < 2; i++) {
+                        if (!pts[i]) continue;
+                        const sp = imageToScreen(pts[i].x, pts[i].y);
+                        const d = Math.hypot(sx - sp.x, sy - sp.y);
+                        if (d < bestDist) {
+                            bestDist = d;
+                            bestIdx = i;
+                        }
+                    }
+                    return bestIdx;
+                };
+
+                const fit = () => {
+                    const src = getSource();
+                    const vw = viewport.clientWidth || 400;
+                    const vh = viewport.clientHeight || 300;
+                    const sw = src.naturalWidth || src.width || 1;
+                    const sh = src.naturalHeight || src.height || 1;
+                    const s = Math.min((vw - 24) / sw, (vh - 24) / sh);
+                    view.fitScale = Math.max(0.02, s);
+                    view.scale = view.fitScale;
+                    view.tx = (vw - sw * view.scale) / 2;
+                    view.ty = (vh - sh * view.scale) / 2;
+                    render();
+                };
+
+                const zoomAt = (factor, cx, cy) => {
+                    const minS = Math.max(0.02, view.fitScale * 0.4);
+                    const maxS = Math.max(12, view.fitScale * 25);
+                    const nextS = Math.max(minS, Math.min(maxS, view.scale * factor));
+                    const ratio = nextS / view.scale;
+                    view.tx = cx - (cx - view.tx) * ratio;
+                    view.ty = cy - (cy - view.ty) * ratio;
+                    view.scale = nextS;
+                    render();
+                };
+
+                const render = () => {
+                    const src = getSource();
+                    const vw = viewport.clientWidth;
+                    const vh = viewport.clientHeight;
+                    if (!vw || !vh) return;
+                    const dpr = window.devicePixelRatio || 1;
+                    const bw = Math.round(vw * dpr);
+                    const bh = Math.round(vh * dpr);
+                    if (canvas.width !== bw || canvas.height !== bh) {
+                        canvas.width = bw;
+                        canvas.height = bh;
+                    }
+                    const ctx = canvas.getContext('2d');
+                    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                    ctx.clearRect(0, 0, vw, vh);
+
+                    const sw = src.naturalWidth || src.width;
+                    const sh = src.naturalHeight || src.height;
+                    ctx.imageSmoothingEnabled = view.scale < 3;
+                    ctx.imageSmoothingQuality = 'high';
+                    ctx.drawImage(src, view.tx, view.ty, sw * view.scale, sh * view.scale);
+
+                    const pts = alignState[side];
+                    if (pts[0] && pts[1]) {
+                        const s1 = imageToScreen(pts[0].x, pts[0].y);
+                        const s2 = imageToScreen(pts[1].x, pts[1].y);
+                        const sdx = s2.x - s1.x;
+                        const sdy = s2.y - s1.y;
+                        const slen = Math.hypot(sdx, sdy);
+
+                        ctx.save();
+                        // Barres perpendiculaires aux 2 extrémités (aide visuelle pour rester d'équerre sur une chaussée/ligne)
+                        if (slen > 4) {
+                            const px = (-sdy / slen) * 28;
+                            const py = (sdx / slen) * 28;
+                            ctx.beginPath();
+                            ctx.moveTo(s1.x - px, s1.y - py); ctx.lineTo(s1.x + px, s1.y + py);
+                            ctx.moveTo(s2.x - px, s2.y - py); ctx.lineTo(s2.x + px, s2.y + py);
+                            ctx.lineWidth = 3;
+                            ctx.strokeStyle = 'rgba(0, 0, 0, 0.65)';
+                            ctx.stroke();
+                            ctx.lineWidth = 1.5;
+                            ctx.strokeStyle = 'rgba(254, 240, 138, 0.9)';
+                            ctx.stroke();
+                        }
+
+                        ctx.beginPath();
+                        ctx.moveTo(s1.x, s1.y);
+                        ctx.lineTo(s2.x, s2.y);
+                        ctx.lineWidth = 3;
+                        ctx.strokeStyle = 'rgba(0, 0, 0, 0.7)';
+                        ctx.setLineDash([7, 5]);
+                        ctx.stroke();
+                        ctx.lineWidth = 1.6;
+                        ctx.strokeStyle = '#fef08a';
+                        ctx.stroke();
+                        ctx.restore();
+                    }
+
+                    const colors = ['#ef4444', '#3b82f6'];
+                    const labels = ['P1', 'P2'];
+                    for (let i = 0; i < 2; i++) {
+                        if (!pts[i]) continue;
+                        const sp = imageToScreen(pts[i].x, pts[i].y);
+                        const col = colors[i];
+
+                        ctx.save();
+                        // Croix fine centrée sur le pixel exact
+                        ctx.strokeStyle = '#ffffff';
+                        ctx.lineWidth = 3;
+                        ctx.beginPath();
+                        ctx.moveTo(sp.x - 14, sp.y); ctx.lineTo(sp.x - 3, sp.y);
+                        ctx.moveTo(sp.x + 3, sp.y); ctx.lineTo(sp.x + 14, sp.y);
+                        ctx.moveTo(sp.x, sp.y - 14); ctx.lineTo(sp.x, sp.y - 3);
+                        ctx.moveTo(sp.x, sp.y + 3); ctx.lineTo(sp.x, sp.y + 14);
+                        ctx.stroke();
+
+                        ctx.strokeStyle = col;
+                        ctx.lineWidth = 1.6;
+                        ctx.beginPath();
+                        ctx.moveTo(sp.x - 14, sp.y); ctx.lineTo(sp.x - 3, sp.y);
+                        ctx.moveTo(sp.x + 3, sp.y); ctx.lineTo(sp.x + 14, sp.y);
+                        ctx.moveTo(sp.x, sp.y - 14); ctx.lineTo(sp.x, sp.y - 3);
+                        ctx.moveTo(sp.x, sp.y + 3); ctx.lineTo(sp.x, sp.y + 14);
+                        ctx.stroke();
+
+                        // Cercle extérieur
+                        ctx.beginPath();
+                        ctx.arc(sp.x, sp.y, 9, 0, Math.PI * 2);
+                        ctx.strokeStyle = '#ffffff';
+                        ctx.lineWidth = 3;
+                        ctx.stroke();
+                        ctx.strokeStyle = col;
+                        ctx.lineWidth = 1.8;
+                        ctx.stroke();
+
+                        // Étiquette P1 / P2 décalée pour ne pas masquer le repère
+                        const lx = sp.x + 12;
+                        const ly = sp.y - 18;
+                        ctx.font = 'bold 11px sans-serif';
+                        const tw = ctx.measureText(labels[i]).width + 10;
+                        ctx.fillStyle = col;
+                        ctx.beginPath();
+                        ctx.roundRect ? ctx.roundRect(lx, ly - 10, tw, 17, 4) : ctx.rect(lx, ly - 10, tw, 17);
+                        ctx.fill();
+                        ctx.strokeStyle = '#ffffff';
+                        ctx.lineWidth = 1.2;
+                        ctx.stroke();
+                        ctx.fillStyle = '#ffffff';
+                        ctx.textBaseline = 'middle';
+                        ctx.fillText(labels[i], lx + 5, ly - 1);
+                        ctx.restore();
+                    }
+                };
+
+                addListener(viewport, 'mousedown', (e) => {
+                    if (e.button !== 0 && e.button !== 1) return;
+                    e.preventDefault();
+                    const pt = getViewportCoords(e);
+                    downClient = { x: e.clientX, y: e.clientY };
+                    moved = false;
+
+                    if (e.button === 0) {
+                        const hit = hitTestPoint(pt.x, pt.y);
+                        if (hit !== -1) {
+                            dragMode = 'point';
+                            draggedPointIdx = hit;
+                            viewport.classList.add('is-panning');
+                            return;
+                        }
+                    }
+
+                    dragMode = 'pan';
+                    startTx = view.tx;
+                    startTy = view.ty;
+                });
+
+                addListener(window, 'mousemove', (e) => {
+                    if (!dragMode) {
+                        if (e.target === canvas || e.target === viewport) {
+                            const pt = getViewportCoords(e);
+                            viewport.classList.toggle('is-over-point', hitTestPoint(pt.x, pt.y) !== -1);
+                        }
+                        return;
+                    }
+
+                    const dx = e.clientX - downClient.x;
+                    const dy = e.clientY - downClient.y;
+                    if (!moved && Math.hypot(dx, dy) >= 5) {
+                        moved = true;
+                        viewport.classList.add('is-panning');
+                    }
+
+                    if (dragMode === 'point' && draggedPointIdx !== -1) {
+                        const pt = getViewportCoords(e);
+                        const imgPt = screenToImage(pt.x, pt.y);
+                        const src = getSource();
+                        const sw = src.naturalWidth || src.width;
+                        const sh = src.naturalHeight || src.height;
+                        alignState[side][draggedPointIdx] = {
+                            x: Math.max(0, Math.min(sw, imgPt.x)),
+                            y: Math.max(0, Math.min(sh, imgPt.y))
+                        };
+                        render();
+                        updateUI();
+                    } else if (dragMode === 'pan' && moved) {
+                        view.tx = startTx + dx;
+                        view.ty = startTy + dy;
+                        render();
+                    }
+                });
+
+                addListener(window, 'mouseup', (e) => {
+                    if (!dragMode) return;
+                    const wasPan = dragMode === 'pan';
+                    const wasMoved = moved;
+                    dragMode = null;
+                    draggedPointIdx = -1;
+                    viewport.classList.remove('is-panning');
+
+                    if (wasPan && !wasMoved && e.button === 0) {
+                        const pt = getViewportCoords(e);
+                        const imgPt = screenToImage(pt.x, pt.y);
+                        const src = getSource();
+                        const sw = src.naturalWidth || src.width;
+                        const sh = src.naturalHeight || src.height;
+                        if (imgPt.x >= 0 && imgPt.x <= sw && imgPt.y >= 0 && imgPt.y <= sh) {
+                            const pts = alignState[side];
+                            if (!pts[0]) {
+                                pts[0] = imgPt;
+                            } else if (!pts[1]) {
+                                pts[1] = imgPt;
+                            }
+                            render();
+                            updateUI();
+                        }
+                    }
+                });
+
+                addListener(viewport, 'wheel', (e) => {
+                    e.preventDefault();
+                    const pt = getViewportCoords(e);
+                    const factor = e.deltaY < 0 ? 1.22 : (1 / 1.22);
+                    zoomAt(factor, pt.x, pt.y);
+                }, { passive: false });
+
+                addListener(viewport, 'dblclick', (e) => {
+                    e.preventDefault();
+                    fit();
+                });
+
+                return { fit, zoomAt, render, getViewportCenter: () => ({ x: (viewport.clientWidth || 400) / 2, y: (viewport.clientHeight || 300) / 2 }) };
+            };
+
+            const dronePanel = createInteractivePanel('drone', droneViewport, droneCanvas, () => droneImg);
+            const planPanel = createInteractivePanel('plan', planViewport, planCanvas, () => planRefCanvas);
+
+            const updateUI = () => {
+                const [d1, d2] = alignState.drone;
+                const [p1, p2] = alignState.plan;
+
+                dronePt1Badge.classList.toggle('pending', !d1);
+                dronePt2Badge.classList.toggle('pending', !d2);
+                planPt1Badge.classList.toggle('pending', !p1);
+                planPt2Badge.classList.toggle('pending', !p2);
+
+                const droneDone = !!(d1 && d2);
+                const planDone = !!(p1 && p2);
+                const allDone = droneDone && planDone;
+
+                dronePanelEl.classList.toggle('needs-point', !droneDone);
+                planPanelEl.classList.toggle('needs-point', droneDone && !planDone);
+
+                let bannerText = '';
+                if (!droneDone) {
+                    bannerText = !d1
+                        ? 'Étape 1/2 : Cliquez le 1er bord au sol sur la vue drone (ex. ligne blanche / bord de chaussée)'
+                        : 'Étape 1/2 : Cliquez le bord opposé (d’équerre) sur la vue drone';
+                } else if (!planDone) {
+                    bannerText = !p1
+                        ? 'Étape 2/2 : Cliquez le 1er bord correspondant sur le plan de référence'
+                        : 'Étape 2/2 : Cliquez le bord opposé (même écartement, d’équerre) sur le plan';
+                } else {
+                    bannerText = '✓ Écartements mesurés — appliquez l’échelle puis positionnez/orientez la vue drone';
+                }
+                stepBanner.textContent = bannerText;
+                stepBanner.classList.toggle('ready', allDone);
+
+                let transform = null;
+                if (allDone) {
+                    transform = this.computeTwoPointDroneTransform(d1, d2, p1, p2, droneImg.naturalWidth || droneImg.width, droneImg.naturalHeight || droneImg.height);
+                }
+
+                applyBtn.disabled = !transform;
+
+                if (allDone && !transform) {
+                    summaryEl.innerHTML = '⚠️ Les deux points sont trop proches l’un de l’autre. Choisissez un écartement plus grand.';
+                } else if (transform) {
+                    const pxPerM = (this.state.scaleInfo && this.state.scaleInfo.ratio > 0) ? (this.state.scaleInfo.ratio * 100) : 0;
+                    const distMetersStr = pxPerM > 0
+                        ? `<strong>${(transform.distP / pxPerM).toFixed(2).replace('.', ',')} m</strong>`
+                        : `${Math.round(transform.distP)} px`;
+                    summaryEl.innerHTML = `✅ Écartement mesuré sur le plan : ${distMetersStr} • Seule l’<strong>échelle</strong> est calculée (les repères perpendiculaires aident à rester d’équerre) — vous pourrez déplacer et pivoter la vue drone ensuite.`;
+                } else {
+                    summaryEl.innerHTML = '💡 Mesurez un même <strong>écartement au sol</strong> (ex. largeur de chaussée d’une ligne blanche à l’autre) sur les deux vues. Les points n’ont pas besoin d’être exactement au même endroit le long de la route.';
+                }
+            };
+
+            // Boutons zoom des 2 panneaux
+            addListener(document.getElementById('drone-panel-zoom-in'), 'click', () => {
+                const c = dronePanel.getViewportCenter(); dronePanel.zoomAt(1.3, c.x, c.y);
+            });
+            addListener(document.getElementById('drone-panel-zoom-out'), 'click', () => {
+                const c = dronePanel.getViewportCenter(); dronePanel.zoomAt(1 / 1.3, c.x, c.y);
+            });
+            addListener(document.getElementById('drone-panel-zoom-fit'), 'click', () => dronePanel.fit());
+
+            addListener(document.getElementById('plan-panel-zoom-in'), 'click', () => {
+                const c = planPanel.getViewportCenter(); planPanel.zoomAt(1.3, c.x, c.y);
+            });
+            addListener(document.getElementById('plan-panel-zoom-out'), 'click', () => {
+                const c = planPanel.getViewportCenter(); planPanel.zoomAt(1 / 1.3, c.x, c.y);
+            });
+            addListener(document.getElementById('plan-panel-zoom-fit'), 'click', () => planPanel.fit());
+
+            // Sélecteur de vue du plan (Vue du ciel / Plan / Tout)
+            if (viewSwitch) {
+                viewSwitch.querySelectorAll('.drone-view-btn').forEach(btn => {
+                    addListener(btn, 'click', () => {
+                        const mode = btn.dataset.view;
+                        if (!mode || mode === currentViewMode) return;
+                        currentViewMode = mode;
+                        viewSwitch.querySelectorAll('.drone-view-btn').forEach(b => {
+                            b.classList.toggle('active', b.dataset.view === currentViewMode);
+                        });
+                        planRefCanvas = this.buildDronePlanReferenceCanvas(currentViewMode);
+                        planPanel.render();
+                    });
+                });
+            }
+
+            const closeModal = () => {
+                modal.style.display = 'none';
+                if (typeof this._cleanupDroneAlignModal === 'function') {
+                    this._cleanupDroneAlignModal();
+                }
+            };
+
+            addListener(resetBtn, 'click', () => {
+                alignState.drone = [null, null];
+                alignState.plan = [null, null];
+                dronePanel.render();
+                planPanel.render();
+                updateUI();
+            });
+
+            addListener(cancelBtn, 'click', closeModal);
+            addListener(closeBtn, 'click', closeModal);
+
+            addListener(applyBtn, 'click', () => {
+                const [d1, d2] = alignState.drone;
+                const [p1, p2] = alignState.plan;
+                if (!d1 || !d2 || !p1 || !p2) return;
+                const imgW = droneImg.naturalWidth || droneImg.width;
+                const imgH = droneImg.naturalHeight || droneImg.height;
+                const transform = this.computeTwoPointDroneTransform(d1, d2, p1, p2, imgW, imgH);
+                if (!transform) {
+                    alert("Les deux points sont trop proches l'un de l'autre. Veuillez les éloigner davantage.");
+                    return;
+                }
+                closeModal();
+                this.applyDroneTwoPointAlignment(droneImg, transform, droneMeta);
+            });
+
+            addListener(window, 'keydown', (e) => {
+                if (e.key === 'Escape' && modal.style.display === 'flex') {
+                    e.preventDefault();
+                    closeModal();
+                }
+            });
+
+            addListener(window, 'resize', () => {
+                dronePanel.render();
+                planPanel.render();
+            });
+
+            // Exposer l'état de session pour les tests/diagnostics si besoin
+            this._activeDroneAlignSession = {
+                setPoints: (d1, d2, p1, p2) => {
+                    alignState.drone = [d1, d2];
+                    alignState.plan = [p1, p2];
+                    dronePanel.render();
+                    planPanel.render();
+                    updateUI();
+                },
+                apply: () => applyBtn.click(),
+                close: closeModal
+            };
+
+            this._cleanupDroneAlignModal = () => {
+                cleanups.forEach(fn => fn());
+                cleanups.length = 0;
+                this._activeDroneAlignSession = null;
+                this._cleanupDroneAlignModal = null;
+            };
+
+            // Afficher la modale puis ajuster les vues une fois le layout calculé
+            modal.style.display = 'flex';
+            updateUI();
+            requestAnimationFrame(() => {
+                dronePanel.fit();
+                planPanel.fit();
+            });
+        }
+
+        applyDroneTwoPointAlignment(droneImg, transform, droneMeta = null) {
+            const fabricImage = new fabric.Image(droneImg);
+            fabricImage.set({
+                scaleX: transform.scale,
+                scaleY: transform.scale
+            });
+
+            const droneLayer = this.layerManager.createLayer("Vue drone", fabricImage, {
+                insertBelowDrawing: true,
+                opacity: 0.7,
+                width: transform.width,
+                height: transform.height,
+                x: transform.x,
+                y: transform.y,
+                angle: transform.angleDeg,
+                backgroundImageSrc: droneImg.src
+            });
+
+            if (droneLayer) {
+                droneLayer.droneScaleCalibrated = true;
+                if (droneMeta) {
+                    droneLayer.droneMetadata = droneMeta;
+                    if (droneMeta.relativeAltitude > 0.5) {
+                        droneLayer.droneAltitudeM = droneMeta.relativeAltitude;
+                    }
+                }
+                droneLayer.fabricCanvas.calcOffset();
+                droneLayer.fabricCanvas.requestRenderAll();
+            }
+
+            this.state.isDroneImport = false;
+            this.state.pendingDroneLayerId = null;
+
+            this.layerManager.updateZIndexes();
+            this.updateScrollContentSize();
+            this.setHighContrastDefaults();
+
+            this.toolsManager.setMode('layer-move');
+            document.dispatchEvent(new CustomEvent('drone-scale-calibrated'));
+            document.dispatchEvent(new CustomEvent('update-layers-panel'));
+            document.dispatchEvent(new CustomEvent('update-ui-tools-state'));
+
+            console.log(`🚁 [DRONE 2-POINTS] Calage appliqué : scale=${transform.scale.toFixed(4)}, angle=${transform.angleDeg.toFixed(2)}°, pos=(${transform.x.toFixed(1)}, ${transform.y.toFixed(1)}), taille=${transform.width.toFixed(1)}x${transform.height.toFixed(1)}`);
+        }
+
+        // ========== PROJECTION DE VÉHICULE DEPUIS LA VUE DRONE (CORRECTION DE PARALLAXE) ==========
+
+        // Convertit un point (u, v) en pixels natifs de l'image drone en coordonnées du plan (#zoom-wrapper)
+        droneImagePxToPlanCoords(ptImg, droneLayer) {
+            const bg = droneLayer.fabricCanvas.backgroundImage;
+            const sx = (bg && bg.scaleX) || 1;
+            const sy = (bg && bg.scaleY) || sx;
+            const W = droneLayer.fabricCanvas.width;
+            const H = droneLayer.fabricCanvas.height;
+            const cx = (droneLayer.x || 0) + W / 2;
+            const cy = (droneLayer.y || 0) + H / 2;
+            const theta = ((droneLayer.angle || 0) * Math.PI) / 180;
+            const cos = Math.cos(theta);
+            const sin = Math.sin(theta);
+
+            const rx = ptImg.x * sx - W / 2;
+            const ry = ptImg.y * sy - H / 2;
+            return {
+                x: cx + (rx * cos - ry * sin),
+                y: cy + (rx * sin + ry * cos)
+            };
+        }
+
+        // Projette la silhouette d'un véhicule cliqué (Arrière, Avant, Flanc) vers le plan du sol (z = 0)
+        // par projection radiale exacte vers le nadir O : P_sol = O + (1 - h / H) * (P - O)
+        computeParallaxVehicleProjection(rearImg, frontImg, sideImg, droneLayer, altitudeM, vehicleHeightM) {
+            if (!rearImg || !frontImg || !sideImg || !droneLayer || !droneLayer.fabricCanvas) return null;
+            const bg = droneLayer.fabricCanvas.backgroundImage;
+            if (!bg) return null;
+
+            const pxPerM = (this.state.scaleInfo && this.state.scaleInfo.ratio > 0)
+                ? this.state.scaleInfo.ratio * 100
+                : 0;
+            if (pxPerM <= 0) return null;
+
+            const H = Number(altitudeM);
+            const h = Number(vehicleHeightM);
+            if (!Number.isFinite(H) || !Number.isFinite(h) || H <= 0 || h < 0 || h >= H) {
+                return null;
+            }
+
+            const k = 1 - (h / H); // Facteur de projection vers le sol (z = 0)
+
+            // Coordonnées sur le plan (pixels #zoom-wrapper)
+            const pRear = this.droneImagePxToPlanCoords(rearImg, droneLayer);
+            const pFront = this.droneImagePxToPlanCoords(frontImg, droneLayer);
+            const pSide = this.droneImagePxToPlanCoords(sideImg, droneLayer);
+
+            const dx = pFront.x - pRear.x;
+            const dy = pFront.y - pRear.y;
+            const apparentLengthPx = Math.hypot(dx, dy);
+            if (apparentLengthPx < 6) return null;
+
+            const ux = dx / apparentLengthPx;
+            const uy = dy / apparentLengthPx;
+            // Vecteur perpendiculaire (flanc droit)
+            const vx = -uy;
+            const vy = ux;
+
+            const halfWidthPx = Math.abs((pSide.x - pRear.x) * vx + (pSide.y - pRear.y) * vy);
+            const apparentWidthPx = halfWidthPx * 2;
+            if (apparentWidthPx < 4) return null;
+
+            // Centre du véhicule défini par les 3 points cliqués (pas de décalage vers le nadir)
+            const apparentCenterPlan = {
+                x: (pRear.x + pFront.x) / 2,
+                y: (pRear.y + pFront.y) / 2
+            };
+
+            const projectedCenterPlan = {
+                x: apparentCenterPlan.x,
+                y: apparentCenterPlan.y
+            };
+
+            const shiftPx = 0;
+
+            const apparentLengthM = apparentLengthPx / pxPerM;
+            const apparentWidthM = apparentWidthPx / pxPerM;
+            const projectedLengthM = apparentLengthM * k;
+            const projectedWidthM = apparentWidthM * k;
+            const angleDeg = (Math.atan2(uy, ux) * 180) / Math.PI;
+
+            // Coins apparents et projetés (centrés sur le milieu Arrière-Avant) en pixels natifs drone
+            const centerImg = {
+                x: (rearImg.x + frontImg.x) / 2,
+                y: (rearImg.y + frontImg.y) / 2
+            };
+
+            const idx = frontImg.x - rearImg.x;
+            const idy = frontImg.y - rearImg.y;
+            const iLen = Math.hypot(idx, idy) || 1;
+            const iux = idx / iLen;
+            const iuy = idy / iLen;
+            const ivx = -iuy;
+            const ivy = iux;
+            const iHalfW = Math.abs((sideImg.x - rearImg.x) * ivx + (sideImg.y - rearImg.y) * ivy);
+
+            const apparentCornersImg = [
+                { x: rearImg.x - ivx * iHalfW, y: rearImg.y - ivy * iHalfW },
+                { x: frontImg.x - ivx * iHalfW, y: frontImg.y - ivy * iHalfW },
+                { x: frontImg.x + ivx * iHalfW, y: frontImg.y + ivy * iHalfW },
+                { x: rearImg.x + ivx * iHalfW, y: rearImg.y + ivy * iHalfW }
+            ];
+
+            const projectImgPt = (pt) => ({
+                x: centerImg.x + k * (pt.x - centerImg.x),
+                y: centerImg.y + k * (pt.y - centerImg.y)
+            });
+
+            const projectedCornersImg = apparentCornersImg.map(projectImgPt);
+
+            return {
+                parallaxFactor: k,
+                altitudeM: H,
+                vehicleHeightM: h,
+                apparentLengthM,
+                apparentWidthM,
+                projectedLengthM,
+                projectedWidthM,
+                apparentCenterPlan,
+                projectedCenterPlan,
+                shiftMeters: shiftPx / pxPerM,
+                angleDeg,
+                apparentCornersImg,
+                projectedCornersImg
+            };
+        }
+
+        getNextVehicleLetter() {
+            const drawingLayer = this.state.layers.find(l => l.name === this.state.DRAWING_LAYER_NAME);
+            const used = new Set();
+            if (drawingLayer && drawingLayer.fabricCanvas) {
+                drawingLayer.fabricCanvas.getObjects().forEach(obj => {
+                    if (obj && obj.isVehicle && typeof obj.getObjects === 'function') {
+                        const txt = obj.getObjects().find(sub => sub.type === 'text' || sub.type === 'i-text');
+                        if (txt && txt.text) used.add(String(txt.text).trim().toUpperCase());
+                    }
+                });
+            }
+            const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+            for (let i = 0; i < alphabet.length; i++) {
+                if (!used.has(alphabet[i])) return alphabet[i];
+            }
+            return 'V' + (used.size + 1);
+        }
+
+        openDroneVehicleProjectionModal(explicitDroneLayer = null) {
+            const droneLayer = explicitDroneLayer
+                || (() => {
+                    const active = this.state.getActiveLayer();
+                    if (active && active.name && active.name.toLowerCase().includes('drone') && active.fabricCanvas && active.fabricCanvas.backgroundImage) {
+                        return active;
+                    }
+                    return this.state.layers.find(l =>
+                        l.name && l.name.toLowerCase().includes('drone') && l.fabricCanvas && l.fabricCanvas.backgroundImage
+                    );
+                })();
+
+            if (!droneLayer || !droneLayer.fabricCanvas || !droneLayer.fabricCanvas.backgroundImage) {
+                alert("Veuillez d'abord importer et caler une vue drone (🚁) avant d'utiliser la projection de véhicule.");
+                return;
+            }
+
+            if (!this.state.scaleInfo || !(this.state.scaleInfo.ratio > 0)) {
+                alert("L'échelle du plan n'est pas définie.");
+                return;
+            }
+
+            const modal = document.getElementById('drone-vehicle-modal');
+            if (!modal) return;
+
+            if (typeof this._cleanupDroneVehicleModal === 'function') {
+                this._cleanupDroneVehicleModal();
+            }
+
+            const bg = droneLayer.fabricCanvas.backgroundImage;
+            const droneImgEl = bg.getElement ? bg.getElement() : bg._element;
+            if (!droneImgEl) {
+                alert("Impossible d'accéder à l'image de la vue drone.");
+                return;
+            }
+
+            const viewport = document.getElementById('drone-veh-viewport');
+            const canvas = document.getElementById('drone-veh-canvas');
+            const stepBanner = document.getElementById('drone-veh-step-banner');
+            const pt1Badge = document.getElementById('dv-pt1-badge');
+            const pt2Badge = document.getElementById('dv-pt2-badge');
+            const pt3Badge = document.getElementById('dv-pt3-badge');
+            const altInput = document.getElementById('dv-altitude-input');
+            const heightInput = document.getElementById('dv-height-input');
+            const exifBadge = document.getElementById('dv-exif-badge');
+            const knownLenInput = document.getElementById('dv-known-length-input');
+            const deduceHBtn = document.getElementById('dv-deduce-h-btn');
+            const metricsEl = document.getElementById('dv-metrics-content');
+            const letterInput = document.getElementById('dv-letter-input');
+            const colorInput = document.getElementById('dv-color-input');
+            const thicknessInput = document.getElementById('dv-thickness-input');
+            const dashedInput = document.getElementById('dv-dashed-input');
+            const toastEl = document.getElementById('dv-toast');
+            const placeBtn = document.getElementById('dv-place-btn');
+            const resetBtn = document.getElementById('dv-reset-btn');
+            const closeBtn = document.getElementById('dv-close-btn');
+            const closeXBtn = document.getElementById('close-drone-vehicle-modal');
+            const presetBtns = Array.from(modal.querySelectorAll('.dv-preset-btn'));
+
+            // Initialiser altitude H depuis les métadonnées ou dernière valeur utilisée
+            const exifAlt = droneLayer.droneMetadata && droneLayer.droneMetadata.relativeAltitude;
+            const initialAlt = droneLayer.droneAltitudeM || exifAlt || 15;
+            altInput.value = Math.round(initialAlt * 10) / 10;
+            if (exifBadge) {
+                if (exifAlt > 0.5) {
+                    exifBadge.style.display = 'inline-block';
+                    exifBadge.textContent = `EXIF ${exifAlt.toFixed(1).replace('.', ',')} m`;
+                } else {
+                    exifBadge.style.display = 'none';
+                }
+            }
+            letterInput.value = this.getNextVehicleLetter();
+            knownLenInput.value = '';
+            toastEl.style.display = 'none';
+
+            const parseDec = (val) => parseFloat(String(val ?? '').trim().replace(',', '.'));
+
+            const pts = [null, null, null]; // [rear, front, side] en pixels natifs drone
+            let hoverImgPt = null;
+            let lastProjection = null;
+            let toastTimer = null;
+
+            const view = { scale: 1, tx: 0, ty: 0, fitScale: 1 };
+            let dragMode = null; // 'pan' | 'point'
+            let draggedPointIdx = -1;
+            let downClient = null;
+            let startTx = 0;
+            let startTy = 0;
+            let moved = false;
+
+            const imgW = droneImgEl.naturalWidth || droneImgEl.width || bg.width;
+            const imgH = droneImgEl.naturalHeight || droneImgEl.height || bg.height;
+
+            const cleanups = [];
+            const addListener = (target, type, fn, opts) => {
+                if (!target) return;
+                target.addEventListener(type, fn, opts);
+                cleanups.push(() => target.removeEventListener(type, fn, opts));
+            };
+
+            const screenToImage = (sx, sy) => ({
+                x: (sx - view.tx) / view.scale,
+                y: (sy - view.ty) / view.scale
+            });
+
+            const imageToScreen = (ix, iy) => ({
+                x: ix * view.scale + view.tx,
+                y: iy * view.scale + view.ty
+            });
+
+            const getViewportCoords = (e) => {
+                const rect = viewport.getBoundingClientRect();
+                return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+            };
+
+            const hitTestPoint = (sx, sy) => {
+                let bestIdx = -1;
+                let bestDist = 16;
+                for (let i = 0; i < 3; i++) {
+                    if (!pts[i]) continue;
+                    const sp = imageToScreen(pts[i].x, pts[i].y);
+                    const d = Math.hypot(sx - sp.x, sy - sp.y);
+                    if (d < bestDist) {
+                        bestDist = d;
+                        bestIdx = i;
+                    }
+                }
+                return bestIdx;
+            };
+
+            const fit = () => {
+                const vw = viewport.clientWidth || 600;
+                const vh = viewport.clientHeight || 420;
+                const s = Math.min((vw - 24) / imgW, (vh - 24) / imgH);
+                view.fitScale = Math.max(0.02, s);
+                view.scale = view.fitScale;
+                view.tx = (vw - imgW * view.scale) / 2;
+                view.ty = (vh - imgH * view.scale) / 2;
+                render();
+            };
+
+            const zoomAt = (factor, cx, cy) => {
+                const minS = Math.max(0.02, view.fitScale * 0.4);
+                const maxS = Math.max(12, view.fitScale * 25);
+                const nextS = Math.max(minS, Math.min(maxS, view.scale * factor));
+                const ratio = nextS / view.scale;
+                view.tx = cx - (cx - view.tx) * ratio;
+                view.ty = cy - (cy - view.ty) * ratio;
+                view.scale = nextS;
+                render();
+            };
+
+            const computeCurrentProjection = (allowHoverSide = false) => {
+                const rear = pts[0];
+                const front = pts[1];
+                const side = pts[2] || (allowHoverSide ? hoverImgPt : null);
+                if (!rear || !front || !side) return null;
+                const H = parseDec(altInput.value);
+                const h = parseDec(heightInput.value);
+                return this.computeParallaxVehicleProjection(rear, front, side, droneLayer, H, h);
+            };
+
+            const drawPoly = (ctx, cornersImg, strokeStyle, fillStyle, lineWidth, dash = []) => {
+                const sc = cornersImg.map(p => imageToScreen(p.x, p.y));
+                ctx.save();
+                ctx.beginPath();
+                ctx.moveTo(sc[0].x, sc[0].y);
+                for (let i = 1; i < sc.length; i++) ctx.lineTo(sc[i].x, sc[i].y);
+                ctx.closePath();
+                if (fillStyle) {
+                    ctx.fillStyle = fillStyle;
+                    ctx.fill();
+                }
+                ctx.setLineDash(dash);
+                ctx.strokeStyle = strokeStyle;
+                ctx.lineWidth = lineWidth;
+                ctx.stroke();
+                ctx.restore();
+                return sc;
+            };
+
+            const render = () => {
+                const vw = viewport.clientWidth;
+                const vh = viewport.clientHeight;
+                if (!vw || !vh) return;
+                const dpr = window.devicePixelRatio || 1;
+                const bw = Math.round(vw * dpr);
+                const bh = Math.round(vh * dpr);
+                if (canvas.width !== bw || canvas.height !== bh) {
+                    canvas.width = bw;
+                    canvas.height = bh;
+                }
+                const ctx = canvas.getContext('2d');
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                ctx.clearRect(0, 0, vw, vh);
+
+                ctx.imageSmoothingEnabled = view.scale < 3;
+                ctx.imageSmoothingQuality = 'high';
+                ctx.drawImage(droneImgEl, view.tx, view.ty, imgW * view.scale, imgH * view.scale);
+
+                // Axe arrière -> avant
+                if (pts[0] && (pts[1] || hoverImgPt)) {
+                    const s1 = imageToScreen(pts[0].x, pts[0].y);
+                    const p2 = pts[1] || hoverImgPt;
+                    const s2 = imageToScreen(p2.x, p2.y);
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.moveTo(s1.x, s1.y);
+                    ctx.lineTo(s2.x, s2.y);
+                    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+                    ctx.lineWidth = 2.5;
+                    ctx.setLineDash([6, 4]);
+                    ctx.stroke();
+                    ctx.restore();
+                }
+
+                // Aperçu silhouette apparente (orange) + projection au sol corrigée (vert)
+                const previewProj = computeCurrentProjection(true);
+                if (previewProj) {
+                    // 1. Silhouette apparente sur la photo (pointillé orange)
+                    drawPoly(ctx, previewProj.apparentCornersImg, '#fb923c', 'rgba(251, 146, 60, 0.14)', 2, [6, 4]);
+
+                    // 2. Silhouette projetée au sol (vert plein + pare-brise / avant)
+                    const sc = drawPoly(ctx, previewProj.projectedCornersImg, '#22c55e', 'rgba(34, 197, 94, 0.24)', 2.5, []);
+                    // sc[0]=arrière-G, sc[1]=avant-G, sc[2]=avant-D, sc[3]=arrière-D
+                    const wL = { x: sc[0].x + (sc[1].x - sc[0].x) * (2 / 3), y: sc[0].y + (sc[1].y - sc[0].y) * (2 / 3) };
+                    const wR = { x: sc[3].x + (sc[2].x - sc[3].x) * (2 / 3), y: sc[3].y + (sc[2].y - sc[3].y) * (2 / 3) };
+                    const nose = { x: (sc[1].x + sc[2].x) / 2, y: (sc[1].y + sc[2].y) / 2 };
+
+                    ctx.save();
+                    ctx.strokeStyle = '#4ade80';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.moveTo(wL.x, wL.y); ctx.lineTo(wR.x, wR.y);
+                    ctx.moveTo(wL.x, wL.y); ctx.lineTo(nose.x, nose.y);
+                    ctx.moveTo(wR.x, wR.y); ctx.lineTo(nose.x, nose.y);
+                    ctx.stroke();
+                    ctx.restore();
+                }
+
+                // Points cliqués (1. Arrière, 2. Avant, 3. Flanc)
+                const colors = ['#ef4444', '#3b82f6', '#f59e0b'];
+                const labels = ['1', '2', '3'];
+                for (let i = 0; i < 3; i++) {
+                    if (!pts[i]) continue;
+                    const sp = imageToScreen(pts[i].x, pts[i].y);
+                    const col = colors[i];
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.arc(sp.x, sp.y, 7, 0, Math.PI * 2);
+                    ctx.fillStyle = col;
+                    ctx.fill();
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                    ctx.fillStyle = i === 2 ? '#111827' : '#ffffff';
+                    ctx.font = 'bold 10px sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(labels[i], sp.x, sp.y + 0.5);
+                    ctx.restore();
+                }
+            };
+
+            const updateUI = () => {
+                pt1Badge.classList.toggle('pending', !pts[0]);
+                pt2Badge.classList.toggle('pending', !pts[1]);
+                pt3Badge.classList.toggle('pending', !pts[2]);
+
+                if (!pts[0]) {
+                    stepBanner.textContent = 'Étape 1/3 : Cliquez le milieu du pare-chocs ARRIÈRE du véhicule';
+                } else if (!pts[1]) {
+                    stepBanner.textContent = 'Étape 2/3 : Cliquez le milieu du pare-chocs AVANT du véhicule';
+                } else if (!pts[2]) {
+                    stepBanner.textContent = 'Étape 3/3 : Cliquez un FLANC (bord gauche ou droit) du véhicule';
+                } else {
+                    stepBanner.textContent = '✓ Véhicule prêt — ajustez H/h ou les points puis placez-le sur le plan';
+                }
+                const allSet = !!(pts[0] && pts[1] && pts[2]);
+                stepBanner.classList.toggle('ready', allSet);
+
+                lastProjection = computeCurrentProjection(false);
+                placeBtn.disabled = !lastProjection;
+
+                // Activer le bouton "Calculer H" dès que Arrière + Avant sont posés et une longueur connue est saisie
+                const hasAxis = !!(pts[0] && pts[1]);
+                const knownLen = parseDec(knownLenInput.value);
+                deduceHBtn.disabled = !(hasAxis && Number.isFinite(knownLen) && knownLen > 0.5);
+
+                const fmt = (v) => v.toFixed(2).replace('.', ',');
+
+                if (lastProjection) {
+                    const pct = ((1 - lastProjection.parallaxFactor) * 100).toFixed(1).replace('.', ',');
+                    metricsEl.innerHTML = `
+                        <div class="dv-metric-row">
+                            <span>Apparent (photo)</span>
+                            <span class="dv-metric-val-apparent">${fmt(lastProjection.apparentLengthM)} m × ${fmt(lastProjection.apparentWidthM)} m</span>
+                        </div>
+                        <div class="dv-metric-row">
+                            <span>Projeté au sol</span>
+                            <span class="dv-metric-val-projected">${fmt(lastProjection.projectedLengthM)} m × ${fmt(lastProjection.projectedWidthM)} m</span>
+                        </div>
+                        <div class="dv-metric-row">
+                            <span>Correction taille</span>
+                            <span>−${pct} %</span>
+                        </div>
+                    `;
+                } else if (allSet) {
+                    metricsEl.innerHTML = `<div class="dv-metric-empty" style="color:#fca5a5;">⚠️ Vérifiez que l'altitude H est strictement supérieure à la hauteur h du véhicule.</div>`;
+                } else {
+                    metricsEl.innerHTML = `<div class="dv-metric-empty">Cliquez 3 points sur un véhicule (Arrière → Avant → Flanc) pour voir sa projection au sol.</div>`;
+                }
+            };
+
+            const showToast = (msg) => {
+                if (toastTimer) clearTimeout(toastTimer);
+                toastEl.textContent = msg;
+                toastEl.style.display = 'block';
+                toastTimer = setTimeout(() => { toastEl.style.display = 'none'; }, 3500);
+            };
+
+            // Interactions souris sur le viewport drone
+            addListener(viewport, 'mousedown', (e) => {
+                if (e.button !== 0 && e.button !== 1) return;
+                e.preventDefault();
+                const pt = getViewportCoords(e);
+                downClient = { x: e.clientX, y: e.clientY };
+                moved = false;
+
+                if (e.button === 0) {
+                    const hit = hitTestPoint(pt.x, pt.y);
+                    if (hit !== -1) {
+                        dragMode = 'point';
+                        draggedPointIdx = hit;
+                        viewport.classList.add('is-panning');
+                        return;
+                    }
+                }
+                dragMode = 'pan';
+                startTx = view.tx;
+                startTy = view.ty;
+            });
+
+            addListener(window, 'mousemove', (e) => {
+                if (!dragMode) {
+                    if (e.target === canvas || e.target === viewport) {
+                        const pt = getViewportCoords(e);
+                        viewport.classList.toggle('is-over-point', hitTestPoint(pt.x, pt.y) !== -1);
+                        if (pts[0] && (!pts[1] || !pts[2])) {
+                            hoverImgPt = screenToImage(pt.x, pt.y);
+                            render();
+                        }
+                    }
+                    return;
+                }
+
+                const dx = e.clientX - downClient.x;
+                const dy = e.clientY - downClient.y;
+                if (!moved && Math.hypot(dx, dy) >= 5) {
+                    moved = true;
+                    viewport.classList.add('is-panning');
+                }
+
+                if (dragMode === 'point' && draggedPointIdx !== -1) {
+                    const pt = getViewportCoords(e);
+                    const imgPt = screenToImage(pt.x, pt.y);
+                    pts[draggedPointIdx] = {
+                        x: Math.max(0, Math.min(imgW, imgPt.x)),
+                        y: Math.max(0, Math.min(imgH, imgPt.y))
+                    };
+                    render();
+                    updateUI();
+                } else if (dragMode === 'pan' && moved) {
+                    view.tx = startTx + dx;
+                    view.ty = startTy + dy;
+                    render();
+                }
+            });
+
+            addListener(window, 'mouseup', (e) => {
+                if (!dragMode) return;
+                const wasPan = dragMode === 'pan';
+                const wasMoved = moved;
+                dragMode = null;
+                draggedPointIdx = -1;
+                viewport.classList.remove('is-panning');
+
+                if (wasPan && !wasMoved && e.button === 0) {
+                    const pt = getViewportCoords(e);
+                    const imgPt = screenToImage(pt.x, pt.y);
+                    if (imgPt.x >= 0 && imgPt.x <= imgW && imgPt.y >= 0 && imgPt.y <= imgH) {
+                        if (!pts[0]) pts[0] = imgPt;
+                        else if (!pts[1]) pts[1] = imgPt;
+                        else if (!pts[2]) pts[2] = imgPt;
+                        hoverImgPt = null;
+                        render();
+                        updateUI();
+                    }
+                }
+            });
+
+            addListener(viewport, 'wheel', (e) => {
+                e.preventDefault();
+                const pt = getViewportCoords(e);
+                const factor = e.deltaY < 0 ? 1.22 : (1 / 1.22);
+                zoomAt(factor, pt.x, pt.y);
+            }, { passive: false });
+
+            addListener(viewport, 'dblclick', (e) => {
+                e.preventDefault();
+                fit();
+            });
+
+            // Zoom buttons
+            addListener(document.getElementById('dv-zoom-in'), 'click', () => {
+                zoomAt(1.3, (viewport.clientWidth || 600) / 2, (viewport.clientHeight || 420) / 2);
+            });
+            addListener(document.getElementById('dv-zoom-out'), 'click', () => {
+                zoomAt(1 / 1.3, (viewport.clientWidth || 600) / 2, (viewport.clientHeight || 420) / 2);
+            });
+            addListener(document.getElementById('dv-zoom-fit'), 'click', () => fit());
+
+            // Paramètres H et h
+            const onParamChange = () => {
+                const H = parseDec(altInput.value);
+                if (Number.isFinite(H) && H > 0.5) {
+                    droneLayer.droneAltitudeM = H;
+                }
+                const hVal = parseDec(heightInput.value);
+                presetBtns.forEach(b => {
+                    b.classList.toggle('active', Math.abs(parseFloat(b.dataset.h) - hVal) < 0.02);
+                });
+                render();
+                updateUI();
+            };
+
+            addListener(altInput, 'input', onParamChange);
+            addListener(heightInput, 'input', onParamChange);
+            addListener(knownLenInput, 'input', () => updateUI());
+
+            presetBtns.forEach(btn => {
+                addListener(btn, 'click', () => {
+                    heightInput.value = btn.dataset.h;
+                    onParamChange();
+                });
+            });
+
+            // Déduire l'altitude H depuis la longueur réelle d'un véhicule témoin
+            addListener(deduceHBtn, 'click', () => {
+                if (!pts[0] || !pts[1]) return;
+                const realLenM = parseDec(knownLenInput.value);
+                const h = parseDec(heightInput.value);
+                const pxPerM = this.state.scaleInfo.ratio * 100;
+                const pRear = this.droneImagePxToPlanCoords(pts[0], droneLayer);
+                const pFront = this.droneImagePxToPlanCoords(pts[1], droneLayer);
+                const appLenM = Math.hypot(pFront.x - pRear.x, pFront.y - pRear.y) / pxPerM;
+
+                if (!Number.isFinite(realLenM) || realLenM <= 0 || !Number.isFinite(h) || h <= 0) return;
+                if (realLenM >= appLenM) {
+                    alert(`La longueur réelle (${realLenM.toFixed(2)} m) doit être inférieure à la longueur apparente sur la photo (${appLenM.toFixed(2)} m) pour déduire une altitude de parallaxe.`);
+                    return;
+                }
+                const ratio = realLenM / appLenM;
+                const deducedH = h / (1 - ratio);
+                const clampedH = Math.max(3, Math.min(200, Math.round(deducedH * 10) / 10));
+                altInput.value = clampedH;
+                droneLayer.droneAltitudeM = clampedH;
+                onParamChange();
+                showToast(`✓ Altitude H estimée : ${clampedH.toFixed(1).replace('.', ',')} m (mémorisée pour cette vue drone)`);
+            });
+
+            const closeModal = () => {
+                modal.style.display = 'none';
+                if (typeof this._cleanupDroneVehicleModal === 'function') {
+                    this._cleanupDroneVehicleModal();
+                }
+            };
+
+            addListener(resetBtn, 'click', () => {
+                pts[0] = null; pts[1] = null; pts[2] = null;
+                hoverImgPt = null;
+                render();
+                updateUI();
+            });
+
+            addListener(closeBtn, 'click', closeModal);
+            addListener(closeXBtn, 'click', closeModal);
+
+            addListener(placeBtn, 'click', () => {
+                const proj = computeCurrentProjection(false);
+                if (!proj) return;
+                const letter = (letterInput.value || 'A').trim().toUpperCase() || 'A';
+                const color = colorInput.value || '#000000';
+                const thickness = parseInt(thicknessInput.value, 10) || 2;
+                const dashed = !!dashedInput.checked;
+
+                this.toolsManager.addCarToCanvas(
+                    proj.projectedWidthM,
+                    proj.projectedLengthM,
+                    letter,
+                    color,
+                    thickness,
+                    dashed,
+                    null,
+                    {
+                        centerX: proj.projectedCenterPlan.x,
+                        centerY: proj.projectedCenterPlan.y,
+                        angle: proj.angleDeg
+                    }
+                );
+
+                showToast(`✓ Véhicule ${letter} placé au sol (${proj.projectedLengthM.toFixed(2).replace('.', ',')} × ${proj.projectedWidthM.toFixed(2).replace('.', ',')} m)`);
+
+                // Préparer immédiatement le véhicule suivant
+                pts[0] = null; pts[1] = null; pts[2] = null;
+                hoverImgPt = null;
+                letterInput.value = this.getNextVehicleLetter();
+                render();
+                updateUI();
+            });
+
+            addListener(window, 'keydown', (e) => {
+                if (e.key === 'Escape' && modal.style.display === 'flex') {
+                    e.preventDefault();
+                    closeModal();
+                }
+            });
+
+            addListener(window, 'resize', () => render());
+
+            this._activeDroneVehicleSession = {
+                setPoints: (r, f, s) => {
+                    pts[0] = r; pts[1] = f; pts[2] = s;
+                    render();
+                    updateUI();
+                },
+                setParams: ({ altitude, height, letter }) => {
+                    if (altitude !== undefined) altInput.value = altitude;
+                    if (height !== undefined) heightInput.value = height;
+                    if (letter !== undefined) letterInput.value = letter;
+                    onParamChange();
+                },
+                deduceH: (knownLen) => {
+                    knownLenInput.value = knownLen;
+                    updateUI();
+                    deduceHBtn.click();
+                },
+                place: () => placeBtn.click(),
+                close: closeModal
+            };
+
+            this._cleanupDroneVehicleModal = () => {
+                if (toastTimer) clearTimeout(toastTimer);
+                cleanups.forEach(fn => fn());
+                cleanups.length = 0;
+                this._activeDroneVehicleSession = null;
+                this._cleanupDroneVehicleModal = null;
+            };
+
+            modal.style.display = 'flex';
+            updateUI();
+            requestAnimationFrame(() => fit());
         }
 
         setHighContrastDefaults() {
@@ -1813,7 +3202,7 @@ handleLoadingStateChange(isLoading) {
             }
 
             const newLayerScaleStr = prompt("Quelle est l'échelle de ce nouveau calque ? (ex: 500 pour 1:500)");
-            const newLayerScale = parseFloat(newLayerScaleStr);
+            const newLayerScale = newLayerScaleStr !== null ? parseFloat(String(newLayerScaleStr).trim().replace(',', '.')) : NaN;
             if (isNaN(newLayerScale) || newLayerScale <= 0) {
                 alert("Échelle invalide. L'ajout du calque est annulé.");
                 return;

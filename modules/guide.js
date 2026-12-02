@@ -83,7 +83,7 @@
         'btn-add-signs', 'btn-add-car', 'btn-add-landmark', 'btn-crossing',
         'btn-skid-mark', 'btn-fill', 'btn-eraser', 'btn-measure', 'btn-scale',
         'btn-manual-calibration', 'btn-baseline', 'btn-export-pdf',
-        'btn-export-png', 'btn-import-drone', 'btn-instructions',
+        'btn-export-png', 'btn-import-drone', 'btn-project-drone-vehicle', 'btn-instructions',
         'btn-close-webview'
     ];
 

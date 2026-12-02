@@ -939,6 +939,14 @@
     }
     
     console.log(`🖱️ [DEBUG] Démarrage du dessin`);
+    if (this.state.currentMode === 'scale' && o && o.e) {
+        const src = (o.e.touches && o.e.touches.length > 0) ? o.e.touches[0] : o.e;
+        this._scaleStartClient = (typeof src.clientX === 'number' && typeof src.clientY === 'number')
+            ? { x: src.clientX, y: src.clientY }
+            : null;
+    } else {
+        this._scaleStartClient = null;
+    }
     this.startDrawing(targetCanvas, targetPointer);
 }
 
@@ -957,8 +965,23 @@
             if (this.state.guideShape) canvas.remove(this.state.guideShape);
             if (this.state.guideMeasureText) canvas.remove(this.state.guideMeasureText);
 
+            // Pour le mode 'scale', privilégier la distance euclidienne écran / zoom :
+            // elle est invariante à la rotation CSS d'un calque et aux traversées entre calques.
+            let scalePixels = null;
+            if (this.state.currentMode === 'scale' && this._scaleStartClient && o && o.e) {
+                const src = (o.e.changedTouches && o.e.changedTouches.length > 0) ? o.e.changedTouches[0] : o.e;
+                const zoom = (this.state && this.state.zoom > 0) ? this.state.zoom : 1;
+                if (typeof src.clientX === 'number' && typeof src.clientY === 'number') {
+                    scalePixels = Math.hypot(src.clientX - this._scaleStartClient.x, src.clientY - this._scaleStartClient.y) / zoom;
+                }
+            }
+            this._scaleStartClient = null;
+            this._lastScalePixels = scalePixels;
+
             // Validation spécifique pour le mode échelle
-            const distance = Math.hypot(endPoint.x - this.state.startPoint.x, endPoint.y - this.state.startPoint.y);
+            const distance = (this.state.currentMode === 'scale' && scalePixels !== null)
+                ? scalePixels
+                : Math.hypot(endPoint.x - this.state.startPoint.x, endPoint.y - this.state.startPoint.y);
             
             if (this.state.currentMode === 'scale') {
                 if (distance < 10) {
@@ -1203,7 +1226,10 @@ finishDrawing(canvas, endPoint, saveCurrentState) {
             break;
         case 'scale':
             console.log('📏 [DEBUG] Traitement de l\'échelle');
-            const pixels = Math.hypot(startPoint.x - endPoint.x, startPoint.y - endPoint.y);
+            const pixels = (typeof this._lastScalePixels === 'number' && this._lastScalePixels > 0)
+                ? this._lastScalePixels
+                : Math.hypot(startPoint.x - endPoint.x, startPoint.y - endPoint.y);
+            this._lastScalePixels = null;
             document.dispatchEvent(new CustomEvent('handle-scale', { 
                 detail: { pixels: pixels } 
             }));

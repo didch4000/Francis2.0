@@ -668,6 +668,10 @@
                 window.PlanEditor.ShapeSelection.configureCanvas(fabricCanvas);
             }
 
+            const initialOpacity = (typeof options.opacity === 'number' && !isNaN(options.opacity))
+                ? Math.max(0, Math.min(1, options.opacity))
+                : 1.0;
+
             const newLayer = {
                 id: layerId,
                 name: name || `Calque ${layerId}`,
@@ -678,18 +682,19 @@
                 angle: options.angle || 0,
                 originalRotation: options.originalRotation || 0, // Stocker l'angle original avant rognage
                 visible: true,
-                opacity: 1.0,
+                opacity: initialOpacity,
                 locked: false,
                 scaleDenominator: options.scaleDenominator || null,
                 linkGroup: options.linkGroup || null, // 🔗 Groupe de calques transformés ensemble (ex. fond Walonmap + ortho)
                 pixelRatio: options.pixelRatio || 1,
-                backgroundImage: image ? image.src : null, // Sauvegarder la source de l'image de fond
+                backgroundImage: options.backgroundImageSrc || (image ? (image.src || (typeof image.getSrc === 'function' ? image.getSrc() : null)) : null), // Sauvegarder la source de l'image de fond
                 hasWhiteBackground: false, // 🟦 Fond blanc pour le calque de dessin
                 undoStack: [],
                 redoStack: []
             };
 
             wrapper.style.transform = `translate(${newLayer.x}px, ${newLayer.y}px) rotateZ(${newLayer.angle}deg)`;
+            wrapper.style.opacity = initialOpacity;
             
             if (image) {
                 const backgroundImage = (image instanceof fabric.Image) ? image : new fabric.Image(image);

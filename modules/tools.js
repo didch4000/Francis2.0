@@ -1829,103 +1829,27 @@ debugCursor() {
         }
 
         handleScale(pixels) {
+            const parseDecimal = (str) => {
+                if (str === null || str === undefined) return NaN;
+                return parseFloat(String(str).trim().replace(',', '.'));
+            };
+
             let realDistanceMeters;
 
-            // Logique manuelle existante
+            // Logique manuelle existante (accepte la virgule française ex: "3,5")
             const realDistanceMetersStr = prompt("Distance réelle en mètres pour cette ligne ?");
-            realDistanceMeters = parseFloat(realDistanceMetersStr);
+            realDistanceMeters = parseDecimal(realDistanceMetersStr);
             if (isNaN(realDistanceMeters) || realDistanceMeters <= 0) {
                 alert("Entrée invalide pour la distance réelle.");
                 this.resetScaleDrawingState();
                 return;
             }
 
-            if (this.state.isDroneImport) {
-                // LOGIQUE SPÉCIFIQUE DRONE (CALQUE SUPPLÉMENTAIRE)
-                // 1. Calculer la résolution de l'image drone actuelle (pixels / mètre)
-                const dronePixelsPerMeter = pixels / realDistanceMeters;
-                
-                // 2. Récupérer la résolution du projet (pixels / mètre)
-                // state.scaleInfo.ratio est en pixels/cm, donc on multiplie par 100
-                const projectPixelsPerMeter = this.state.scaleInfo.ratio * 100;
-                
-                if (!projectPixelsPerMeter) {
-                    alert("Erreur: L'échelle du projet n'est pas définie. Impossible de calibrer le drone.");
-                    return;
-                }
-
-                // 3. Calculer le facteur d'échelle nécessaire pour que l'image drone matche le projet
-                // Si le drone a 10 px/m et le projet 100 px/m, il faut grossir l'image drone par 10 (100/10)
-                const scaleFactor = projectPixelsPerMeter / dronePixelsPerMeter;
-                
-                console.log(`🚁 [DRONE CALIBRATION]
-                    - Distance mesurée: ${realDistanceMeters}m (${pixels}px)
-                    - Résolution Drone: ${dronePixelsPerMeter.toFixed(2)} px/m
-                    - Résolution Projet: ${projectPixelsPerMeter.toFixed(2)} px/m
-                    - Facteur d'échelle à appliquer: ${scaleFactor.toFixed(4)}
-                `);
-
-                // 4. Appliquer l'échelle au calque actif (qui est le calque drone)
-                const activeLayer = this.state.getActiveLayer();
-                if (activeLayer && activeLayer.fabricCanvas) {
-                    // On applique le scale factor à l'image de fond du canvas du calque
-                    // Note: layerManager.createLayer met l'image en backgroundImage
-                    const bgImage = activeLayer.fabricCanvas.backgroundImage;
-                    if (bgImage) {
-                        // Multiplier l'échelle actuelle par le nouveau facteur
-                        // (Important car l'image peut déjà être redimensionnée)
-                        const currentScaleX = bgImage.scaleX || 1;
-                        const currentScaleY = bgImage.scaleY || 1;
-                        
-                        bgImage.scaleX = currentScaleX * scaleFactor;
-                        bgImage.scaleY = currentScaleY * scaleFactor;
-                        
-                        // Recentrer l'image si nécessaire ou laisser tel quel
-                        activeLayer.fabricCanvas.requestRenderAll();
-                        
-                        // Mettre à jour la taille du wrapper du calque si nécessaire ?
-                        // En général createLayer fixe la taille du canvas à la taille de l'image.
-                        // Si on scale l'image, le canvas risque d'être trop petit ou trop grand.
-                        // Pour les calques supplémentaires, le canvas a généralement la taille de l'image scalée.
-                        // On devrait peut-être redimensionner le canvas du calque.
-                        
-                        const newWidth = bgImage.width * bgImage.scaleX;
-                        const newHeight = bgImage.height * bgImage.scaleY;
-                        
-                        activeLayer.fabricCanvas.setWidth(newWidth);
-                        activeLayer.fabricCanvas.setHeight(newHeight);
-
-                        console.log(`🚁 [DRONE CALIBRATION] Nouvelle taille image: ${newWidth}x${newHeight}`);
-
-                        // ✅ FIX : Marquer le calque drone comme calibré pour activer les poignées
-                        activeLayer.droneScaleCalibrated = true;
-                        console.log('✅ Calque drone marqué comme calibré - poignées activées');
-                        console.log('🔍 [DEBUG] activeLayer.droneScaleCalibrated:', activeLayer.droneScaleCalibrated);
-                        console.log('🔍 [DEBUG] activeLayer.name:', activeLayer.name);
-
-                        // ✅ FIX : Déclencher l'affichage des poignées
-                        console.log('🔍 [DEBUG] Dispatch événement drone-scale-calibrated');
-                        document.dispatchEvent(new CustomEvent('drone-scale-calibrated'));
-                        console.log('✅ Événement drone-scale-calibrated dispatché');
-                    }
-                }
-
-                this.state.isDroneImport = false;
-                this.resetScaleDrawingState();
-                this.setMode('layer-move'); // Mode déplacement de calque pour pouvoir déplacer/roter la vue drone
-
-                // ✅ FIX : S'assurer que l'UI est correctement mise à jour après le changement de mode
-                document.dispatchEvent(new CustomEvent('update-ui-tools-state'));
-
-                alert("Vue drone calibrée ! Vous pouvez maintenant la déplacer et la faire pivoter pour l'aligner avec le plan.");
-                return;
-            }
-
-            // ... Suite de la logique standard pour le calque de base ...
+            // Logique standard pour calibrer le calque de base
             const currentRatio = pixels / (realDistanceMeters * 100);
             
             const baseScaleDenominatorStr = prompt("Veuillez entrer l'échelle de base de votre plan (ex: 500 pour 1:500).\nCeci est nécessaire pour le calibrage.", "500");
-            const baseScaleDenominator = parseFloat(baseScaleDenominatorStr);
+            const baseScaleDenominator = parseDecimal(baseScaleDenominatorStr);
             if (isNaN(baseScaleDenominator) || baseScaleDenominator <= 0) {
                 alert("Entrée invalide pour l'échelle de base.");
                 this.resetScaleDrawingState();
@@ -1933,7 +1857,7 @@ debugCursor() {
             }
 
             const finalScaleDenominatorStr = prompt("Quelle sera l'échelle finale de votre plan (ex: 200 pour 1:200) ?", "200");
-            const finalScaleDenominator = parseFloat(finalScaleDenominatorStr);
+            const finalScaleDenominator = parseDecimal(finalScaleDenominatorStr);
             if (isNaN(finalScaleDenominator) || finalScaleDenominator <= 0) {
                 alert("Entrée invalide pour l'échelle finale.");
                 this.resetScaleDrawingState();
@@ -3257,9 +3181,16 @@ debugCursor() {
             return true;
         }
 
-        addCarToCanvas(widthM, lengthM, letter, color = '#000000', thickness = 2, dashed = false, cornerCoords = null) {
-            console.log('🚗 DEBUT addCarToCanvas - widthM:', widthM, 'lengthM:', lengthM, 'letter:', letter, 'color:', color, 'thickness:', thickness, 'dashed:', dashed, 'cornerCoords:', cornerCoords);
-            const canvas = this.state.getActiveCanvas();
+        addCarToCanvas(widthM, lengthM, letter, color = '#000000', thickness = 2, dashed = false, cornerCoords = null, explicitPlacement = null) {
+            console.log('🚗 DEBUT addCarToCanvas - widthM:', widthM, 'lengthM:', lengthM, 'letter:', letter, 'color:', color, 'thickness:', thickness, 'dashed:', dashed, 'cornerCoords:', cornerCoords, 'explicitPlacement:', explicitPlacement);
+            let targetLayer = this.state.getActiveLayer();
+            if (explicitPlacement) {
+                const drawingLayer = this.state.layers.find(l => l.name === this.state.DRAWING_LAYER_NAME);
+                if (drawingLayer) {
+                    targetLayer = drawingLayer;
+                }
+            }
+            const canvas = targetLayer ? targetLayer.fabricCanvas : this.state.getActiveCanvas();
             if(!canvas) {
                 console.log('❌ Pas de canvas actif dans addCarToCanvas');
                 return;
@@ -3267,8 +3198,8 @@ debugCursor() {
             console.log('✅ Canvas actif trouvé:', canvas.id || 'canvas principal');
 
             // CORRECTION: Soustraire l'épaisseur du trait pour que la dimension VISUELLE (trait inclus) soit exacte
-            const widthPx = (widthM * 100 * this.state.scaleInfo.ratio) - thickness;
-            const lengthPx = (lengthM * 100 * this.state.scaleInfo.ratio) - thickness;
+            const widthPx = Math.max(4, (widthM * 100 * this.state.scaleInfo.ratio) - thickness);
+            const lengthPx = Math.max(4, (lengthM * 100 * this.state.scaleInfo.ratio) - thickness);
 
             const commonProps = {
                 stroke: color,
@@ -3299,7 +3230,7 @@ debugCursor() {
             const pixelsPerMeter = (this.state.scaleInfo && this.state.scaleInfo.ratio > 0)
                 ? this.state.scaleInfo.ratio * 100
                 : 0;
-            const useExplicitCoords = !!(
+            const useExplicitCoords = !explicitPlacement && !!(
                 cornerCoords &&
                 baseline &&
                 zeroPoint &&
@@ -3309,11 +3240,15 @@ debugCursor() {
             );
 
             // Calculer la position selon les spécifications
-            const position = this.calculateVehiclePosition(canvas);
+            const position = explicitPlacement
+                ? { x: explicitPlacement.centerX, y: explicitPlacement.centerY, angle: explicitPlacement.angle || 0 }
+                : this.calculateVehiclePosition(canvas);
             
             const car = new fabric.Group([vehicleBody, windshield, frontLeft, frontRight, letterText], {
                 left: position.x,
                 top: position.y,
+                originX: explicitPlacement ? 'center' : 'left',
+                originY: explicitPlacement ? 'center' : 'top',
                 angle: useExplicitCoords ? 0 : position.angle,
                 isVehicle: true,
                 originalColor: color,
@@ -3321,17 +3256,32 @@ debugCursor() {
                 suppressedCorners: []
             });
 
+            if (explicitPlacement && typeof car.getPointByOrigin === 'function') {
+                car.setCoords();
+                const tl = car.getPointByOrigin('left', 'top');
+                car.set({
+                    originX: 'left',
+                    originY: 'top',
+                    left: tl.x,
+                    top: tl.y
+                });
+                car.setCoords();
+            }
+
             console.log('🚗 Ajout du véhicule au canvas...');
             canvas.add(car);
             if (useExplicitCoords) {
                 this.positionVehicleByCorner(car, cornerCoords, baseline, zeroPoint, pixelsPerMeter);
+            }
+            if (explicitPlacement && targetLayer && this.state.activeLayerId !== targetLayer.id) {
+                this.layerManager.setActiveLayer(targetLayer.id);
             }
             canvas.setActiveObject(car);
             canvas.requestRenderAll();
             console.log('✅ Véhicule ajouté au canvas');
 
             console.log('🚗 Sauvegarde état pour undo/redo...');
-            this.layerManager.undoRedoManager.saveState(canvas, this.state.getActiveLayer());
+            this.layerManager.undoRedoManager.saveState(canvas, targetLayer || this.state.getActiveLayer());
 
 
             console.log('🚗 Dispatch des événements...');
@@ -3344,6 +3294,7 @@ debugCursor() {
             this.setMode('select');
 
             console.log('✅ addCarToCanvas TERMINÉ avec succès');
+            return car;
         }
 
         calculateVehiclePosition(canvas) {

@@ -248,6 +248,15 @@
                 }
             }
 
+            const btnProjectDroneVehicle = document.getElementById('btn-project-drone-vehicle');
+            if (btnProjectDroneVehicle) {
+                const hasDroneLayer = this.state.layers.some(l =>
+                    l.name && l.name.toLowerCase().includes('drone') && l.fabricCanvas && l.fabricCanvas.backgroundImage
+                );
+                btnProjectDroneVehicle.disabled = (this.state.workflowState !== 'ready_for_drawing') || !hasDroneLayer;
+                btnProjectDroneVehicle.classList.toggle('disabled', btnProjectDroneVehicle.disabled);
+            }
+
             const i = hasLayers ? this.state.layers.findIndex(l => l.id === this.state.activeLayerId) : -1;
             
             const startDrawingBtn = document.getElementById('start-drawing-btn');
@@ -399,6 +408,14 @@
             if (btnImportDrone) {
                 btnImportDrone.disabled = (this.state.workflowState !== 'ready_for_drawing');
             }
+            const btnProjectDroneVehicle = document.getElementById('btn-project-drone-vehicle');
+            if (btnProjectDroneVehicle) {
+                const hasDroneLayer = this.state.layers.some(l =>
+                    l.name && l.name.toLowerCase().includes('drone') && l.fabricCanvas && l.fabricCanvas.backgroundImage
+                );
+                btnProjectDroneVehicle.disabled = (this.state.workflowState !== 'ready_for_drawing') || !hasDroneLayer;
+                btnProjectDroneVehicle.classList.toggle('disabled', btnProjectDroneVehicle.disabled);
+            }
             
             // Garder les outils de zoom disponibles
             document.getElementById('zoom-tools').classList.remove('disabled');
@@ -526,7 +543,7 @@
             const rotationControlHTML =
                 `<div class="rotation-control">
                         <label>Angle:</label>
-                        <input type="number" class="rotation-input" min="-360" max="360" step="1" value="${layer.angle}" ${rotationDisabled ? 'disabled' : ''}> °
+                        <input type="number" class="rotation-input" min="-360" max="360" step="0.1" value="${Math.round((layer.angle || 0) * 10) / 10}" ${rotationDisabled ? 'disabled' : ''}> °
                    </div>`;
 
             // 🟦 NOUVEAU : Case à cocher pour le fond blanc (uniquement pour le calque de dessin)
