@@ -937,7 +937,7 @@
             const guideMessage = document.getElementById('guide-message');
             const zoomWrapper = document.getElementById('zoom-wrapper');
             
-            guideMessage.style.display = 'block';
+            if (guideMessage) guideMessage.style.display = 'none';
             zoomWrapper.style.width = 'auto';
             zoomWrapper.style.height = 'auto';
             

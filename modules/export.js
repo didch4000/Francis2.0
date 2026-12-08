@@ -7,13 +7,84 @@
         constructor(state, layerManager) {
             this.state = state;
             this.layerManager = layerManager;
+            this.pendingExcludeAerial = false;
         }
 
-        async exportToPNG(scalePosition = 'bottom-left') {
+        isAerialLayer(layer) {
+            if (!layer || !layer.name) return false;
+            return layer.name.trim().toLowerCase() === 'vue du ciel';
+        }
+
+        hasVisibleAerialLayer() {
+            return Array.isArray(this.state.layers) && this.state.layers.some(l => this.isAerialLayer(l) && l.visible);
+        }
+
+        confirmAerialLayerBeforeExport(exportFormatLabel, onDecision) {
+            if (typeof onDecision !== 'function') return;
+            if (!this.hasVisibleAerialLayer()) {
+                onDecision({ excludeAerial: false });
+                return;
+            }
+
+            const modal = document.getElementById('aerial-export-warning-modal');
+            const textEl = document.getElementById('aerial-export-warning-text');
+            const btnWithout = document.getElementById('btn-export-without-aerial');
+            const btnWith = document.getElementById('btn-export-with-aerial');
+            const btnCancel = document.getElementById('btn-cancel-aerial-export');
+            const closeBtn = document.getElementById('close-aerial-export-modal');
+
+            if (!modal || !btnWithout || !btnWith) {
+                const exportWithout = window.confirm(
+                    `Le calque « Vue du ciel » est actuellement visible.\n\nOK = Exporter en ${exportFormatLabel} SANS la Vue du ciel\nAnnuler = Continuer AVEC la Vue du ciel`
+                );
+                onDecision({ excludeAerial: exportWithout });
+                return;
+            }
+
+            if (textEl) {
+                textEl.innerHTML = `Le calque <strong>« Vue du ciel »</strong> est actuellement visible (œil activé dans la barre des calques). Souhaitez-vous continuer ainsi ou effectuer l'export <strong>${exportFormatLabel}</strong> sans cette vue activée ?`;
+            }
+
+            const cleanup = () => {
+                modal.style.display = 'none';
+                btnWithout.onclick = null;
+                btnWith.onclick = null;
+                if (btnCancel) btnCancel.onclick = null;
+                if (closeBtn) closeBtn.onclick = null;
+                modal.onclick = null;
+                document.removeEventListener('keydown', onKeyDown);
+            };
+
+            const onKeyDown = (e) => {
+                if (e.key === 'Escape') {
+                    cleanup();
+                }
+            };
+
+            btnWithout.onclick = () => {
+                cleanup();
+                onDecision({ excludeAerial: true });
+            };
+            btnWith.onclick = () => {
+                cleanup();
+                onDecision({ excludeAerial: false });
+            };
+            if (btnCancel) btnCancel.onclick = cleanup;
+            if (closeBtn) closeBtn.onclick = cleanup;
+            modal.onclick = (e) => {
+                if (e.target === modal) cleanup();
+            };
+            document.addEventListener('keydown', onKeyDown);
+
+            modal.style.display = 'flex';
+        }
+
+        async exportToPNG(scalePosition = 'bottom-left', pngOptions = {}) {
             if (this.state.layers.length === 0) {
                 alert("Il n'y a rien à exporter.");
                 return;
             }
+            const excludeAerial = Boolean(pngOptions && pngOptions.excludeAerial);
 
             // Forcer le rendu de tous les calques avant l'exportation
             this.state.layers.forEach(l => {
@@ -123,7 +194,7 @@
 
             // Dessiner les calques du bas vers le haut, de manière asynchrone
             for (const layer of [...this.state.layers].reverse()) {
-                if (layer.visible) {
+                if (layer.visible && !(excludeAerial && this.isAerialLayer(layer))) {
                     // 1. Rendre le calque en data URL pour intégrer toutes les transformations internes
                     const dataUrl = layer.fabricCanvas.toDataURL({ format: 'png' });
                     
@@ -168,8 +239,12 @@
         }
 
         _getPrintFormatConfig(formatId) {
-            const formats = (window.PlanEditor && window.PlanEditor.PRINT_FORMATS) || {};
             const id = formatId || (this.state.printFormat && this.state.printFormat.id) || 'a4-1';
+            const planRatio = (this.state.printFormat && this.state.printFormat.planRatio) || '2/3';
+            if (window.PlanEditor && typeof window.PlanEditor.resolvePrintFormatConfig === 'function') {
+                return window.PlanEditor.resolvePrintFormatConfig(id, planRatio);
+            }
+            const formats = (window.PlanEditor && window.PlanEditor.PRINT_FORMATS) || {};
             return formats[id] || formats['a4-1'] || {
                 id: 'a4-1',
                 label: '1× A4',
@@ -182,7 +257,8 @@
                 printableHeightMm: 115,
                 legendReserveMm: 70,
                 frameW: 1047,
-                frameH: 435
+                frameH: 435,
+                planRatio: '2/3'
             };
         }
 
@@ -338,9 +414,12 @@
             const layout = this.computePdfLayout(exportWidth, exportHeight, formatId, exactScale);
             const fmtCm = mm => (mm / 10).toLocaleString('fr-FR', { maximumFractionDigits: 1 });
 
+            const planRatio = (layout.formatCfg && layout.formatCfg.planRatio === '3/4') ? '3/4' : '2/3';
+            const legendRatio = planRatio === '3/4' ? '1/4' : '1/3';
+
             if (!layout.pixelsPerMeter || !layout.effectiveDenominator) {
                 banner.className = 'warning';
-                banner.textContent = "Échelle du plan non calibrée : l'image sera ajustée dans les 2/3 supérieurs (1/3 bas réservé à la légende) sans rapport métrique verrouillé.";
+                banner.textContent = `Échelle du plan non calibrée : l'image sera ajustée dans les ${planRatio} supérieurs (${legendRatio} bas réservé à la légende) sans rapport métrique verrouillé.`;
                 return;
             }
 
@@ -351,7 +430,7 @@
                 const pagesTxt = layout.numPages > 1
                     ? `${layout.numPages} pages ${layout.formatCfg.paperFormat.toUpperCase()} côte à côte`
                     : `1 page ${layout.formatCfg.paperFormat.toUpperCase()}`;
-                let msg = `Échelle exacte verrouillée 1:${Math.round(layout.effectiveDenominator)} — ${pagesTxt} (${fmtCm(layout.totalWidthMm)} × ${fmtCm(layout.totalHeightMm)} cm pour ${wMeters} × ${hMeters} m terrain, 1/3 bas réservé à la légende).`;
+                let msg = `Échelle exacte verrouillée 1:${Math.round(layout.effectiveDenominator)} — ${pagesTxt} (${fmtCm(layout.totalWidthMm)} × ${fmtCm(layout.totalHeightMm)} cm pour ${wMeters} × ${hMeters} m terrain, ${legendRatio} bas réservé à la légende).`;
                 if (layout.overflowHeight) {
                     banner.className = 'warning';
                     msg += ` Attention : la hauteur (${fmtCm(layout.totalHeightMm)} cm) dépasse la hauteur utile au-dessus de la légende (${fmtCm(layout.availH)} cm) et sera rognée. Choisissez 1× A3 ou décochez l'échelle exacte.`;
@@ -361,7 +440,7 @@
                 banner.textContent = msg;
             } else {
                 banner.className = 'warning';
-                banner.textContent = `Ajustement sur 1 page ${layout.formatCfg.paperFormat.toUpperCase()} (${fmtCm(layout.totalWidthMm)} × ${fmtCm(layout.totalHeightMm)} cm, 1/3 bas réservé à la légende) : l'échelle réelle sur papier sera 1:${Math.round(layout.effectiveDenominator)}.`;
+                banner.textContent = `Ajustement sur 1 page ${layout.formatCfg.paperFormat.toUpperCase()} (${fmtCm(layout.totalWidthMm)} × ${fmtCm(layout.totalHeightMm)} cm, ${legendRatio} bas réservé à la légende) : l'échelle réelle sur papier sera 1:${Math.round(layout.effectiveDenominator)}.`;
             }
         }
 
@@ -370,6 +449,7 @@
                 alert("Il n'y a rien à exporter.");
                 return;
             }
+            const excludeAerial = Boolean(pdfOptions && pdfOptions.excludeAerial);
 
             // Forcer le rendu de tous les calques avant l'exportation
             this.state.layers.forEach(l => {
@@ -396,7 +476,7 @@
 
             // Rendu des calques
             for (const layer of [...this.state.layers].reverse()) {
-                if (layer.visible) {
+                if (layer.visible && !(excludeAerial && this.isAerialLayer(layer))) {
                     const dataUrl = layer.fabricCanvas.toDataURL({ format: 'png' });
                     const layerImage = await new Promise(resolve => {
                         const img = new Image();

@@ -342,15 +342,20 @@
     const PREVIEW_DEFAULT_SCALE = 200;
     const PREVIEW_SCALE_STORAGE = 'walonmap.importScale';
     const PREVIEW_FORMAT_STORAGE = 'walonmap.printFormat';
+    const PREVIEW_RATIO_STORAGE = 'walonmap.planRatio';
     const DEFAULT_PRINT_FORMAT_ID = 'a4-1';
-    function getPrintFormatConfig(formatId) {
+    const DEFAULT_PLAN_RATIO = '2/3';
+    function getPrintFormatConfig(formatId, planRatio = DEFAULT_PLAN_RATIO) {
+        if (window.PlanEditor && typeof window.PlanEditor.resolvePrintFormatConfig === 'function') {
+            return window.PlanEditor.resolvePrintFormatConfig(formatId, planRatio);
+        }
         const map = (window.PlanEditor && window.PlanEditor.PRINT_FORMATS) || {};
         if (formatId && map[formatId]) return map[formatId];
         return map[DEFAULT_PRINT_FORMAT_ID] || {
             id: 'a4-1', label: '1× A4', paperFormat: 'a4', orientation: 'landscape',
             pagesX: 1, pageWidthMm: 297, pageHeightMm: 210,
             printableWidthMm: 277, printableHeightMm: 115, legendReserveMm: 70,
-            frameW: 1047, frameH: 435
+            frameW: 1047, frameH: 435, planRatio: '2/3'
         };
     }
     // Réserve de panoramique de la preview (marge de chaque côté, comme
@@ -443,6 +448,11 @@
                 const formatBtn = e.target.closest('.webview-format-btn');
                 if (formatBtn && this.preview) {
                     this.setPreviewPrintFormat(formatBtn.dataset.printFormat);
+                    return;
+                }
+                const ratioBtn = e.target.closest('.webview-ratio-btn');
+                if (ratioBtn && this.preview) {
+                    this.setPreviewPlanRatio(ratioBtn.dataset.planRatio);
                 }
             });
             document.getElementById('btn-webview-preview-flip').addEventListener('click', () => {
@@ -1676,23 +1686,32 @@
         }
 
         // Rectangle source droit (nord en haut) couvrant TOUT ce qu'affiche le
-        // canvas tourné : c'est l'AABB du canvas ramené dans le repère non
-        // tourné (inverse de la rotation d'affichage appliquée à chaque coin).
-        // Chaque pixel du canvas — angles compris — correspond à un point monde
-        // de cette bbox : rendue fraîchement à la même résolution puis dessinée
-        // tournée, elle supprime les coins transparents de l'export.
-        fillSourceRect(rect, rotation) {
+        // canvas tourné : on applique l'inverse de la rotation d'affichage aux
+        // 4 coins du canvas cible (rect.widthPx × rect.heightPx pour
+        // frameRotatedCanvas, ou son AABB élargi si useAABB = true pour
+        // rotatedExportCanvas). Chaque pixel du canvas — angles compris — tombe
+        // ainsi dans la bbox source, supprimant toute bande ou coin vide quelle
+        // que soit l'orientation (y compris autour de 75°–90° sur 2×/3× A4).
+        fillSourceRect(rect, rotation, useAABB = false) {
             const mPerPxX = (rect.bbox.xmax - rect.bbox.xmin) / rect.widthPx;
             const mPerPxY = (rect.bbox.ymax - rect.bbox.ymin) / rect.heightPx;
             const cos = Math.cos(rotation), sin = Math.sin(rotation);
-            // Dimensions px du canvas tourné (AABB de la vue)
-            const cW = rect.widthPx * Math.abs(cos) + rect.heightPx * Math.abs(sin);
-            const cH = rect.widthPx * Math.abs(sin) + rect.heightPx * Math.abs(cos);
+            let targetW = rect.widthPx;
+            let targetH = rect.heightPx;
+            if (useAABB) {
+                const cW = rect.widthPx * Math.abs(cos) + rect.heightPx * Math.abs(sin);
+                const cH = rect.widthPx * Math.abs(sin) + rect.heightPx * Math.abs(cos);
+                targetW = Math.max(targetW, cW);
+                targetH = Math.max(targetH, cH);
+            }
+            // Petite marge de 2 px par côté pour éviter tout vide d'arrondi sur les bords obliques
+            const halfW = targetW / 2 + 2;
+            const halfH = targetH / 2 + 2;
             const cx = (rect.bbox.xmin + rect.bbox.xmax) / 2;
             const cy = (rect.bbox.ymin + rect.bbox.ymax) / 2;
             let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
-            for (const [du, dv] of [[-cW / 2, -cH / 2], [cW / 2, -cH / 2], [cW / 2, cH / 2], [-cW / 2, cH / 2]]) {
-                // Coin canvas -> monde : inverse de (Δu,Δv) = (ΔX·cos+ΔY·sin, ΔX·sin−ΔY·cos)/m
+            for (const [du, dv] of [[-halfW, -halfH], [halfW, -halfH], [halfW, halfH], [-halfW, halfH]]) {
+                // Coin canvas cible -> monde : inverse de la rotation canvas
                 const dx = du * mPerPxX, dy = dv * mPerPxY;
                 const x = dx * cos + dy * sin, y = dx * sin - dy * cos;
                 xmin = Math.min(xmin, x); xmax = Math.max(xmax, x);
@@ -1749,13 +1768,18 @@
             // adopte les dimensions exactes à 96 DPI de la zone imprimable choisie
             // pour garantir une échelle papier stricte sans réduction à l'export.
             let formatId = DEFAULT_PRINT_FORMAT_ID;
+            let planRatio = DEFAULT_PLAN_RATIO;
             try {
                 const savedFmt = localStorage.getItem(PREVIEW_FORMAT_STORAGE);
                 if (savedFmt && window.PlanEditor?.PRINT_FORMATS?.[savedFmt]) {
                     formatId = savedFmt;
                 }
+                const savedRatio = localStorage.getItem(PREVIEW_RATIO_STORAGE);
+                if (savedRatio === '2/3' || savedRatio === '3/4') {
+                    planRatio = savedRatio;
+                }
             } catch (e) { /* stockage indisponible : défaut */ }
-            const formatCfg = getPrintFormatConfig(formatId);
+            const formatCfg = getPrintFormatConfig(formatId, planRatio);
             const frameW = formatCfg.frameW;
             const frameH = formatCfg.frameH;
 
@@ -1770,6 +1794,7 @@
                 rotation,
                 scaleDenominator: scale,
                 printFormat: formatCfg.id,
+                planRatio: formatCfg.planRatio || DEFAULT_PLAN_RATIO,
                 frameW, frameH,
                 // Centre initial : si une ligne de base a été tracée, centrer
                 // la vue autour d'elle en la plaçant dans le tiers bas du cadre ;
@@ -1801,6 +1826,9 @@
             });
             document.querySelectorAll('.webview-format-btn').forEach(b => {
                 b.classList.toggle('active', b.dataset.printFormat === formatCfg.id);
+            });
+            document.querySelectorAll('.webview-ratio-btn').forEach(b => {
+                b.classList.toggle('active', b.dataset.planRatio === (formatCfg.planRatio || DEFAULT_PLAN_RATIO));
             });
             document.getElementById('btn-webview-preview-import').disabled = true;
             // Bascule 180° réservée à la vue réorientée (ligne de base tracée) :
@@ -1915,7 +1943,7 @@
                     ymax: pv.center.y + (inflH * mPerPx) / 2
                 }
             };
-            const source = this.fillSourceRect(inflatedRect, pv.rotation);
+            const source = this.fillSourceRect(inflatedRect, pv.rotation, true);
             // Taille servie plafonnée à 4096 px comme les rendus de la
             // visionneuse (aperçu seul : l'import refait un rendu exact).
             // Plafonnement PROPORTIONNEL (même facteur largeur/hauteur) :
@@ -2233,7 +2261,7 @@
             const pv = this.preview;
             const formatsMap = window.PlanEditor && window.PlanEditor.PRINT_FORMATS;
             if (!pv || pv.busy || !formatsMap || !formatsMap[formatId] || pv.printFormat === formatId) return;
-            const formatCfg = formatsMap[formatId];
+            const formatCfg = getPrintFormatConfig(formatId, pv.planRatio || DEFAULT_PLAN_RATIO);
             if (this.tracedBaseline && !pv.userDragged) {
                 const baselineCenter = this.computeBaselineFramedCenter(pv.rotation, pv.scaleDenominator, formatCfg.frameH);
                 if (baselineCenter) pv.center = baselineCenter;
@@ -2242,6 +2270,7 @@
                 pv.center = this.framedCenter();
             }
             pv.printFormat = formatCfg.id;
+            pv.planRatio = formatCfg.planRatio || DEFAULT_PLAN_RATIO;
             pv.frameW = formatCfg.frameW;
             pv.frameH = formatCfg.frameH;
             pv.offset = { x: 0, y: 0 };
@@ -2252,7 +2281,39 @@
             document.querySelectorAll('.webview-format-btn').forEach(b => {
                 b.classList.toggle('active', b.dataset.printFormat === formatCfg.id);
             });
+            document.querySelectorAll('.webview-ratio-btn').forEach(b => {
+                b.classList.toggle('active', b.dataset.planRatio === pv.planRatio);
+            });
             try { localStorage.setItem(PREVIEW_FORMAT_STORAGE, formatCfg.id); } catch (e) { /* ignore */ }
+            this.updatePreviewPageGuides();
+            this.applyPreviewLayout();
+            this.renderPreview();
+        }
+
+        // Choisit la répartition hauteur Plan / Légende (2/3 – 1/3 par défaut ou 3/4 – 1/4)
+        setPreviewPlanRatio(planRatio) {
+            const pv = this.preview;
+            const normalized = planRatio === '3/4' ? '3/4' : '2/3';
+            if (!pv || pv.busy || (pv.planRatio || DEFAULT_PLAN_RATIO) === normalized) return;
+            const formatCfg = getPrintFormatConfig(pv.printFormat, normalized);
+            if (this.tracedBaseline && !pv.userDragged) {
+                const baselineCenter = this.computeBaselineFramedCenter(pv.rotation, pv.scaleDenominator, formatCfg.frameH);
+                if (baselineCenter) pv.center = baselineCenter;
+            } else if (pv.display && pv.displayScale) {
+                pv.center = this.framedCenter();
+            }
+            pv.planRatio = normalized;
+            pv.frameW = formatCfg.frameW;
+            pv.frameH = formatCfg.frameH;
+            pv.offset = { x: 0, y: 0 };
+            pv.imgLoaded = false;
+            pv.display = null;
+            pv.imgSize = null;
+            document.getElementById('btn-webview-preview-import').disabled = true;
+            document.querySelectorAll('.webview-ratio-btn').forEach(b => {
+                b.classList.toggle('active', b.dataset.planRatio === normalized);
+            });
+            try { localStorage.setItem(PREVIEW_RATIO_STORAGE, normalized); } catch (e) { /* ignore */ }
             this.updatePreviewPageGuides();
             this.applyPreviewLayout();
             this.renderPreview();
@@ -2373,9 +2434,10 @@
                     widthPx: pv.frameW,
                     heightPx: pv.frameH,
                     bbox: frameRect.bbox,
+                    rotationRad: rotation || 0,
                     basemap: this.activeBasemap,
                     finalScaleDenominator: pv.scaleDenominator,
-                    printFormat: getPrintFormatConfig(pv.printFormat),
+                    printFormat: getPrintFormatConfig(pv.printFormat, pv.planRatio || DEFAULT_PLAN_RATIO),
                     skipWorkflow: true
                 };
 

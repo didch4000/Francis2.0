@@ -56,6 +56,10 @@
             // Format d'impression cible ('a4-1', 'a4-2', 'a4-3', 'a3-1' ou null)
             this.printFormat = null;
 
+            // Géoréférencement Lambert 72 du plan importé depuis Walonmap
+            // { bbox: { xmin, ymin, xmax, ymax }, widthPx, heightPx, rotationRad, crs: 'EPSG:31370' }
+            this.geoReference = null;
+
             // Informations d'échelle
             this.scaleInfo = { 
                 ratio: 0, 
@@ -148,6 +152,7 @@
             this.zoom = 1;
             this.zoomDisplayMode = 'percent';
             this.printFormat = null;
+            this.geoReference = null;
         }
 
         // Méthodes de sérialisation pour la sauvegarde/chargement
@@ -160,6 +165,7 @@
                     workflowState: this.workflowState,
                     scaleInfo: this.scaleInfo,
                     printFormat: this.printFormat,
+                    geoReference: this.geoReference,
                     zoom: this.zoom,
                     zoomDisplayMode: this.zoomDisplayMode,
                     isZoomLocked: this.isZoomLocked
@@ -202,6 +208,7 @@
             this.zoomDisplayMode = saveData.state.zoomDisplayMode || 'percent';
             this.isZoomLocked = saveData.state.isZoomLocked || false;
             this.printFormat = saveData.state.printFormat || null;
+            this.geoReference = saveData.state.geoReference || null;
 
             return saveData.layers;
         }
@@ -330,6 +337,30 @@
         }
     };
     window.PlanEditor.DEFAULT_PRINT_FORMAT_ID = 'a4-1';
+    window.PlanEditor.DEFAULT_PLAN_RATIO = '2/3';
+    window.PlanEditor.resolvePrintFormatConfig = function(formatId, planRatio) {
+        const formats = window.PlanEditor.PRINT_FORMATS || {};
+        const base = (formatId && formats[formatId]) || formats[window.PlanEditor.DEFAULT_PRINT_FORMAT_ID] || {
+            id: 'a4-1', label: '1× A4', paperFormat: 'a4', orientation: 'landscape',
+            pagesX: 1, pageWidthMm: 297, pageHeightMm: 210,
+            printableWidthMm: 277, printableHeightMm: 115, legendReserveMm: 70,
+            frameW: 1047, frameH: 435
+        };
+        const ratio = (planRatio === '3/4') ? '3/4' : '2/3';
+        const topOffsetMm = 25; // marge haute (10 mm) + titre (15 mm)
+        const legendReserveMm = ratio === '3/4'
+            ? Math.ceil(base.pageHeightMm / 4)
+            : Math.ceil(base.pageHeightMm / 3);
+        const printableHeightMm = Math.max(40, base.pageHeightMm - topOffsetMm - legendReserveMm);
+        const frameH = Math.round(printableHeightMm * 3.77952755906);
+        return {
+            ...base,
+            planRatio: ratio,
+            legendReserveMm,
+            printableHeightMm,
+            frameH
+        };
+    };
 
     // Exposer dans le namespace global
     window.PlanEditor.StateManager = StateManager;

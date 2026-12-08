@@ -99,20 +99,28 @@
 
 
             // Boutons d'export
-            document.getElementById('btn-instructions').addEventListener('click', () => {
-                this.openInstructionsFile();
-            });
+            const btnInstructions = document.getElementById('btn-instructions');
+            if (btnInstructions) {
+                btnInstructions.addEventListener('click', () => {
+                    this.openInstructionsFile();
+                });
+            }
 
             document.getElementById('btn-export-png').addEventListener('click', () => {
-                this.uiManager.showScalePositionModal((position) => {
-                    this.exportManager.exportToPNG(position);
+                this.exportManager.confirmAerialLayerBeforeExport('PNG', ({ excludeAerial }) => {
+                    this.uiManager.showScalePositionModal((position) => {
+                        this.exportManager.exportToPNG(position, { excludeAerial });
+                    });
                 });
             });
 
             document.getElementById('btn-export-pdf').addEventListener('click', () => {
-                this.uiManager.showScalePositionModal((position) => {
-                    this.exportManager.pendingScalePosition = position;
-                    this.exportManager.promptForPDFExport();
+                this.exportManager.confirmAerialLayerBeforeExport('PDF', ({ excludeAerial }) => {
+                    this.uiManager.showScalePositionModal((position) => {
+                        this.exportManager.pendingScalePosition = position;
+                        this.exportManager.pendingExcludeAerial = excludeAerial;
+                        this.exportManager.promptForPDFExport();
+                    });
                 });
             });
 
@@ -122,6 +130,15 @@
             document.getElementById('btn-toggle-webview').addEventListener('click', () => {
                 this.showWebview();
             });
+
+            // Bouton Google Street View (actif uniquement si le plan vient de Walonmap)
+            const btnOpenStreetView = document.getElementById('btn-open-streetview');
+            if (btnOpenStreetView) {
+                btnOpenStreetView.addEventListener('click', () => {
+                    this.toggleStreetViewPanel();
+                });
+            }
+            this.setupStreetViewPanelEvents();
 
             // Bouton retour à l'éditeur depuis la vue web
             document.getElementById('btn-close-webview').addEventListener('click', () => {
@@ -143,6 +160,178 @@
         // Masque la visionneuse Walonmap et revient à l'éditeur
         hideWebview() {
             if (this.walonmapViewer) this.walonmapViewer.hide();
+        }
+
+        // Conversion Lambert 72 (EPSG:31370) -> WGS84 (GPS lat/lon) pour Google Street View
+        lb72ToWgs84(x, y) {
+            const D2R = Math.PI / 180;
+            const R2D = 180 / Math.PI;
+            const a = 6378388.0;
+            const f = 1 / 297.0;
+            const e2 = 2 * f - f * f;
+            const e = Math.sqrt(e2);
+
+            const phi1 = (49 + 50 / 60) * D2R;
+            const phi2 = (51 + 10 / 60) * D2R;
+            const lam0 = (4 + 22 / 60 + 2.952 / 3600) * D2R;
+            const x0 = 150000.013;
+            const y0 = 5400088.438;
+
+            const m = (p) => Math.cos(p) / Math.sqrt(1 - e2 * Math.sin(p) * Math.sin(p));
+            const t = (p) => Math.tan(Math.PI / 4 - p / 2) / Math.pow((1 - e * Math.sin(p)) / (1 + e * Math.sin(p)), e / 2);
+
+            const m1 = m(phi1), m2 = m(phi2);
+            const t1 = t(phi1), t2 = t(phi2);
+            const n = (Math.log(m1) - Math.log(m2)) / (Math.log(t1) - Math.log(t2));
+            const G = m1 / (n * Math.pow(t1, n));
+
+            const dx = x - x0;
+            const dy = y0 - y;
+            const r = Math.hypot(dx, dy);
+            const theta = Math.atan2(dx, dy);
+            const lamB = lam0 + theta / n;
+
+            const tVal = Math.pow(r / (a * G), 1 / n);
+            let phiB = Math.PI / 2 - 2 * Math.atan(tVal);
+            for (let i = 0; i < 6; i++) {
+                phiB = Math.PI / 2 - 2 * Math.atan(tVal * Math.pow((1 - e * Math.sin(phiB)) / (1 + e * Math.sin(phiB)), e / 2));
+            }
+
+            const sinP = Math.sin(phiB), cosP = Math.cos(phiB);
+            const sinL = Math.sin(lamB), cosL = Math.cos(lamB);
+            const nu = a / Math.sqrt(1 - e2 * sinP * sinP);
+            const X1 = nu * cosP * cosL;
+            const Y1 = nu * cosP * sinL;
+            const Z1 = nu * (1 - e2) * sinP;
+
+            const tx = -106.868628, ty = 52.297783, tz = -103.723893;
+            const rx = (0.336570 / 3600) * D2R;
+            const ry = (-0.456955 / 3600) * D2R;
+            const rz = (1.842183 / 3600) * D2R;
+            const s = 1 - 1.2747e-6;
+
+            const X2 = tx + s * (X1 - rz * Y1 + ry * Z1);
+            const Y2 = ty + s * (rz * X1 + Y1 - rx * Z1);
+            const Z2 = tz + s * (-ry * X1 + rx * Y1 + Z1);
+
+            const aW = 6378137.0;
+            const fW = 1 / 298.257223563;
+            const e2W = 2 * fW - fW * fW;
+            const p = Math.hypot(X2, Y2);
+            let lat = Math.atan2(Z2, p * (1 - e2W));
+            for (let i = 0; i < 5; i++) {
+                const nuW = aW / Math.sqrt(1 - e2W * Math.sin(lat) * Math.sin(lat));
+                lat = Math.atan2(Z2 + e2W * nuW * Math.sin(lat), p);
+            }
+            const lon = Math.atan2(Y2, X2);
+            return { lat: +(lat * R2D).toFixed(7), lon: +(lon * R2D).toFixed(7) };
+        }
+
+        setupStreetViewPanelEvents() {
+            const panel = document.getElementById('streetview-panel');
+            const header = document.getElementById('streetview-panel-header');
+            const btnClose = document.getElementById('btn-streetview-close');
+            const btnFlip = document.getElementById('btn-streetview-flip');
+            const btnExternal = document.getElementById('btn-streetview-external');
+            if (!panel || !header) return;
+
+            if (btnClose) {
+                btnClose.addEventListener('click', () => this.closeStreetViewPanel());
+            }
+            if (btnFlip) {
+                btnFlip.addEventListener('click', () => {
+                    this._streetViewFlipped = !this._streetViewFlipped;
+                    this.loadStreetViewInPanel();
+                });
+            }
+            if (btnExternal) {
+                btnExternal.addEventListener('click', () => {
+                    const info = this._getStreetViewParams();
+                    if (!info) return;
+                    const extUrl = `https://www.google.com/maps?layer=c&cbll=${info.lat},${info.lon}&cbp=11,${info.heading},0,0,0`;
+                    window.open(extUrl, '_blank', 'noopener,noreferrer');
+                });
+            }
+
+            // Déplacement de l'encart par sa barre de titre
+            let dragging = false;
+            let startX = 0, startY = 0, origLeft = 0, origTop = 0;
+
+            header.addEventListener('mousedown', (e) => {
+                if (e.target.closest('button')) return;
+                dragging = true;
+                panel.classList.add('is-dragging');
+                const rect = panel.getBoundingClientRect();
+                panel.style.left = `${rect.left}px`;
+                panel.style.top = `${rect.top}px`;
+                panel.style.right = 'auto';
+                panel.style.bottom = 'auto';
+                startX = e.clientX;
+                startY = e.clientY;
+                origLeft = rect.left;
+                origTop = rect.top;
+                e.preventDefault();
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                if (!dragging) return;
+                const nextLeft = Math.max(0, Math.min(window.innerWidth - 120, origLeft + (e.clientX - startX)));
+                const nextTop = Math.max(0, Math.min(window.innerHeight - 60, origTop + (e.clientY - startY)));
+                panel.style.left = `${nextLeft}px`;
+                panel.style.top = `${nextTop}px`;
+            });
+
+            window.addEventListener('mouseup', () => {
+                if (!dragging) return;
+                dragging = false;
+                panel.classList.remove('is-dragging');
+            });
+        }
+
+        _getStreetViewParams() {
+            const geoRef = this.state && this.state.geoReference;
+            if (!geoRef || !geoRef.bbox) return null;
+            const cx = (geoRef.bbox.xmin + geoRef.bbox.xmax) / 2;
+            const cy = (geoRef.bbox.ymin + geoRef.bbox.ymax) / 2;
+            const { lat, lon } = this.lb72ToWgs84(cx, cy);
+            const rot = geoRef.rotationRad || 0;
+            const baseHeading = Math.round(((Math.atan2(Math.cos(rot), Math.sin(rot)) * 180) / Math.PI + 360) % 360);
+            const heading = this._streetViewFlipped ? (baseHeading + 180) % 360 : baseHeading;
+            return { lat, lon, heading };
+        }
+
+        loadStreetViewInPanel() {
+            const iframe = document.getElementById('streetview-iframe');
+            const info = this._getStreetViewParams();
+            if (!iframe || !info) return;
+            const embedUrl = `https://maps.google.com/maps?layer=c&cbll=${info.lat},${info.lon}&cbp=11,${info.heading},0,0,0&output=svembed`;
+            if (iframe.src !== embedUrl) {
+                iframe.src = embedUrl;
+            }
+        }
+
+        toggleStreetViewPanel() {
+            const panel = document.getElementById('streetview-panel');
+            const btn = document.getElementById('btn-open-streetview');
+            if (!panel) return;
+            const isOpen = panel.style.display === 'flex';
+            if (isOpen) {
+                this.closeStreetViewPanel();
+            } else {
+                this._streetViewFlipped = false;
+                this.loadStreetViewInPanel();
+                panel.style.display = 'flex';
+                if (btn) btn.classList.add('active');
+            }
+        }
+
+        closeStreetViewPanel() {
+            const panel = document.getElementById('streetview-panel');
+            const iframe = document.getElementById('streetview-iframe');
+            const btn = document.getElementById('btn-open-streetview');
+            if (panel) panel.style.display = 'none';
+            if (iframe) iframe.src = 'about:blank';
+            if (btn) btn.classList.remove('active');
         }
 
         /**
@@ -203,8 +392,15 @@
                 this.state.setWorkflowState('image_loaded');
                 this.toolsManager.setMode('layer-move');
 
-                // Mémoriser le format d'impression choisi dans la preview Walonmap
+                // Mémoriser le format d'impression et le géoréférencement Lambert 72
                 this.state.printFormat = payload.printFormat || null;
+                this.state.geoReference = payload.bbox ? {
+                    bbox: { ...payload.bbox },
+                    widthPx: payload.widthPx,
+                    heightPx: payload.heightPx,
+                    rotationRad: payload.rotationRad || 0,
+                    crs: 'EPSG:31370'
+                } : null;
 
                 // Calibration automatique : la largeur réelle de la vue est connue
                 // (emprise Lambert 72, boîte englobante si le fond est tourné ;
@@ -3544,7 +3740,8 @@ handleLoadingStateChange(isLoading) {
                 const legendText = legendTextarea.value;
                 const pdfOptions = {
                     formatId: formatSelect ? formatSelect.value : ((this.state.printFormat && this.state.printFormat.id) || 'a4-1'),
-                    exactScale: exactCheckbox ? (exactCheckbox.checked && isCalibrated) : isCalibrated
+                    exactScale: exactCheckbox ? (exactCheckbox.checked && isCalibrated) : isCalibrated,
+                    excludeAerial: Boolean(this.exportManager.pendingExcludeAerial)
                 };
                 this.uiManager.hideLegendModal();
                 this.exportManager.exportToPDF(
@@ -3557,6 +3754,7 @@ handleLoadingStateChange(isLoading) {
                 // Nettoyage après exécution
                 submitLegendBtn.onclick = null;
                 this.exportManager.pendingScalePosition = null;
+                this.exportManager.pendingExcludeAerial = false;
             };
         }
 

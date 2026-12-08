@@ -175,8 +175,7 @@
             
             switch (state) {
                 case 'start':
-                    guideMessage.innerHTML = '<h2>Bienvenue dans l\'éditeur de plans</h2><p><strong>1.</strong> Commencez par lire les <strong>Instructions de départ</strong> en cliquant sur le bouton en haut à gauche.</p><p><strong>2.</strong> Ensuite, ajoutez une image de fond en utilisant le bouton 🖼️ dans la barre des calques en bas.</p>';
-                    guideMessage.style.display = 'block';
+                    guideMessage.style.display = 'none';
                     break;
                 case 'image_loaded':
                     guideMessage.innerHTML = '<h2>Étape 1/3 : Calibrer l\'échelle</h2><p>Utilisez l\'outil Règle (📏) pour tracer une ligne sur une distance connue du plan.</p>';
@@ -255,6 +254,13 @@
                 );
                 btnProjectDroneVehicle.disabled = (this.state.workflowState !== 'ready_for_drawing') || !hasDroneLayer;
                 btnProjectDroneVehicle.classList.toggle('disabled', btnProjectDroneVehicle.disabled);
+            }
+
+            const btnStreetView = document.getElementById('btn-open-streetview');
+            if (btnStreetView) {
+                const hasWalonmapGeo = !!(this.state.geoReference && this.state.geoReference.bbox);
+                btnStreetView.disabled = !hasWalonmapGeo;
+                btnStreetView.classList.toggle('disabled', !hasWalonmapGeo);
             }
 
             const i = hasLayers ? this.state.layers.findIndex(l => l.id === this.state.activeLayerId) : -1;
@@ -415,6 +421,13 @@
                 );
                 btnProjectDroneVehicle.disabled = (this.state.workflowState !== 'ready_for_drawing') || !hasDroneLayer;
                 btnProjectDroneVehicle.classList.toggle('disabled', btnProjectDroneVehicle.disabled);
+            }
+
+            const btnStreetView = document.getElementById('btn-open-streetview');
+            if (btnStreetView) {
+                const hasWalonmapGeo = !!(this.state.geoReference && this.state.geoReference.bbox);
+                btnStreetView.disabled = !hasWalonmapGeo;
+                btnStreetView.classList.toggle('disabled', !hasWalonmapGeo);
             }
             
             // Garder les outils de zoom disponibles

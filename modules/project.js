@@ -498,12 +498,19 @@
 
         // Remettre l'interface dans son état initial
         resetUIToInitialState() {
-            // Remettre le message de guidage initial et effacer tout contenu d'étape
+            // Masquer le message d'accueil initial lors de la création d'un nouveau projet
             const guideMessage = document.getElementById('guide-message');
             if (guideMessage) {
-                guideMessage.innerHTML = '<h2>Bienvenue dans l\'éditeur de plans</h2><p><strong>1.</strong> Commencez par lire les <strong>Instructions de départ</strong> en cliquant sur le bouton en haut à gauche.</p><p><strong>2.</strong> Ensuite, ajoutez une image de fond en utilisant le bouton 🖼️ dans la barre des calques en bas.</p>';
-                guideMessage.style.display = 'block';
+                guideMessage.style.display = 'none';
             }
+
+            // Fermer l'encart Google Street View éventuel
+            const svPanel = document.getElementById('streetview-panel');
+            const svIframe = document.getElementById('streetview-iframe');
+            const svBtn = document.getElementById('btn-open-streetview');
+            if (svPanel) svPanel.style.display = 'none';
+            if (svIframe) svIframe.src = 'about:blank';
+            if (svBtn) svBtn.classList.remove('active');
             
             // Réinitialiser les boutons undo/redo
             const undoBtn = document.getElementById('btn-undo');

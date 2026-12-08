@@ -3463,7 +3463,7 @@ debugCursor() {
                     z-index: 9999 !important;
                     order: 1 !important;
                     margin-left: 0 !important;
-                    margin-right: auto !important;
+                    margin-right: 0 !important;
                 }
 
                 #project-tools button {

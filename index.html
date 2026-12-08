@@ -8,7 +8,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
     <!-- Ajout de la bibliothèque jsPDF -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=20261202-3">
+    <link rel="stylesheet" href="style.css?v=20261208-3">
 </head>
 <body>
     <div class="app-wrapper">
@@ -42,6 +42,13 @@
                 <span id="zoom-level-display" title="Affichage en pourcentage">100%</span>
                 <button id="btn-zoom-in" title="Zoom avant">+</button>
                 <button id="btn-toggle-webview" title="Afficher la carte interactive">🌍</button>
+                <button id="btn-open-streetview" title="Ouvrir Google Street View à l'endroit importé depuis Walonmap" disabled>
+                    <svg width="18" height="18" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" style="vertical-align: middle;">
+                        <circle cx="12" cy="4.8" r="2.8" fill="#f59e0b"/>
+                        <path d="M8.5 9.2C8.5 8.5 9.1 8 9.8 8h4.4c.7 0 1.3.5 1.3 1.2V14c0 .5-.4.9-.9.9h-.8v4.3c0 .5-.4.8-.9.8h-1.8c-.5 0-.9-.3-.9-.8v-4.3h-.8c-.5 0-.9-.4-.9-.9V9.2z" fill="#f59e0b"/>
+                        <ellipse cx="12" cy="21" rx="7" ry="1.8" fill="none" stroke="#38bdf8" stroke-width="1.6"/>
+                    </svg>
+                </button>
                 <button id="btn-fullscreen" title="Mode Plein Écran">⛶</button>
             </div>
             <div class="tool-group" id="object-tools">
@@ -201,9 +208,6 @@
                     <button id="btn-edit-fill-segments" type="button" class="fill-segment-edit-btn" title="Modifier chaque sommet et segment individuellement tout en gardant la forme fermée (ou double-clic sur la zone). Sur une courbe : glissez le point central pour ajuster la courbure. Shift+clic : ajouter un sommet | Ctrl+clic : courber/redresser | Alt+clic sur un sommet : supprimer.">✏️ Modifier segments</button>
                 </span>
             </div>
-            <div class="tool-group instructions-group" id="instructions-tools">
-                <button id="btn-instructions">Instructions de départ</button>
-            </div>
             <div class="tool-group" id="export-tools" style="margin-left: auto;">
                 <button id="btn-export-png">Exporter en PNG</button>
                 <button id="btn-export-pdf">Exporter en PDF</button>
@@ -305,6 +309,10 @@
                         <button type="button" class="webview-format-btn" data-print-format="a4-2">2× A4</button>
                         <button type="button" class="webview-format-btn" data-print-format="a4-3">3× A4</button>
                         <button type="button" class="webview-format-btn" data-print-format="a3-1">1× A3</button>
+                        <span class="webview-preview-sep"></span>
+                        <span class="webview-preview-label">Plan / Légende :</span>
+                        <button type="button" class="webview-ratio-btn" data-plan-ratio="2/3" title="2/3 de la page pour le plan, 1/3 pour la légende (par défaut)">2/3 – 1/3</button>
+                        <button type="button" class="webview-ratio-btn" data-plan-ratio="3/4" title="3/4 de la page pour le plan, 1/4 pour la légende">3/4 – 1/4</button>
                     </div>
                     <div id="webview-preview-bottombar">
                         <span id="webview-preview-dims"></span>
@@ -317,6 +325,21 @@
                     </div>
                 </div>
             </div>
+
+        <!-- Encart flottant Google Street View (déplaçable et redimensionnable) -->
+        <aside id="streetview-panel" class="streetview-panel" style="display: none;">
+            <div id="streetview-panel-header" class="streetview-panel-header" title="Glisser pour déplacer">
+                <span class="streetview-panel-title">🚶 Google Street View</span>
+                <div class="streetview-panel-actions">
+                    <button type="button" id="btn-streetview-flip" title="Regarder dans l'autre sens (180°)">⇄ 180°</button>
+                    <button type="button" id="btn-streetview-external" title="Ouvrir dans un nouvel onglet">↗</button>
+                    <button type="button" id="btn-streetview-close" title="Fermer">×</button>
+                </div>
+            </div>
+            <div class="streetview-panel-body">
+                <iframe id="streetview-iframe" allowfullscreen loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+            </div>
+        </aside>
 
         <!-- Panneau des calques -->
         <footer class="layers-panel">
@@ -899,6 +922,32 @@
         </div>
     </div>
 
+    <!-- Fenêtre modale d'avertissement Vue du ciel avant export PNG/PDF -->
+    <div id="aerial-export-warning-modal" class="modal" style="z-index: 15000; align-items: center; justify-content: center;">
+        <div class="modal-content" style="max-width: 460px; width: 90%; height: auto; margin: 0; padding: 18px 20px;">
+            <header class="modal-header" style="padding-bottom: 10px; margin-bottom: 12px;">
+                <h2 style="font-size: 16px; margin: 0;">👁️ Calque « Vue du ciel » activé</h2>
+                <span class="close-button" id="close-aerial-export-modal">×</span>
+            </header>
+            <main class="modal-body" style="padding: 0; flex-grow: 0; overflow: visible;">
+                <p id="aerial-export-warning-text" style="margin: 0 0 14px 0; line-height: 1.45; font-size: 14px; color: #e0e0e0;">
+                    Le calque <strong>« Vue du ciel »</strong> est actuellement visible. Souhaitez-vous continuer ainsi ou exporter sans cette vue ?
+                </p>
+                <div style="display: flex; flex-direction: column; gap: 8px;">
+                    <button type="button" id="btn-export-without-aerial" style="background-color: #28a745; color: #fff; border: none; padding: 10px 14px; border-radius: 5px; font-weight: 600; cursor: pointer; font-size: 14px;">
+                        Exporter sans la Vue du ciel
+                    </button>
+                    <button type="button" id="btn-export-with-aerial" style="background-color: #3498db; color: #fff; border: none; padding: 10px 14px; border-radius: 5px; font-weight: 600; cursor: pointer; font-size: 14px;">
+                        Continuer avec la Vue du ciel
+                    </button>
+                    <button type="button" id="btn-cancel-aerial-export" style="background-color: #444; color: #ddd; border: 1px solid #666; padding: 8px 14px; border-radius: 5px; cursor: pointer; font-size: 13px;">
+                        Annuler
+                    </button>
+                </div>
+            </main>
+        </div>
+    </div>
+
     <!-- Fenêtre modale pour le disclaimer -->
     <div id="disclaimer-modal" class="modal" style="display: flex; z-index: 20000;">
         <div class="modal-content" style="max-width: 600px; height: auto; text-align: center; border: 2px solid #ff4444;">
@@ -935,20 +984,20 @@
     </script>
     
     <!-- 2. Ensuite les modules dans l'ordre de dépendance -->
-    <script src="modules/state.js?v=20261201-1"></script>
-    <script src="modules/layers.js?v=20261202-2"></script>
+    <script src="modules/state.js?v=20261208-2"></script>
+    <script src="modules/layers.js?v=20261206-1"></script>
     <script src="modules/shape-selection.js?v=20261130-2"></script>
     <script src="modules/canvas.js?v=20261202-1"></script>
-    <script src="modules/tools.js?v=20261202-3"></script>
-    <script src="modules/project.js?v=20260916-3"></script>
-    <script src="modules/ui.js?v=20261202-3"></script>
-    <script src="modules/export.js?v=20261129-4"></script>
-    <script src="modules/walonmap.js?v=20261202-1"></script>
-    <script src="modules/events.js?v=20261202-5"></script>
+    <script src="modules/tools.js?v=20261208-1"></script>
+    <script src="modules/project.js?v=20261208-1"></script>
+    <script src="modules/ui.js?v=20261208-1"></script>
+    <script src="modules/export.js?v=20261208-2"></script>
+    <script src="modules/walonmap.js?v=20261208-1"></script>
+    <script src="modules/events.js?v=20261208-5"></script>
 	<script src="modules/projections.js?v=20260916-3"></script>
     <script src="modules/layer-transform.js?v=20260916-3"></script>
     <!-- 2bis. Mode guidé (primo-utilisateurs) -->
-    <script src="modules/guide.js?v=20261202-1"></script>
+    <script src="modules/guide.js?v=20261208-2"></script>
     <!-- 3. Enfin l'initialisation -->
     <script src="app.js?v=20261130-2"></script>
 </body>

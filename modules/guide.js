@@ -83,7 +83,7 @@
         'btn-add-signs', 'btn-add-car', 'btn-add-landmark', 'btn-crossing',
         'btn-skid-mark', 'btn-fill', 'btn-eraser', 'btn-measure', 'btn-scale',
         'btn-manual-calibration', 'btn-baseline', 'btn-export-pdf',
-        'btn-export-png', 'btn-import-drone', 'btn-project-drone-vehicle', 'btn-instructions',
+        'btn-export-png', 'btn-import-drone', 'btn-project-drone-vehicle',
         'btn-close-webview'
     ];
 
@@ -105,6 +105,7 @@
         '#btn-webview-baseline-cancel',
         '.webview-scale-btn',
         '.webview-format-btn',
+        '.webview-ratio-btn',
         '#btn-webview-preview-flip',
         '#btn-webview-preview-import',
         '#btn-webview-preview-cancel'
@@ -163,14 +164,14 @@
             id: 'format', list: 'baseline', titre: "Format d'impression",
             texte: "Choisissez le format de feuille souhaité pour l'export PDF :<br>• <strong>1× A4</strong> : croquis compact sur une seule feuille A4.<br>• <strong>2× A4</strong> ou <strong>3× A4</strong> : croquis étendu sur 2 ou 3 feuilles A4 à assembler côte à côte (idéal au 1:200).<br>• <strong>1× A3</strong> : grande feuille unique A3.<br>Le cadre en pointillé s'adapte automatiquement à l'échelle réelle.",
             target: '.webview-format-btn', blocking: false, optionnelle: true,
-            webviewAllowed: ['.webview-format-btn'],
+            webviewAllowed: ['.webview-format-btn', '.webview-ratio-btn'],
             boutons: [{ label: 'Continuer', action: 'advance' }]
         },
         {
             id: 'cadrer', list: 'baseline', titre: 'Cadrer la zone',
             texte: "Faites glisser l'image pour ne garder que l'image affichée dans le cadre en pointillé puis appuyez sur le bouton Importer. La ligne rouge en pointillés matérialise votre ligne de base. Le bouton pivoter 180° sert à orienter le plan pour que, de préférence, la ligne de base se trouve sous l'emplacement des véhicules afin d'afficher les distances en positif.",
             target: '#webview-preview-stage', blocking: false,
-            webviewAllowed: ['#btn-webview-preview-import', '#btn-webview-preview-flip', '.webview-scale-btn', '.webview-format-btn'],
+            webviewAllowed: ['#btn-webview-preview-import', '#btn-webview-preview-flip', '.webview-scale-btn', '.webview-format-btn', '.webview-ratio-btn'],
             halo: ['#btn-webview-preview-import', '#btn-webview-preview-flip'],
             advanceOn: '#btn-webview-preview-import'
         },
@@ -290,7 +291,12 @@
                 ov.remove();
                 this.persist();
                 if (mode === 'guided') this.startGuided(null);
-                else { this.mode = 'free'; this.persist(); }
+                else {
+                    this.mode = 'free';
+                    this.persist();
+                    const guideMessage = document.getElementById('guide-message');
+                    if (guideMessage) guideMessage.style.display = 'none';
+                }
             };
             ov.querySelector('#fg-welcome-guided').addEventListener('click', () => finish('guided'));
             ov.querySelector('#fg-welcome-free').addEventListener('click', () => finish('free'));
