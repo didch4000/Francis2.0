@@ -27,7 +27,7 @@
             // Rendre la fonction accessible comme méthode de la classe
             this.renderDeleteIcon = this.renderDeleteIcon.bind(this);
 
-            const deleteSelectedObjects = (eventData, transform) => {
+            const deleteSelectedObjects = async (eventData, transform) => {
                 const target = transform.target;
                 const canvas = target.canvas;
                 
@@ -47,7 +47,10 @@
                         );
                         
                         if (linkedObjects.length > 0) {
-                            const confirmed = confirm("Cette action supprimera la ligne de base existante ainsi que tous les véhicules, repères et mesures associés. Voulez-vous continuer ?");
+                            const confirmed = await window.PlanEditor.showConfirm(
+                                "Cette action supprimera la ligne de base existante ainsi que tous les véhicules, repères et mesures associés. Voulez-vous continuer ?",
+                                { title: "Supprimer la ligne de base", okLabel: "Supprimer" }
+                            );
                             if (!confirmed) {
                                 return false;
                             }
@@ -99,7 +102,10 @@
                     );
                     
                     if (linkedObjects.length > 0) {
-                        const confirmed = confirm("Cette action supprimera la ligne de base existante ainsi que tous les véhicules, repères et mesures associés. Voulez-vous continuer ?");
+                        const confirmed = await window.PlanEditor.showConfirm(
+                            "Cette action supprimera la ligne de base existante ainsi que tous les véhicules, repères et mesures associés. Voulez-vous continuer ?",
+                            { title: "Supprimer la ligne de base", okLabel: "Supprimer" }
+                        );
                         if (!confirmed) {
                             // Annuler la suppression
                             return false;
@@ -2005,7 +2011,7 @@ setupSelectionEvents(canvas) {
         console.log('🎯 [FORCE SAVE DEBUG] Conditions NOT remplies - ForceSave bloqué');
     }
 }
-        handleObjectRemoved(canvas, e, saveCurrentState) {
+        async handleObjectRemoved(canvas, e, saveCurrentState) {
     const removedObj = e.target;
     let objectsToRemove = [];
 
@@ -2017,7 +2023,10 @@ setupSelectionEvents(canvas) {
         
         
         if (linkedObjects.length > 0) {
-            const confirmed = confirm("Cette action supprimera la ligne de base existante ainsi que tous les véhicules, repères et mesures associés. Voulez-vous continuer ?");
+            const confirmed = await window.PlanEditor.showConfirm(
+                "Cette action supprimera la ligne de base existante ainsi que tous les véhicules, repères et mesures associés. Voulez-vous continuer ?",
+                { title: "Supprimer la ligne de base", okLabel: "Supprimer" }
+            );
             if (confirmed) {
                 // Inclure tous les objets liés pour la suppression
                 objectsToRemove = canvas.getObjects().filter(o => 
@@ -2063,7 +2072,8 @@ setupSelectionEvents(canvas) {
     }
     else if (removedObj.isLandmark && removedObj.id) {
         objectsToRemove = canvas.getObjects().filter(
-            obj => obj.isProjectionElement && obj.projectionLandmarkId === removedObj.id
+            obj => (obj.isProjectionElement && obj.projectionLandmarkId === removedObj.id) ||
+                   (obj.isLandmarkLabel && obj.landmarkLabelForId === removedObj.id)
         );
     }
     else if (removedObj.isProjectionElement && removedObj.projectionId) {

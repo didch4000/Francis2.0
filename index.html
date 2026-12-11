@@ -8,7 +8,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
     <!-- Ajout de la bibliothèque jsPDF -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=20261208-3">
+    <link rel="stylesheet" href="style.css?v=20261211-6">
 </head>
 <body>
     <div class="app-wrapper">
@@ -55,6 +55,7 @@
                 <strong>Ajouter Objet :</strong>
                 <button id="btn-add-signs" title="Ajouter un Panneau">🚦</button>
                 <button id="btn-add-car" title="Ajouter Voiture">🚗</button>
+                <button id="btn-ar-survey" title="Relevé de véhicules en Réalité Augmentée — Android / WebXR (expérimental)">📱AR</button>
                 <button id="btn-add-arrow" title="Ajouter Flèche">➡️</button>
                 <button id="btn-add-text" title="Ajouter Texte">T</button>
                 <button id="btn-crossing" class="tool" title="Dessiner Passage Piéton">
@@ -225,6 +226,21 @@
                 <p><strong>1.</strong> Commencez par lire les <strong>Instructions de départ</strong> en cliquant sur le bouton en haut à gauche.</p>
                 <p><strong>2.</strong> Ensuite, ajoutez une image de fond en utilisant le bouton 🖼️ dans la barre des calques en bas.</p>
             </div>
+            <!-- Barre flottante de calage 2 points pour le relevé AR -->
+            <div id="ar-align-banner" class="ar-align-banner" style="display: none;">
+                <div id="ar-align-status-text" class="ar-align-status-text">
+                    <strong>Calage AR (1/2)</strong> : cliquez sur le Repère 1 (R1) sur votre plan.
+                </div>
+                <div class="ar-align-controls">
+                    <label class="ar-align-scale-toggle" title="Conserver l'échelle calibrée du plan (Walonmap) plutôt que de redimensionner selon R1↔R2">
+                        <input type="checkbox" id="ar-align-use-plan-scale" checked>
+                        <span>Échelle du plan</span>
+                    </label>
+                    <button type="button" id="ar-align-reset-btn" class="ar-btn secondary small">↺ Réinitialiser</button>
+                    <button type="button" id="ar-align-apply-btn" class="ar-btn primary small" disabled>✓ Placer les véhicules</button>
+                    <button type="button" id="ar-align-cancel-btn" class="ar-btn cancel small">Annuler</button>
+                </div>
+            </div>
         </main>
             <!-- Visionneuse Walonmap intégrée -->
             <div id="webview-container" style="display: none;">
@@ -253,7 +269,7 @@
                     <span class="webview-actions">
                         <button id="btn-webview-zoom-out" title="Zoom arrière">−</button>
                         <button id="btn-webview-zoom-in" title="Zoom avant">+</button>
-                        <button id="btn-webview-import" title="Utiliser cette vue comme image de fond du plan">📥 Utiliser comme fond</button>
+                        <button id="btn-webview-import" title="Saisissez une adresse ou zoomez au moins à l'échelle 1:1 000 pour utiliser cette vue comme fond" disabled>📥 Utiliser comme fond</button>
                         <button id="btn-close-webview">Retour à l'éditeur</button>
                     </span>
                 </div>
@@ -313,6 +329,28 @@
                         <span class="webview-preview-label">Plan / Légende :</span>
                         <button type="button" class="webview-ratio-btn" data-plan-ratio="2/3" title="2/3 de la page pour le plan, 1/3 pour la légende (par défaut)">2/3 – 1/3</button>
                         <button type="button" class="webview-ratio-btn" data-plan-ratio="3/4" title="3/4 de la page pour le plan, 1/4 pour la légende">3/4 – 1/4</button>
+                        <span class="webview-preview-sep"></span>
+                        <span class="webview-preview-label">Vue du ciel :</span>
+                        <select id="webview-preview-ortho-select" class="webview-ortho-select" title="Choisir l'année de l'orthophoto à importer (de la plus récente à la plus ancienne)">
+                            <option value="IMAGERIE/ORTHO_2026_PRINTEMPS">2026 (Printemps)</option>
+                            <option value="IMAGERIE/ORTHO_2025_ETE">2025 (Été)</option>
+                            <option value="IMAGERIE/ORTHO_2025_PRINTEMPS">2025 (Printemps)</option>
+                            <option value="IMAGERIE/ORTHO_2024">2024</option>
+                            <option value="IMAGERIE/ORTHO_2023_ETE">2023 (Été)</option>
+                            <option value="IMAGERIE/ORTHO_2022_ETE">2022 (Été)</option>
+                            <option value="IMAGERIE/ORTHO_2022_PRINTEMPS">2022 (Printemps)</option>
+                            <option value="IMAGERIE/ORTHO_2021">2021</option>
+                            <option value="IMAGERIE/ORTHO_2020">2020</option>
+                            <option value="IMAGERIE/ORTHO_2019">2019</option>
+                            <option value="IMAGERIE/ORTHO_2018">2018</option>
+                            <option value="IMAGERIE/ORTHO_2017">2017</option>
+                            <option value="IMAGERIE/ORTHO_2016">2016</option>
+                            <option value="IMAGERIE/ORTHO_2015">2015</option>
+                            <option value="IMAGERIE/ORTHO_2012_2013">2012–2013</option>
+                            <option value="IMAGERIE/ORTHO_2009_2010">2009–2010</option>
+                            <option value="IMAGERIE/ORTHO_2006_2007">2006–2007</option>
+                        </select>
+                        <button type="button" id="btn-webview-preview-toggle-ortho" class="webview-ortho-toggle-btn" title="Afficher/masquer l'aperçu de l'orthophoto choisie avant l'import">👁️ Aperçu ortho</button>
                     </div>
                     <div id="webview-preview-bottombar">
                         <span id="webview-preview-dims"></span>
@@ -703,6 +741,12 @@
                             Respecter l'échelle exacte (imprimer à 100 %)
                         </label>
                     </div>
+                    <div id="pdf-overlap-option-row" class="pdf-print-options-row" style="display: none; margin-top: 6px;">
+                        <label class="pdf-exact-scale-label" title="Ajoute une bande de recouvrement de 12 mm entre les feuilles avec repères de pliure/raccord pour assembler le plan sans découpe ni espace blanc">
+                            <input type="checkbox" id="pdf-overlap-checkbox" checked>
+                            Recouvrement 12 mm + repères de pliure/raccord (assemblage sans découpe)
+                        </label>
+                    </div>
                     <div id="pdf-scale-info-banner"></div>
                 </div>
                 <p>Veuillez vérifier et modifier la légende si nécessaire.</p>
@@ -948,6 +992,127 @@
         </div>
     </div>
 
+    <!-- Modale Relevé AR (Android WebXR — expérimental) -->
+    <div id="ar-survey-modal" class="modal" style="z-index: 15500; align-items: center; justify-content: center;">
+        <div class="modal-content ar-modal-content">
+            <header class="modal-header" style="padding-bottom: 10px; margin-bottom: 12px;">
+                <h2 style="font-size: 16px; margin: 0;">📱 Relevé véhicules en AR <span class="ar-exp-badge">Android • expérimental</span></h2>
+                <span class="close-button" id="close-ar-survey-modal">×</span>
+            </header>
+            <main class="modal-body" style="padding: 0; flex-grow: 0; overflow-y: auto; max-height: 78vh;">
+                <div id="ar-support-status" class="ar-status-banner info">
+                    Vérification de la compatibilité WebXR AR…
+                </div>
+
+                <div class="ar-actions-grid">
+                    <div class="ar-card">
+                        <h3>1. Sur le terrain (Chrome Android)</h3>
+                        <p>Visez <strong>2 repères fixes</strong> (bordure, avaloir, poteau…) puis les <strong>3 points au sol</strong> de chaque véhicule (Arrière, Avant, Côté) via ARCore.</p>
+                        <button type="button" id="btn-ar-start-session" class="ar-btn primary" disabled>
+                            📷 Démarrer le relevé AR (Android)
+                        </button>
+                    </div>
+                    <div class="ar-card">
+                        <h3>2. Sur le plan (PC ou Android)</h3>
+                        <p>Importez un fichier de relevé AR (<code>.json</code>) pris sur le terrain puis cliquez sur les 2 repères sur votre plan pour placer les véhicules.</p>
+                        <button type="button" id="btn-ar-import-json" class="ar-btn secondary">
+                            📂 Importer un relevé AR (.json)
+                        </button>
+                        <input type="file" id="ar-survey-file-input" accept=".json,application/json" style="display: none;">
+                    </div>
+                </div>
+
+                <div id="ar-survey-summary-box" class="ar-summary-box" style="display: none;">
+                    <div id="ar-survey-meta" class="ar-survey-meta"></div>
+                    <div id="ar-survey-anchors-list" class="ar-anchors-list"></div>
+                    <div id="ar-survey-vehicles-list" class="ar-vehicles-list"></div>
+                    <div class="ar-summary-actions">
+                        <button type="button" id="btn-ar-start-align" class="ar-btn primary">🎯 Caler sur le plan (2 clics)</button>
+                        <button type="button" id="btn-ar-download-json" class="ar-btn secondary">💾 Télécharger .json</button>
+                        <button type="button" id="btn-ar-share-json" class="ar-btn secondary" style="display: none;">📤 Partager</button>
+                        <button type="button" id="btn-ar-clear-survey" class="ar-btn cancel">Effacer</button>
+                    </div>
+                </div>
+            </main>
+        </div>
+    </div>
+
+    <!-- Canvas WebGL + DOM Overlay plein écran pour la session WebXR AR Android -->
+    <canvas id="ar-xr-canvas" style="display: none;"></canvas>
+    <div id="ar-xr-overlay" class="ar-xr-overlay" style="display: none;">
+        <div class="ar-hud-top">
+            <div class="ar-hud-header-row">
+                <span id="ar-hud-tracking" class="ar-hud-pill searching">Initialisation AR…</span>
+                <button type="button" id="ar-hud-exit-btn" class="ar-hud-close">✕ Quitter</button>
+            </div>
+            <div class="ar-hud-instruction">
+                <div id="ar-hud-mode-switch" class="ar-hud-mode-switch" style="display: none;">
+                    <button type="button" id="ar-hud-mode-vehicle" class="ar-hud-mode-btn active">🚗 Véhicule</button>
+                    <button type="button" id="ar-hud-mode-landmark" class="ar-hud-mode-btn">📍 Repère unique</button>
+                </div>
+                <div id="ar-hud-step" class="ar-hud-step">Étape 1/2 — Repère fixe R1</div>
+                <div id="ar-hud-substep" class="ar-hud-substep">Visez un point fixe visible sur le plan.</div>
+                <div id="ar-hud-anchor-name-box" class="ar-hud-anchor-box">
+                    <input type="text" id="ar-hud-anchor-input" class="ar-hud-anchor-input" maxlength="50" placeholder="Nom du Repère 1 (ex. Avaloir, Coin bordure…)">
+                    <div class="ar-hud-chips">
+                        <button type="button" class="ar-hud-chip" data-label="Avaloir">Avaloir</button>
+                        <button type="button" class="ar-hud-chip" data-label="Taque d'égout">Taque d'égout</button>
+                        <button type="button" class="ar-hud-chip" data-label="Coin bordure">Coin bordure</button>
+                        <button type="button" class="ar-hud-chip" data-label="Poteau">Poteau</button>
+                        <button type="button" class="ar-hud-chip" data-label="Passage piéton">Passage piéton</button>
+                        <button type="button" class="ar-hud-chip" data-label="Coin façade">Coin façade</button>
+                    </div>
+                </div>
+                <div id="ar-hud-poi-box" class="ar-hud-anchor-box" style="display: none;">
+                    <input type="text" id="ar-hud-poi-input" class="ar-hud-anchor-input" maxlength="50" placeholder="Nom du repère (ex. Débris, Centre roue, Tête victime…)">
+                    <div class="ar-hud-chips">
+                        <button type="button" class="ar-hud-poi-chip" data-label="Débris">Débris</button>
+                        <button type="button" class="ar-hud-poi-chip" data-label="Centre roue">Centre roue</button>
+                        <button type="button" class="ar-hud-poi-chip" data-label="Pieds victime">Pieds victime</button>
+                        <button type="button" class="ar-hud-poi-chip" data-label="Tête victime">Tête victime</button>
+                        <button type="button" class="ar-hud-poi-chip" data-label="Panneau">Panneau</button>
+                        <button type="button" class="ar-hud-poi-chip" data-label="Coin remorque">Coin remorque</button>
+                        <button type="button" class="ar-hud-poi-chip" data-label="Point de choc">Point de choc</button>
+                        <button type="button" class="ar-hud-poi-chip" data-label="Trace freinage">Trace freinage</button>
+                    </div>
+                </div>
+                <div id="ar-hud-live-dist" class="ar-hud-live-dist" style="display: none;">Distance : 0,00 m</div>
+            </div>
+            <div id="ar-hud-drift-banner" class="ar-hud-drift-banner" style="display: none;"></div>
+            <div id="ar-hud-summary" class="ar-hud-summary">Zone 1 • Repères : 0/2 • Véhicules : 0</div>
+        </div>
+
+        <div id="ar-hud-toast" class="ar-hud-toast" style="display: none;"></div>
+
+        <div class="ar-hud-bottom">
+            <div class="ar-hud-btn-row">
+                <button type="button" id="ar-hud-undo-btn" class="ar-hud-btn secondary">↩ Annuler</button>
+                <button type="button" id="ar-hud-autowidth-btn" class="ar-hud-btn secondary" style="display: none;">Largeur 1,80 m</button>
+                <button type="button" id="ar-hud-newzone-btn" class="ar-hud-btn secondary" style="display: none;">📍 + Nouvelle zone</button>
+                <button type="button" id="ar-hud-finish-btn" class="ar-hud-btn success" disabled>✓ Terminer</button>
+            </div>
+            <button type="button" id="ar-hud-place-btn" class="ar-hud-btn capture" disabled>📍 Poser le point</button>
+        </div>
+    </div>
+
+    <!-- Modale de dialogue unifiée (remplace alert / confirm / prompt natifs du navigateur) -->
+    <div id="app-dialog-modal" class="modal" style="z-index: 18000; align-items: center; justify-content: center;">
+        <div class="modal-content app-dialog-content">
+            <header class="modal-header" style="padding-bottom: 10px; margin-bottom: 12px;">
+                <h2 id="app-dialog-title" style="font-size: 16px; margin: 0;">Information</h2>
+                <span class="close-button" id="app-dialog-close">×</span>
+            </header>
+            <main class="modal-body" style="padding: 0; flex-grow: 0; overflow: visible;">
+                <p id="app-dialog-message" class="app-dialog-message"></p>
+                <input type="text" id="app-dialog-input" class="app-dialog-input" style="display: none;">
+                <div class="app-dialog-actions">
+                    <button type="button" id="app-dialog-cancel" class="app-dialog-btn cancel" style="display: none;">Annuler</button>
+                    <button type="button" id="app-dialog-ok" class="app-dialog-btn primary">OK</button>
+                </div>
+            </main>
+        </div>
+    </div>
+
     <!-- Fenêtre modale pour le disclaimer -->
     <div id="disclaimer-modal" class="modal" style="display: flex; z-index: 20000;">
         <div class="modal-content" style="max-width: 600px; height: auto; text-align: center; border: 2px solid #ff4444;">
@@ -984,21 +1149,23 @@
     </script>
     
     <!-- 2. Ensuite les modules dans l'ordre de dépendance -->
-    <script src="modules/state.js?v=20261208-2"></script>
-    <script src="modules/layers.js?v=20261206-1"></script>
+    <script src="modules/state.js?v=20261211-2"></script>
+    <script src="modules/layers.js?v=20261211-1"></script>
     <script src="modules/shape-selection.js?v=20261130-2"></script>
-    <script src="modules/canvas.js?v=20261202-1"></script>
-    <script src="modules/tools.js?v=20261208-1"></script>
-    <script src="modules/project.js?v=20261208-1"></script>
-    <script src="modules/ui.js?v=20261208-1"></script>
-    <script src="modules/export.js?v=20261208-2"></script>
-    <script src="modules/walonmap.js?v=20261208-1"></script>
-    <script src="modules/events.js?v=20261208-5"></script>
+    <script src="modules/canvas.js?v=20261211-2"></script>
+    <script src="modules/tools.js?v=20261211-2"></script>
+    <script src="modules/project.js?v=20261211-1"></script>
+    <script src="modules/ui.js?v=20261211-1"></script>
+    <script src="modules/export.js?v=20261211-3"></script>
+    <script src="modules/walonmap.js?v=20261210-5"></script>
+    <script src="modules/events.js?v=20261211-2"></script>
 	<script src="modules/projections.js?v=20260916-3"></script>
     <script src="modules/layer-transform.js?v=20260916-3"></script>
     <!-- 2bis. Mode guidé (primo-utilisateurs) -->
-    <script src="modules/guide.js?v=20261208-2"></script>
+    <script src="modules/guide.js?v=20261210-2"></script>
+    <!-- 2bis-ar. Relevé véhicules en Réalité Augmentée (WebXR Android, expérimental) -->
+    <script src="modules/ar-survey.js?v=20261211-5"></script>
     <!-- 3. Enfin l'initialisation -->
-    <script src="app.js?v=20261130-2"></script>
+    <script src="app.js?v=20261210-1"></script>
 </body>
 </html>

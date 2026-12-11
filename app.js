@@ -100,6 +100,11 @@
                 ? new window.PlanEditor.GuideManager(state)
                 : null;
 
+            // 📱 Relevé véhicules en Réalité Augmentée (WebXR Android, expérimental)
+            const arSurveyManager = window.PlanEditor.ARSurveyManager
+                ? new window.PlanEditor.ARSurveyManager(state, layerManager, toolsManager, eventManager)
+                : null;
+
             console.log('✅ Managers créés');
 
             // Exposer les instances pour que les autres modules puissent y accéder
@@ -114,7 +119,8 @@
                 projectionManager,
                 projectManager,
                 layerTransformManager,
-                guideManager
+                guideManager,
+                arSurveyManager
             };
 
             console.log('✅ Instances exposées globalement');
@@ -133,6 +139,12 @@
                 if (guideManager) {
                     guideManager.init();
                     console.log('✅ Guide initialisé');
+                }
+
+                // 📱 Initialisation du module AR (WebXR Android, expérimental)
+                if (arSurveyManager) {
+                    arSurveyManager.init();
+                    console.log('✅ Module AR initialisé');
                 }
 
 

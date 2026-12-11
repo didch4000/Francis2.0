@@ -331,14 +331,14 @@
             return { referenceLayer, exportWidth, exportHeight, contentBounds };
         }
 
-        computePdfLayout(imgWidth, imgHeight, formatId, exactScale) {
+        computePdfLayout(imgWidth, imgHeight, formatId, exactScale, useOverlap = false) {
             const formatCfg = this._getPrintFormatConfig(formatId);
             const pageW = formatCfg.pageWidthMm;
             const pageH = formatCfg.pageHeightMm;
             const margin = 10;
             const topOffsetMm = margin + 15; // 25 mm (marge haute + titre)
             const legendReserveMm = formatCfg.legendReserveMm || Math.ceil(pageH / 3); // au moins 1/3 bas pour la légende
-            const availW = pageW - 2 * margin;
+            const availWStandard = pageW - 2 * margin;
             const availH = pageH - topOffsetMm - legendReserveMm;
             const aspectRatio = imgWidth / Math.max(1, imgHeight);
 
@@ -351,8 +351,17 @@
             if (exactScale && pixelsPerMeter > 0 && targetDenom > 0) {
                 const totalWidthMm = (imgWidth / pixelsPerMeter) * (1000 / targetDenom);
                 const totalHeightMm = (imgHeight / pixelsPerMeter) * (1000 / targetDenom);
-                const neededPages = Math.max(1, Math.ceil((totalWidthMm - 1.5) / availW));
-                const numPages = neededPages;
+                const baseNeededPages = Math.max(1, Math.ceil((totalWidthMm - 1.5) / availWStandard));
+                const overlapEnabled = Boolean(useOverlap) && baseNeededPages > 1;
+                const overlapMm = overlapEnabled ? 12 : 0;
+                // Avec recouvrement de 12 mm, réduire légèrement la marge horizontale (10 -> 6 mm,
+                // soit 285 mm utiles sur A4) conserve exactement 2 pages pour 2× A4 et 3 pages pour 3× A4.
+                const marginX = overlapEnabled ? 6 : margin;
+                const availW = pageW - 2 * marginX;
+                const stepW = Math.max(10, availW - overlapMm);
+                const numPages = overlapEnabled
+                    ? Math.max(2, 1 + Math.ceil(Math.max(0, totalWidthMm - availW - 1.5) / stepW))
+                    : baseNeededPages;
                 const overflowHeight = totalHeightMm > availH + 1.5;
                 return {
                     mode: 'exact',
@@ -360,10 +369,13 @@
                     pageW,
                     pageH,
                     margin,
+                    marginX,
                     topOffsetMm,
                     legendReserveMm,
                     availW,
                     availH,
+                    overlapMm,
+                    stepW,
                     pixelsPerMeter,
                     effectiveDenominator: targetDenom,
                     totalWidthMm,
@@ -374,6 +386,7 @@
             }
 
             // Mode "Ajuster sur 1 page" : calculer l'échelle réelle imprimée résultante
+            const availW = availWStandard;
             let fitWidthMm, fitHeightMm;
             if (availW / aspectRatio <= availH) {
                 fitWidthMm = availW;
@@ -393,10 +406,13 @@
                 pageW,
                 pageH,
                 margin,
+                marginX: margin,
                 topOffsetMm,
                 legendReserveMm,
                 availW,
                 availH,
+                overlapMm: 0,
+                stepW: availW,
                 pixelsPerMeter,
                 effectiveDenominator: realDenominator,
                 totalWidthMm: fitWidthMm,
@@ -406,13 +422,18 @@
             };
         }
 
-        updatePdfOptionsBanner(formatId, exactScale) {
+        updatePdfOptionsBanner(formatId, exactScale, useOverlap = false) {
             const banner = document.getElementById('pdf-scale-info-banner');
+            const overlapRow = document.getElementById('pdf-overlap-option-row');
             if (!banner) return;
 
             const { exportWidth, exportHeight } = this._resolveExportReference();
-            const layout = this.computePdfLayout(exportWidth, exportHeight, formatId, exactScale);
+            const layout = this.computePdfLayout(exportWidth, exportHeight, formatId, exactScale, useOverlap);
             const fmtCm = mm => (mm / 10).toLocaleString('fr-FR', { maximumFractionDigits: 1 });
+
+            if (overlapRow) {
+                overlapRow.style.display = (layout.mode === 'exact' && layout.numPages > 1) ? 'flex' : 'none';
+            }
 
             const planRatio = (layout.formatCfg && layout.formatCfg.planRatio === '3/4') ? '3/4' : '2/3';
             const legendRatio = planRatio === '3/4' ? '1/4' : '1/3';
@@ -430,7 +451,10 @@
                 const pagesTxt = layout.numPages > 1
                     ? `${layout.numPages} pages ${layout.formatCfg.paperFormat.toUpperCase()} côte à côte`
                     : `1 page ${layout.formatCfg.paperFormat.toUpperCase()}`;
-                let msg = `Échelle exacte verrouillée 1:${Math.round(layout.effectiveDenominator)} — ${pagesTxt} (${fmtCm(layout.totalWidthMm)} × ${fmtCm(layout.totalHeightMm)} cm pour ${wMeters} × ${hMeters} m terrain, ${legendRatio} bas réservé à la légende).`;
+                const overlapTxt = layout.overlapMm > 0
+                    ? `, recouvrement ${layout.overlapMm} mm + repères de pliure`
+                    : '';
+                let msg = `Échelle exacte verrouillée 1:${Math.round(layout.effectiveDenominator)} — ${pagesTxt} (${fmtCm(layout.totalWidthMm)} × ${fmtCm(layout.totalHeightMm)} cm pour ${wMeters} × ${hMeters} m terrain, ${legendRatio} bas réservé à la légende${overlapTxt}).`;
                 if (layout.overflowHeight) {
                     banner.className = 'warning';
                     msg += ` Attention : la hauteur (${fmtCm(layout.totalHeightMm)} cm) dépasse la hauteur utile au-dessus de la légende (${fmtCm(layout.availH)} cm) et sera rognée. Choisissez 1× A3 ou décochez l'échelle exacte.`;
@@ -504,7 +528,8 @@
 
             const formatId = pdfOptions.formatId || (this.state.printFormat && this.state.printFormat.id) || 'a4-1';
             const exactScale = pdfOptions.exactScale !== false && this.state.scaleInfo.ratio > 0;
-            const layout = this.computePdfLayout(tempCanvas.width, tempCanvas.height, formatId, exactScale);
+            const useOverlap = Boolean(pdfOptions.useOverlap);
+            const layout = this.computePdfLayout(tempCanvas.width, tempCanvas.height, formatId, exactScale, useOverlap);
 
             // Barre d'échelle avec fond blanc et valeur d'échelle réellement imprimée
             if (this.state.scaleInfo.ratio > 0 && scalePosition !== 'none') {
@@ -643,8 +668,8 @@
 
         generatePDF(canvas, title, legendText, layout = null) {
             const { jsPDF } = window.jspdf;
-            const effectiveLayout = layout || this.computePdfLayout(canvas.width, canvas.height, null, true);
-            const { formatCfg, margin, topOffsetMm, legendReserveMm, availW, availH, pixelsPerMeter, effectiveDenominator, numPages, mode } = effectiveLayout;
+            const effectiveLayout = layout || this.computePdfLayout(canvas.width, canvas.height, null, true, false);
+            const { formatCfg, margin, marginX = margin, topOffsetMm, legendReserveMm, availW, availH, overlapMm = 0, stepW = availW, pixelsPerMeter, effectiveDenominator, numPages, mode } = effectiveLayout;
 
             const doc = new jsPDF({
                 orientation: formatCfg.orientation || 'landscape',
@@ -671,13 +696,9 @@
                     doc.text(`Page ${pageIndex + 1} / ${totalPages}`, pageWidth - margin, margin + 5, { align: 'right' });
                 }
 
-                // Légende sur la première page, dans le tiers bas réservé de la feuille
+                // Légende sur la première page, dans la zone basse réservée de la feuille
                 if (pageIndex === 0 && legendText) {
                     const legendTextY = Math.max(imageBottomY + 4, legendZoneTopY + 3);
-                    doc.setDrawColor(210, 210, 210);
-                    doc.setLineWidth(0.25);
-                    doc.line(margin, legendTextY - 2, pageWidth - margin, legendTextY - 2);
-                    doc.setDrawColor(0, 0, 0);
 
                     doc.setFontSize(9);
                     doc.text(legendText, margin, legendTextY + 1, {
@@ -713,6 +734,7 @@
 
             if (mode === 'exact' && pixelsPerMeter > 0 && effectiveDenominator > 0) {
                 const slicePx = (availW * effectiveDenominator / 1000) * pixelsPerMeter;
+                const stepPx = (stepW * effectiveDenominator / 1000) * pixelsPerMeter;
                 const maxCropHeightPx = Math.min(
                     canvas.height,
                     Math.round((availH * effectiveDenominator / 1000) * pixelsPerMeter)
@@ -720,13 +742,35 @@
                 const sliceHeightPx = effectiveLayout.overflowHeight ? maxCropHeightPx : canvas.height;
                 const sliceHeightMm = (sliceHeightPx / pixelsPerMeter) * (1000 / effectiveDenominator);
 
+                const drawJoinMark = (xPos, labelTxt, alignMode) => {
+                    const yTop = y_pdf;
+                    const yBot = y_pdf + sliceHeightMm;
+                    doc.setDrawColor(110, 110, 110);
+                    doc.setLineWidth(0.25);
+                    // Repères discrets au-dessus et en dessous du plan (sans tracer sur le dessin)
+                    doc.line(xPos, yTop - 4.5, xPos, yTop - 0.5);
+                    doc.line(xPos - 1.5, yTop - 2.5, xPos + 1.5, yTop - 2.5);
+                    doc.line(xPos, yBot + 0.5, xPos, yBot + 4.5);
+                    doc.line(xPos - 1.5, yBot + 2.5, xPos + 1.5, yBot + 2.5);
+
+                    doc.setFontSize(6.5);
+                    doc.setTextColor(100, 100, 100);
+                    const tx = alignMode === 'right' ? xPos - 2 : xPos + 2;
+                    doc.text(labelTxt, tx, yTop - 2.2, { align: alignMode });
+                    doc.text(labelTxt, tx, yBot + 3.8, { align: alignMode });
+                    doc.setDrawColor(0, 0, 0);
+                    doc.setTextColor(0, 0, 0);
+                };
+
                 for (let p = 0; p < numPages; p++) {
                     if (p > 0) {
                         doc.addPage(formatCfg.paperFormat || 'a4', formatCfg.orientation || 'landscape');
                     }
 
-                    const x0 = Math.round(p * slicePx);
-                    const x1 = (p === numPages - 1) ? canvas.width : Math.min(canvas.width, Math.round((p + 1) * slicePx));
+                    const x0 = Math.round(p * stepPx);
+                    const x1 = (p === numPages - 1)
+                        ? canvas.width
+                        : Math.min(canvas.width, Math.round(x0 + slicePx));
                     const sliceW = Math.max(1, x1 - x0);
                     const sliceWidthMm = (sliceW / pixelsPerMeter) * (1000 / effectiveDenominator);
 
@@ -738,10 +782,22 @@
                     sliceCtx.fillRect(0, 0, sliceW, sliceHeightPx);
                     sliceCtx.drawImage(canvas, x0, 0, sliceW, sliceHeightPx, 0, 0, sliceW, sliceHeightPx);
 
-                    // Centré sur 1 page, sinon collé à gauche pour un raccordement précis des feuilles
-                    const x_pdf = numPages === 1 ? (pageWidth - sliceWidthMm) / 2 : margin;
+                    // Centré sur 1 page, sinon calé sur marginX pour un raccordement précis des feuilles
+                    const x_pdf = numPages === 1 ? (pageWidth - sliceWidthMm) / 2 : marginX;
                     const imgData = sliceCanvas.toDataURL('image/png');
                     doc.addImage(imgData, 'PNG', x_pdf, y_pdf, sliceWidthMm, sliceHeightMm);
+
+                    // Repères de pliure / raccord lorsque le recouvrement est activé
+                    if (overlapMm > 0 && numPages > 1) {
+                        if (p < numPages - 1) {
+                            const rightSeamX = x_pdf + stepW;
+                            drawJoinMark(rightSeamX, `Plier / Raccord p.${p + 2}`, 'right');
+                        }
+                        if (p > 0) {
+                            const leftSeamX = x_pdf;
+                            drawJoinMark(leftSeamX, `Raccord p.${p}`, 'left');
+                        }
+                    }
 
                     renderPageChrome(p, numPages, y_pdf + sliceHeightMm);
                 }
@@ -768,9 +824,12 @@
             document.body.removeChild(a);
         }
 
-        promptForPDFExport() {
-            const title = prompt("Veuillez entrer un titre pour le document PDF :", 
-                "Croquis approximatif accident survenu le ...... à....");
+        async promptForPDFExport() {
+            const title = await window.PlanEditor.showPrompt(
+                "Veuillez entrer un titre pour le document PDF :",
+                "Croquis approximatif accident survenu le ...... à....",
+                { title: "Titre du document PDF", okLabel: "Continuer" }
+            );
             if (title === null) return;
 
             const defaultLegend = `Légende:

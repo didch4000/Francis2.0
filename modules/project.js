@@ -16,7 +16,11 @@
             try {
                 // Si pas de nom fourni, demander à l'utilisateur
                 if (!projectName) {
-                    projectName = prompt('Nom du projet :', this.currentProjectName || 'Mon_Plan');
+                    projectName = await window.PlanEditor.showPrompt(
+                        'Nom du projet :',
+                        this.currentProjectName || 'Mon_Plan',
+                        { title: 'Sauvegarder le projet', okLabel: 'Enregistrer' }
+                    );
                     if (!projectName) return false; // Annulé par l'utilisateur
                 }
 
@@ -70,11 +74,12 @@
 
                 // Demander confirmation avant de remplacer le projet actuel
                 if (this.state.layers.length > 0) {
-                    const confirm = window.confirm(
+                    const confirmed = await window.PlanEditor.showConfirm(
                         'Charger ce projet remplacera le travail actuel. Voulez-vous continuer ?\n\n' +
-                        'Conseil : Sauvegardez d\'abord votre travail actuel si nécessaire.'
+                        'Conseil : Sauvegardez d\'abord votre travail actuel si nécessaire.',
+                        { title: 'Charger un projet', okLabel: 'Continuer' }
                     );
-                    if (!confirm) return false;
+                    if (!confirmed) return false;
                 }
 
                 // Charger le projet
@@ -705,7 +710,11 @@
                 if (navigator.clipboard && navigator.clipboard.readText) {
                     clipboardData = await navigator.clipboard.readText();
                 } else {
-                    clipboardData = prompt('Collez les données du projet ici :');
+                    clipboardData = await window.PlanEditor.showPrompt(
+                        'Collez les données du projet ici :',
+                        '',
+                        { title: 'Importer depuis le presse-papiers', okLabel: 'Importer' }
+                    );
                     if (!clipboardData) return false;
                 }
                 

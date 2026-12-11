@@ -788,8 +788,12 @@
             this.state.notifyLayersUpdated();
         }
 
-        deleteLayer(id) {
-            if (!confirm("Êtes-vous sûr de vouloir supprimer ce calque ? Cette action est irréversible.")) return;
+        async deleteLayer(id) {
+            const ok = await window.PlanEditor.showConfirm(
+                "Êtes-vous sûr de vouloir supprimer ce calque ? Cette action est irréversible.",
+                { title: "Supprimer le calque", okLabel: "Supprimer" }
+            );
+            if (!ok) return;
             
             const index = this.state.layers.findIndex(l => l.id === id);
             if (index === -1) return;

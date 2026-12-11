@@ -38,7 +38,7 @@
 
             // Configuration
             this.fabricPropertiesToInclude = [
-                'isBaseline', 'isZeroPoint', 'isProjectionElement', 'isLandmark', 'isVehicle',
+                'isBaseline', 'isZeroPoint', 'isProjectionElement', 'isLandmark', 'isLandmarkLabel', 'landmarkName', 'landmarkLabelForId', 'isVehicle',
                 'isMeasurement', 'isScaleBar', 'isControlPoint', 'isStriped', 'stripeAngle',
                 'stripeColor', 'stripeThickness', 'originalColor', 'id', 'measureId', 'projectionId',
                 'projectionVehicleId', 'projectionLandmarkId', 'projectionCorner', 'projectionRole',
@@ -361,6 +361,137 @@
             frameH
         };
     };
+
+    // Modales de dialogue unifiées (remplacent les alert / confirm / prompt natifs "Cette page indique")
+    const _dialogQueue = [];
+    let _dialogActive = false;
+    const _nativeAlert = (typeof window !== 'undefined' && typeof window.alert === 'function')
+        ? window.alert.bind(window)
+        : null;
+
+    function _runNextDialog() {
+        if (_dialogActive || _dialogQueue.length === 0) return;
+        const req = _dialogQueue.shift();
+        const modal = (typeof document !== 'undefined') ? document.getElementById('app-dialog-modal') : null;
+        const titleEl = modal ? document.getElementById('app-dialog-title') : null;
+        const msgEl = modal ? document.getElementById('app-dialog-message') : null;
+        const inputEl = modal ? document.getElementById('app-dialog-input') : null;
+        const okBtn = modal ? document.getElementById('app-dialog-ok') : null;
+        const cancelBtn = modal ? document.getElementById('app-dialog-cancel') : null;
+        const closeBtn = modal ? document.getElementById('app-dialog-close') : null;
+
+        if (!modal || !msgEl || !okBtn) {
+            if (req.type === 'alert') {
+                if (_nativeAlert) _nativeAlert(req.message);
+                req.resolve(undefined);
+            } else if (req.type === 'confirm') {
+                req.resolve(typeof window.confirm === 'function' ? window.confirm(req.message) : false);
+            } else {
+                req.resolve(typeof window.prompt === 'function' ? window.prompt(req.message, req.defaultValue || '') : null);
+            }
+            _runNextDialog();
+            return;
+        }
+
+        _dialogActive = true;
+        if (titleEl) titleEl.textContent = req.title || (req.type === 'confirm' ? 'Confirmation' : req.type === 'prompt' ? 'Saisie' : 'Information');
+        msgEl.textContent = String(req.message != null ? req.message : '');
+
+        if (inputEl) {
+            if (req.type === 'prompt') {
+                inputEl.style.display = 'block';
+                inputEl.value = req.defaultValue != null ? String(req.defaultValue) : '';
+                inputEl.placeholder = req.placeholder || '';
+            } else {
+                inputEl.style.display = 'none';
+                inputEl.value = '';
+            }
+        }
+
+        okBtn.textContent = req.okLabel || (req.type === 'alert' ? 'OK' : 'Valider');
+        if (cancelBtn) {
+            cancelBtn.textContent = req.cancelLabel || 'Annuler';
+            cancelBtn.style.display = req.type === 'alert' ? 'none' : 'inline-block';
+        }
+
+        const finish = (result) => {
+            modal.style.display = 'none';
+            okBtn.onclick = null;
+            if (cancelBtn) cancelBtn.onclick = null;
+            if (closeBtn) closeBtn.onclick = null;
+            modal.onclick = null;
+            document.removeEventListener('keydown', onKeyDown, true);
+            _dialogActive = false;
+            req.resolve(result);
+            _runNextDialog();
+        };
+
+        const accept = () => {
+            if (req.type === 'prompt') finish(inputEl ? inputEl.value : '');
+            else if (req.type === 'confirm') finish(true);
+            else finish(undefined);
+        };
+
+        const dismiss = () => {
+            if (req.type === 'prompt') finish(null);
+            else if (req.type === 'confirm') finish(false);
+            else finish(undefined);
+        };
+
+        const onKeyDown = (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                dismiss();
+            } else if (e.key === 'Enter') {
+                e.preventDefault();
+                e.stopPropagation();
+                accept();
+            }
+        };
+
+        okBtn.onclick = accept;
+        if (cancelBtn) cancelBtn.onclick = dismiss;
+        if (closeBtn) closeBtn.onclick = dismiss;
+        modal.onclick = (e) => {
+            if (e.target === modal) dismiss();
+        };
+        document.addEventListener('keydown', onKeyDown, true);
+
+        modal.style.display = 'flex';
+        setTimeout(() => {
+            if (req.type === 'prompt' && inputEl) {
+                inputEl.focus();
+                inputEl.select();
+            } else {
+                okBtn.focus();
+            }
+        }, 20);
+    }
+
+    function enqueueDialog(req) {
+        return new Promise((resolve) => {
+            _dialogQueue.push({ ...req, resolve });
+            _runNextDialog();
+        });
+    }
+
+    window.PlanEditor.showAlert = function(message, options = {}) {
+        return enqueueDialog({ type: 'alert', message, ...options });
+    };
+    window.PlanEditor.showConfirm = function(message, options = {}) {
+        return enqueueDialog({ type: 'confirm', message, ...options });
+    };
+    window.PlanEditor.showPrompt = function(message, defaultValue = '', options = {}) {
+        return enqueueDialog({ type: 'prompt', message, defaultValue, ...options });
+    };
+
+    // Remplace automatiquement les alert() natifs par la modale stylée de l'application
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+        window.alert = function(message) {
+            window.PlanEditor.showAlert(message);
+        };
+    }
 
     // Exposer dans le namespace global
     window.PlanEditor.StateManager = StateManager;

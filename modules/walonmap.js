@@ -293,6 +293,84 @@
         };
     })();
 
+    // Conversion WGS84 / ETRS89 (lat, lon en degrés) -> Belge 1972 / Lambert 72 (EPSG:31370)
+    // Inverse exacte de la transformation Helmert BD72 -> WGS84 (précision < 1 m en Wallonie)
+    const wgs84ToLb72 = (() => {
+        const D2R = Math.PI / 180;
+        const aWgs = 6378137;
+        const fWgs = 1 / 298.257223563;
+        const eWgs2 = 2 * fWgs - fWgs * fWgs;
+
+        const a72 = 6378388;
+        const f72 = 1 / 297;
+        const e72 = Math.sqrt(2 * f72 - f72 * f72);
+        const e72_2 = e72 * e72;
+        const mFn = phi => Math.cos(phi) / Math.sqrt(1 - e72_2 * Math.sin(phi) ** 2);
+        const tFn = phi => Math.tan(Math.PI / 4 - phi / 2) /
+            (((1 - e72 * Math.sin(phi)) / (1 + e72 * Math.sin(phi))) ** (e72 / 2));
+        const p1 = 49.8333339 * D2R, p2 = 51.1666672333333 * D2R;
+        const n = (Math.log(mFn(p1)) - Math.log(mFn(p2))) / (Math.log(tFn(p1)) - Math.log(tFn(p2)));
+        const F = mFn(p1) / (n * tFn(p1) ** n);
+        const rho0 = a72 * F * tFn(90 * D2R) ** n;
+        const lon0 = 4.36748666666667 * D2R;
+        const fe = 150000.013, fn = 5400088.438;
+
+        // Paramètres inverses WGS84 -> BD72 (opposés de BD72 -> WGS84)
+        const T = [106.8686, -52.2978, 103.7239, -0.3366, 0.457, -1.8422, 1.2747];
+        const ARC = D2R / 3600;
+
+        return (latDeg, lonDeg) => {
+            if (!Number.isFinite(latDeg) || !Number.isFinite(lonDeg)) return null;
+            const phiW = latDeg * D2R;
+            const lamW = lonDeg * D2R;
+            const sW = Math.sin(phiW), cW = Math.cos(phiW);
+            const NW = aWgs / Math.sqrt(1 - eWgs2 * sW * sW);
+            const X = NW * cW * Math.cos(lamW);
+            const Y = NW * cW * Math.sin(lamW);
+            const Z = NW * (1 - eWgs2) * sW;
+
+            const k = 1 + T[6] * 1e-6;
+            const rx = T[3] * ARC, ry = T[4] * ARC, rz = T[5] * ARC;
+            const X2 = T[0] + k * (X - rz * Y + ry * Z);
+            const Y2 = T[1] + k * (rz * X + Y - rx * Z);
+            const Z2 = T[2] + k * (-ry * X + rx * Y + Z);
+
+            const pEq = Math.hypot(X2, Y2);
+            let phi = Math.atan2(Z2, pEq * (1 - e72_2));
+            for (let i = 0; i < 8; i++) {
+                const N = a72 / Math.sqrt(1 - e72_2 * Math.sin(phi) ** 2);
+                const h = pEq / Math.cos(phi) - N;
+                phi = Math.atan2(Z2, pEq * (1 - e72_2 * N / (N + h)));
+            }
+            const lam = Math.atan2(Y2, X2);
+            const rho = a72 * F * tFn(phi) ** n;
+            const th = n * (lam - lon0);
+            return {
+                x: fe + rho * Math.sin(th),
+                y: fn + rho0 - rho * Math.cos(th)
+            };
+        };
+    })();
+
+    // Détection smartphone / tablette (Android, iOS, iPadOS, appareils tactiles)
+    function isMobileOrTabletDevice() {
+        if (typeof navigator === 'undefined') return false;
+        const ua = navigator.userAgent || '';
+        if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Tablet/i.test(ua)) {
+            return true;
+        }
+        // iPadOS 13+ se présente comme Macintosh mais avec écran tactile multipoint
+        if (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) {
+            return true;
+        }
+        if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+            if (window.matchMedia('(pointer: coarse)').matches && (navigator.maxTouchPoints || 0) > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // Limites de déplacement en Lambert 72 (EPSG:31370) pour ne pas "se perdre"
     const LIMITS = { xmin: 2000, ymin: 2000, xmax: 300000, ymax: 250000 };
     const MAX_WIDTH_M = 300000;  // vue la plus large (~toute la Wallonie)
@@ -343,8 +421,54 @@
     const PREVIEW_SCALE_STORAGE = 'walonmap.importScale';
     const PREVIEW_FORMAT_STORAGE = 'walonmap.printFormat';
     const PREVIEW_RATIO_STORAGE = 'walonmap.planRatio';
+    const PREVIEW_ORTHO_STORAGE = 'walonmap.orthoService';
     const DEFAULT_PRINT_FORMAT_ID = 'a4-1';
     const DEFAULT_PLAN_RATIO = '2/3';
+    const DEFAULT_ORTHO_SERVICE = 'IMAGERIE/ORTHO_2026_PRINTEMPS';
+
+    // Matrice de cohérence Échelle <-> Format papier (impression à 100 %) :
+    // - 1:100 et 1:200 : trop étroits sur 1× A4 -> 2× A4, 3× A4 ou 1× A3
+    // - 1:250 : tous les formats sont cohérents
+    // - 1:500 et 1:1000 : 1× A4 ou 1× A3 (2×/3× A4 couvriraient jusqu'à 831 m)
+    const SCALE_ALLOWED_FORMATS = {
+        100:  ['a4-2', 'a4-3', 'a3-1'],
+        200:  ['a4-2', 'a4-3', 'a3-1'],
+        250:  ['a4-1', 'a4-2', 'a4-3', 'a3-1'],
+        500:  ['a4-1', 'a3-1'],
+        1000: ['a4-1', 'a3-1']
+    };
+
+    function getAllowedFormatsForScale(scale) {
+        return SCALE_ALLOWED_FORMATS[scale] || ['a4-1', 'a4-2', 'a4-3', 'a3-1'];
+    }
+
+    function isFormatAllowedForScale(formatId, scale) {
+        return getAllowedFormatsForScale(scale).includes(formatId);
+    }
+
+    function getDefaultFormatForScale(scale) {
+        const allowed = getAllowedFormatsForScale(scale);
+        return allowed[0] || DEFAULT_PRINT_FORMAT_ID;
+    }
+
+    // Formate un nom de service SPW (ex. IMAGERIE/ORTHO_2025_PRINTEMPS) en libellé lisible
+    // et clé de tri décroissante (année la plus récente en premier, Été avant Printemps).
+    function parseOrthoServiceName(serviceName) {
+        const m = /^IMAGERIE\/ORTHO_(\d{4})(?:_(\d{4}))?(?:_(PRINTEMPS|ETE))?$/.exec(serviceName || '');
+        if (!m) return null;
+        const y1 = parseInt(m[1], 10);
+        const y2 = m[2] ? parseInt(m[2], 10) : y1;
+        const season = m[3] || '';
+        const seasonRank = season === 'ETE' ? 3 : (season === 'PRINTEMPS' ? 1 : 2);
+        let label = m[2] ? `${y1}–${y2}` : `${y1}`;
+        if (season === 'PRINTEMPS') label += ' (Printemps)';
+        else if (season === 'ETE') label += ' (Été)';
+        return {
+            service: serviceName,
+            label,
+            sortKey: y2 * 10 + seasonRank
+        };
+    }
     function getPrintFormatConfig(formatId, planRatio = DEFAULT_PLAN_RATIO) {
         if (window.PlanEditor && typeof window.PlanEditor.resolvePrintFormatConfig === 'function') {
             return window.PlanEditor.resolvePrintFormatConfig(formatId, planRatio);
@@ -453,8 +577,20 @@
                 const ratioBtn = e.target.closest('.webview-ratio-btn');
                 if (ratioBtn && this.preview) {
                     this.setPreviewPlanRatio(ratioBtn.dataset.planRatio);
+                    return;
+                }
+                const orthoToggleBtn = e.target.closest('#btn-webview-preview-toggle-ortho');
+                if (orthoToggleBtn && this.preview) {
+                    this.togglePreviewOrtho();
                 }
             });
+            const orthoSelect = document.getElementById('webview-preview-ortho-select');
+            if (orthoSelect) {
+                orthoSelect.addEventListener('change', (e) => {
+                    if (this.preview) this.setPreviewOrthoService(e.target.value);
+                });
+            }
+            this.refreshOrthoCampaignList();
             document.getElementById('btn-webview-preview-flip').addEventListener('click', () => {
                 if (this.preview) this.flipPreviewRotation();
             });
@@ -601,7 +737,60 @@
             document.getElementById('webview-container').style.display = 'flex';
 
             if (!this.bbox) this.initializeView();
+            this.updateImportButtonState();
             this.render();
+
+            // Sur GSM ou tablette : centrer automatiquement sur la position GPS au 1:500 sur le Fond léger
+            if (isMobileOrTabletDevice() && !this._gpsAutoCentered && typeof navigator !== 'undefined' && navigator.geolocation) {
+                this._gpsAutoCentered = true;
+                this.centerOnUserGPS();
+            }
+        }
+
+        centerOnUserGPS() {
+            if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+            const requestToken = (this._gpsRequestToken = (this._gpsRequestToken || 0) + 1);
+
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    if (requestToken !== this._gpsRequestToken) return;
+                    if (!this.isVisible()) return;
+
+                    const lb72 = wgs84ToLb72(pos.coords.latitude, pos.coords.longitude);
+                    if (!lb72 || !Number.isFinite(lb72.x) || !Number.isFinite(lb72.y)) return;
+
+                    // Vérifier que les coordonnées se situent dans l'emprise couverte (Belgique / Wallonie)
+                    if (lb72.x < LIMITS.xmin || lb72.x > LIMITS.xmax || lb72.y < LIMITS.ymin || lb72.y > LIMITS.ymax) {
+                        console.warn('⚠️ [Walonmap GPS] Position hors emprise Wallonie/Belgique:', lb72);
+                        return;
+                    }
+
+                    const { widthPx, heightPx } = this.getMapAreaSize();
+                    this.bbox = this.aspectAdjustedBox(
+                        lb72.x, lb72.y,
+                        ZOOM_LEVELS[ADDRESS_ZOOM_INDEX].resolution * widthPx, // 1:500
+                        widthPx, heightPx
+                    );
+                    this.activeBasemap = 'leger';
+                    this.autoLeger = true;
+                    this.syncBasemapSelect();
+
+                    if (!this.piccLeaves || !this.piccLeaves.size) {
+                        document.querySelectorAll(
+                            '#webview-picc-menu .webview-picc-theme, #webview-picc-menu .webview-picc-leaf'
+                        ).forEach(cb => { cb.checked = true; cb.indeterminate = false; });
+                        this.piccLeaves = new Set(PICC_ALL_LEAVES);
+                    }
+                    this.setPiccThemeChecked(PICC_VOIRIE_ID, false);
+                    this.piccManual = false;
+                    this.setPiccVisible(true);
+                    console.log(`📍 [Walonmap GPS] Vue centrée au 1:500 (Fond léger) sur (${lb72.x.toFixed(1)}, ${lb72.y.toFixed(1)})`);
+                },
+                (err) => {
+                    console.warn('⚠️ [Walonmap GPS] Géolocalisation indisponible ou refusée:', err && err.message ? err.message : err);
+                },
+                { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+            );
         }
 
         hide() {
@@ -1320,6 +1509,28 @@
             const denominator = Math.round(mPerPx * PX_PER_CM * 100);
             document.getElementById('webview-scale-denominator').textContent =
                 `Échelle écran ≈ 1:${denominator.toLocaleString('fr-FR')}`;
+            this.updateImportButtonState(denominator);
+        }
+
+        // Grise « Utiliser comme fond » tant qu'aucune adresse n'a été entrée
+        // et que le niveau de zoom n'atteint pas au moins 1:1 000 (<= 1 000).
+        // (Une recherche d'adresse ou le GPS mobile zoome automatiquement au 1:500.)
+        updateImportButtonState(denominator = null) {
+            const btn = document.getElementById('btn-webview-import');
+            if (!btn) return;
+            let denom = denominator;
+            if (!Number.isFinite(denom) && this.bbox) {
+                const { widthPx } = this.getMapAreaSize();
+                if (widthPx > 0) {
+                    const mPerPx = (this.bbox.xmax - this.bbox.xmin) / widthPx;
+                    denom = Math.round(mPerPx * PX_PER_CM * 100);
+                }
+            }
+            const canImport = Number.isFinite(denom) && denom <= 1050;
+            btn.disabled = !canImport;
+            btn.title = canImport
+                ? 'Utiliser cette vue comme image de fond du plan'
+                : "Saisissez une adresse ou zoomez au moins à l'échelle 1:1 000 pour utiliser cette vue comme fond";
         }
 
         // ========== INTERACTIONS ==========
@@ -1377,6 +1588,7 @@
                 ymin: ay - (heightPx - cy) * res,
                 ymax: ay + cy * res
             });
+            this.updateImportButtonState(ZOOM_LEVELS[index].scale);
             this.scheduleRender();
         }
 
@@ -1457,6 +1669,8 @@
         goToCandidate(candidate) {
             const [x, y] = candidate.geotag.geometry.coordinates;
             if (![x, y].every(Number.isFinite)) return;
+            // Annuler tout centrage GPS en attente si l'utilisateur a choisi une adresse
+            this._gpsRequestToken = (this._gpsRequestToken || 0) + 1;
 
             // Signal pour le mode guidé (modules/guide.js) : adresse choisie
             document.dispatchEvent(new CustomEvent('walonmap-address-selected'));
@@ -1785,22 +1999,45 @@
 
             // Échelle finale : dernier choix validé, sinon le défaut
             let scale = PREVIEW_DEFAULT_SCALE;
+            let orthoService = DEFAULT_ORTHO_SERVICE;
+            const orthoSelect = document.getElementById('webview-preview-ortho-select');
+            if (orthoSelect && orthoSelect.options.length > 0) {
+                orthoService = orthoSelect.options[0].value;
+            }
             try {
                 const saved = parseInt(localStorage.getItem(PREVIEW_SCALE_STORAGE), 10);
                 if (PREVIEW_SCALES.includes(saved)) scale = saved;
+                const savedOrtho = localStorage.getItem(PREVIEW_ORTHO_STORAGE);
+                if (savedOrtho && orthoSelect && Array.from(orthoSelect.options).some(o => o.value === savedOrtho)) {
+                    orthoService = savedOrtho;
+                }
             } catch (e) { /* stockage indisponible : défaut */ }
+
+            // Garantir la cohérence entre l'échelle et le format papier dès l'ouverture
+            if (!isFormatAllowedForScale(formatId, scale)) {
+                formatId = getDefaultFormatForScale(scale);
+            }
+            const resolvedFormatCfg = getPrintFormatConfig(formatId, planRatio);
+            const resolvedFrameW = resolvedFormatCfg.frameW;
+            const resolvedFrameH = resolvedFormatCfg.frameH;
+
+            if (orthoSelect) orthoSelect.value = orthoService;
+            const orthoToggleBtn = document.getElementById('btn-webview-preview-toggle-ortho');
+            if (orthoToggleBtn) orthoToggleBtn.classList.remove('active');
 
             this.preview = {
                 rotation,
                 scaleDenominator: scale,
-                printFormat: formatCfg.id,
-                planRatio: formatCfg.planRatio || DEFAULT_PLAN_RATIO,
-                frameW, frameH,
+                printFormat: resolvedFormatCfg.id,
+                planRatio: resolvedFormatCfg.planRatio || DEFAULT_PLAN_RATIO,
+                orthoService,
+                showOrthoPreview: false,
+                frameW: resolvedFrameW, frameH: resolvedFrameH,
                 // Centre initial : si une ligne de base a été tracée, centrer
                 // la vue autour d'elle en la plaçant dans le tiers bas du cadre ;
                 // sinon reprendre le centre de la vue courante.
                 center: (() => {
-                    const baselineCenter = this.computeBaselineFramedCenter(rotation, scale, frameH);
+                    const baselineCenter = this.computeBaselineFramedCenter(rotation, scale, resolvedFrameH);
                     if (baselineCenter) return baselineCenter;
                     const view = (this.currentImage && this.currentImage.bbox)
                         ? this.currentImage.bbox : this.bbox;
@@ -1824,9 +2061,7 @@
             document.querySelectorAll('.webview-scale-btn').forEach(b => {
                 b.classList.toggle('active', parseInt(b.dataset.scale, 10) === scale);
             });
-            document.querySelectorAll('.webview-format-btn').forEach(b => {
-                b.classList.toggle('active', b.dataset.printFormat === formatCfg.id);
-            });
+            this.syncPreviewFormatButtons();
             document.querySelectorAll('.webview-ratio-btn').forEach(b => {
                 b.classList.toggle('active', b.dataset.planRatio === (formatCfg.planRatio || DEFAULT_PLAN_RATIO));
             });
@@ -1954,13 +2189,23 @@
             source.fetchedH = Math.max(2, Math.floor(source.heightPx * capF));
 
             const basemap = this.getActiveLayers().find(l => l.isBasemap);
+            const activePreviewBase = pv.showOrthoPreview
+                ? {
+                    id: 'base:ortho-preview',
+                    def: {
+                        url: `${ARCGIS}/${pv.orthoService || DEFAULT_ORTHO_SERVICE}/MapServer/export`,
+                        opaque: true,
+                        format: 'jpg'
+                    }
+                }
+                : basemap;
             const wantPicc = this.piccLeaves && this.piccLeaves.size > 0;
 
             try {
                 const [fondUrl, piccUrl] = await Promise.all([
-                    basemap.def.wmts
+                    activePreviewBase.def.wmts
                         ? this.renderIgnLayer(source.bbox, source.fetchedW, source.fetchedH)
-                        : this.fetchExportImage(basemap, source.bbox, source.fetchedW, source.fetchedH),
+                        : this.fetchExportImage(activePreviewBase, source.bbox, source.fetchedW, source.fetchedH),
                     wantPicc
                         ? this.fetchReprojectedLb08({ id: 'ovl:picc', def: OVERLAYS.picc },
                             source.bbox, source.fetchedW, source.fetchedH)
@@ -2036,8 +2281,9 @@
                 // Dimensions réelles de la zone qui sera importée et format papier associé
                 const fmt = v => v.toLocaleString('fr-FR', { maximumFractionDigits: 1 });
                 const formatCfg = getPrintFormatConfig(pv.printFormat);
+                const legendRatioTxt = (pv.planRatio === '3/4') ? '1/4' : '1/3';
                 document.getElementById('webview-preview-dims').textContent =
-                    `Zone à importer : ${fmt(pv.frameW * mPerPx)} m × ${fmt(pv.frameH * mPerPx)} m — 1:${pv.scaleDenominator} — ${formatCfg.label} (1/3 bas réservé légende)`;
+                    `Zone à importer : ${fmt(pv.frameW * mPerPx)} m × ${fmt(pv.frameH * mPerPx)} m — 1:${pv.scaleDenominator} — ${formatCfg.label} (${legendRatioTxt} bas réservé légende)`;
             } catch (e) {
                 console.error("🌍 [WALONMAP] Erreur de préparation de l'aperçu:", e);
                 if (this.previewAlive(pv, seq)) {
@@ -2232,12 +2478,52 @@
             this.renderPreview();
         }
 
-        // Choisit l'échelle finale (presets) et re-rend l'aperçu ; mémorisé
-        // pour la prochaine importation
+        // Synchronise l'état actif/grisé des boutons de format papier selon l'échelle choisie
+        syncPreviewFormatButtons() {
+            const pv = this.preview;
+            if (!pv) return;
+            const allowed = getAllowedFormatsForScale(pv.scaleDenominator);
+            document.querySelectorAll('.webview-format-btn').forEach(b => {
+                const fmtId = b.dataset.printFormat;
+                const ok = allowed.includes(fmtId);
+                b.disabled = !ok;
+                b.classList.toggle('active', ok && fmtId === pv.printFormat);
+                if (!ok) {
+                    if (fmtId === 'a4-1') {
+                        b.title = `Incompatible avec l'échelle 1:${pv.scaleDenominator} à 100 % (zone trop étroite sur 1× A4 — utilisez 2× A4, 3× A4 ou 1× A3)`;
+                    } else {
+                        b.title = `Inutile à l'échelle 1:${pv.scaleDenominator} (1× A4 ou 1× A3 couvre déjà une grande longueur de route)`;
+                    }
+                } else {
+                    b.title = '';
+                }
+            });
+        }
+
+        // Choisit l'échelle finale (presets), ajuste le format papier si
+        // l'ancien format devient incohérent, et re-rend l'aperçu
         setPreviewScale(scale) {
             const pv = this.preview;
             if (!pv || pv.busy || !PREVIEW_SCALES.includes(scale) || pv.scaleDenominator === scale) return;
             pv.scaleDenominator = scale;
+
+            let formatChanged = false;
+            if (!isFormatAllowedForScale(pv.printFormat, scale)) {
+                const nextFmtId = getDefaultFormatForScale(scale);
+                const nextCfg = getPrintFormatConfig(nextFmtId, pv.planRatio || DEFAULT_PLAN_RATIO);
+                if (pv.display && pv.displayScale && !(this.tracedBaseline && !pv.userDragged)) {
+                    pv.center = this.framedCenter();
+                }
+                pv.printFormat = nextCfg.id;
+                pv.frameW = nextCfg.frameW;
+                pv.frameH = nextCfg.frameH;
+                pv.offset = { x: 0, y: 0 };
+                pv.display = null;
+                pv.imgSize = null;
+                formatChanged = true;
+                try { localStorage.setItem(PREVIEW_FORMAT_STORAGE, nextCfg.id); } catch (e) { /* ignore */ }
+            }
+
             if (this.tracedBaseline && !pv.userDragged) {
                 const baselineCenter = this.computeBaselineFramedCenter(pv.rotation, scale, pv.frameH);
                 if (baselineCenter) {
@@ -2250,7 +2536,12 @@
             document.querySelectorAll('.webview-scale-btn').forEach(b => {
                 b.classList.toggle('active', parseInt(b.dataset.scale, 10) === scale);
             });
+            this.syncPreviewFormatButtons();
             try { localStorage.setItem(PREVIEW_SCALE_STORAGE, String(scale)); } catch (e) { /* ignore */ }
+            if (formatChanged) {
+                this.updatePreviewPageGuides();
+                this.applyPreviewLayout();
+            }
             this.renderPreview();
         }
 
@@ -2261,6 +2552,7 @@
             const pv = this.preview;
             const formatsMap = window.PlanEditor && window.PlanEditor.PRINT_FORMATS;
             if (!pv || pv.busy || !formatsMap || !formatsMap[formatId] || pv.printFormat === formatId) return;
+            if (!isFormatAllowedForScale(formatId, pv.scaleDenominator)) return;
             const formatCfg = getPrintFormatConfig(formatId, pv.planRatio || DEFAULT_PLAN_RATIO);
             if (this.tracedBaseline && !pv.userDragged) {
                 const baselineCenter = this.computeBaselineFramedCenter(pv.rotation, pv.scaleDenominator, formatCfg.frameH);
@@ -2316,6 +2608,73 @@
             try { localStorage.setItem(PREVIEW_RATIO_STORAGE, normalized); } catch (e) { /* ignore */ }
             this.updatePreviewPageGuides();
             this.applyPreviewLayout();
+            this.renderPreview();
+        }
+
+        // Charge dynamiquement la liste des campagnes orthophotos RGB sur SPW IMAGERIE
+        // (triées de la plus récente à la plus ancienne) pour rester à jour automatiquement.
+        async refreshOrthoCampaignList() {
+            if (this._orthoListLoaded) return;
+            this._orthoListLoaded = true;
+            const select = document.getElementById('webview-preview-ortho-select');
+            if (!select) return;
+            try {
+                const resp = await fetch(`${ARCGIS}/IMAGERIE?f=pjson`);
+                if (!resp.ok) return;
+                const data = await resp.json();
+                if (!data || !Array.isArray(data.services)) return;
+                const campaigns = data.services
+                    .filter(s => s && s.type === 'MapServer')
+                    .map(s => parseOrthoServiceName(s.name))
+                    .filter(Boolean)
+                    .sort((a, b) => b.sortKey - a.sortKey);
+                if (!campaigns.length) return;
+
+                const currentVal = select.value;
+                select.innerHTML = '';
+                for (const c of campaigns) {
+                    const opt = document.createElement('option');
+                    opt.value = c.service;
+                    opt.textContent = c.label;
+                    select.appendChild(opt);
+                }
+                if (campaigns.some(c => c.service === currentVal)) {
+                    select.value = currentVal;
+                } else {
+                    select.value = campaigns[0].service;
+                }
+            } catch (e) {
+                // Silencieux : la liste statique dans index.html reste active en secours
+            }
+        }
+
+        // Sélectionne l'année d'orthophoto à importer et affiche son aperçu en direct
+        setPreviewOrthoService(serviceName) {
+            const pv = this.preview;
+            if (!pv || pv.busy || !serviceName) return;
+            if (pv.display && pv.displayScale) pv.center = this.framedCenter();
+            pv.orthoService = serviceName;
+            pv.showOrthoPreview = true;
+            pv.offset = { x: 0, y: 0 };
+            pv.imgLoaded = false;
+            document.getElementById('btn-webview-preview-import').disabled = true;
+            const toggleBtn = document.getElementById('btn-webview-preview-toggle-ortho');
+            if (toggleBtn) toggleBtn.classList.add('active');
+            try { localStorage.setItem(PREVIEW_ORTHO_STORAGE, serviceName); } catch (e) { /* ignore */ }
+            this.renderPreview();
+        }
+
+        // Bascule entre l'aperçu du plan et l'aperçu de l'orthophoto sélectionnée
+        togglePreviewOrtho() {
+            const pv = this.preview;
+            if (!pv || pv.busy) return;
+            if (pv.display && pv.displayScale) pv.center = this.framedCenter();
+            pv.showOrthoPreview = !pv.showOrthoPreview;
+            pv.offset = { x: 0, y: 0 };
+            pv.imgLoaded = false;
+            document.getElementById('btn-webview-preview-import').disabled = true;
+            const toggleBtn = document.getElementById('btn-webview-preview-toggle-ortho');
+            if (toggleBtn) toggleBtn.classList.toggle('active', pv.showOrthoPreview);
             this.renderPreview();
         }
 
@@ -2436,6 +2795,7 @@
                     bbox: frameRect.bbox,
                     rotationRad: rotation || 0,
                     basemap: this.activeBasemap,
+                    orthoService: pv.orthoService || DEFAULT_ORTHO_SERVICE,
                     finalScaleDenominator: pv.scaleDenominator,
                     printFormat: getPrintFormatConfig(pv.printFormat, pv.planRatio || DEFAULT_PLAN_RATIO),
                     skipWorkflow: true
@@ -2508,6 +2868,8 @@
 
     // Exposer dans le namespace global
     window.PlanEditor.WalonmapViewer = WalonmapViewer;
+    window.PlanEditor.wgs84ToLb72 = wgs84ToLb72;
+    window.PlanEditor.isMobileOrTabletDevice = isMobileOrTabletDevice;
     window.PlanEditor.WALONMAP_VERSION = '3.15';
     console.log('🌍 [WALONMAP] modules/walonmap.js v3.15 — plafond 4096 px proportionnel (fix distorsion grands rendus)');
 

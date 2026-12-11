@@ -1824,7 +1824,7 @@
                 const isVisible = e.target.checked;
                 this.state.layers.forEach(layer => {
                     layer.fabricCanvas.getObjects().forEach(obj => {
-                        if (obj.isLandmark) {
+                        if (obj.isLandmark || obj.isLandmarkLabel) {
                             obj.set('visible', isVisible);
                         }
                     });

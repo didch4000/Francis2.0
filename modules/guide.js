@@ -106,6 +106,8 @@
         '.webview-scale-btn',
         '.webview-format-btn',
         '.webview-ratio-btn',
+        '#webview-preview-ortho-select',
+        '#btn-webview-preview-toggle-ortho',
         '#btn-webview-preview-flip',
         '#btn-webview-preview-import',
         '#btn-webview-preview-cancel'
@@ -162,16 +164,24 @@
         },
         {
             id: 'format', list: 'baseline', titre: "Format d'impression",
-            texte: "Choisissez le format de feuille souhaité pour l'export PDF :<br>• <strong>1× A4</strong> : croquis compact sur une seule feuille A4.<br>• <strong>2× A4</strong> ou <strong>3× A4</strong> : croquis étendu sur 2 ou 3 feuilles A4 à assembler côte à côte (idéal au 1:200).<br>• <strong>1× A3</strong> : grande feuille unique A3.<br>Le cadre en pointillé s'adapte automatiquement à l'échelle réelle.",
+            texte: "Choisissez le format de feuille souhaité pour l'export PDF :<br>• <strong>1× A4</strong> : croquis compact sur une seule feuille A4.<br>• <strong>2× A4</strong> ou <strong>3× A4</strong> : croquis étendu sur 2 ou 3 feuilles A4 à assembler côte à côte (idéal au 1:200).<br>• <strong>1× A3</strong> : grande feuille unique A3.<br>Vous pouvez aussi ajuster la répartition <strong>Plan / Légende</strong> (<strong>2/3 – 1/3</strong> ou <strong>3/4 – 1/4</strong>). Le cadre en pointillé s'adapte automatiquement à l'échelle réelle.",
             target: '.webview-format-btn', blocking: false, optionnelle: true,
             webviewAllowed: ['.webview-format-btn', '.webview-ratio-btn'],
+            boutons: [{ label: 'Continuer', action: 'advance' }]
+        },
+        {
+            id: 'ortho', list: 'baseline', titre: "Choix de l'orthophoto",
+            texte: "Choisissez l'année de l'orthophoto (<strong>Vue du ciel</strong>, classée de la plus récente à la plus ancienne) qui accompagnera votre plan.<br>Si des <strong>arbres ou du feuillage</strong> masquent les marquages routiers sur la vue la plus récente, testez une autre année ou une campagne de printemps et cliquez sur <strong>👁️ Aperçu ortho</strong> pour vérifier la visibilité de la chaussée avant d'importer.",
+            target: '#webview-preview-ortho-select', blocking: false, optionnelle: true,
+            halo: ['#webview-preview-ortho-select', '#btn-webview-preview-toggle-ortho'],
+            webviewAllowed: ['#webview-preview-ortho-select', '#btn-webview-preview-toggle-ortho'],
             boutons: [{ label: 'Continuer', action: 'advance' }]
         },
         {
             id: 'cadrer', list: 'baseline', titre: 'Cadrer la zone',
             texte: "Faites glisser l'image pour ne garder que l'image affichée dans le cadre en pointillé puis appuyez sur le bouton Importer. La ligne rouge en pointillés matérialise votre ligne de base. Le bouton pivoter 180° sert à orienter le plan pour que, de préférence, la ligne de base se trouve sous l'emplacement des véhicules afin d'afficher les distances en positif.",
             target: '#webview-preview-stage', blocking: false,
-            webviewAllowed: ['#btn-webview-preview-import', '#btn-webview-preview-flip', '.webview-scale-btn', '.webview-format-btn', '.webview-ratio-btn'],
+            webviewAllowed: ['#btn-webview-preview-import', '#btn-webview-preview-flip', '.webview-scale-btn', '.webview-format-btn', '.webview-ratio-btn', '#webview-preview-ortho-select', '#btn-webview-preview-toggle-ortho'],
             halo: ['#btn-webview-preview-import', '#btn-webview-preview-flip'],
             advanceOn: '#btn-webview-preview-import'
         },

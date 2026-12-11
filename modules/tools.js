@@ -1592,13 +1592,16 @@ debugCursor() {
             document.dispatchEvent(new CustomEvent('object-selection-changed'));
         }
 
-        handleBaselineDraw(start, end) {
+        async handleBaselineDraw(start, end) {
             const canvas = this.state.getActiveCanvas();
             if (!canvas) return;
 
             const existingBaseline = canvas.getObjects().find(o => o.isBaseline);
             if (existingBaseline) {
-                const confirmed = confirm("Cette action supprimera la ligne de base existante ainsi que tous les véhicules, repères et mesures associés. Voulez-vous continuer ?");
+                const confirmed = await window.PlanEditor.showConfirm(
+                    "Cette action supprimera la ligne de base existante ainsi que tous les véhicules, repères et mesures associés. Voulez-vous continuer ?",
+                    { title: "Remplacer la ligne de base", okLabel: "Continuer" }
+                );
                 if (confirmed) {
                     const objectsToRemove = canvas.getObjects().filter(o => 
                         o.isBaseline || o.isZeroPoint || o.isProjectionElement || o.isLandmark || o.isVehicle
@@ -1759,7 +1762,7 @@ debugCursor() {
             document.dispatchEvent(new CustomEvent('update-ui-tools-state'));
         }
 
-        handleAutoCalibration(preset) {
+        async handleAutoCalibration(preset) {
             const { realDistanceMeters, scaleDenominator } = preset;
             console.log('📏 [SCALE] Auto-calibration started:', preset);
             
@@ -1780,8 +1783,16 @@ debugCursor() {
             
             // Échelle finale : fournie par le preset (import Walonmap via la
             // preview — aucune question), sinon demandée à l'utilisateur
-            const finalScaleDenominator = preset.finalScaleDenominator ||
-                parseFloat(prompt("Quelle sera l'échelle finale de votre plan (ex: 200 pour 1:200) ?", "200"));
+            let finalScaleDenominator = preset.finalScaleDenominator;
+            if (!finalScaleDenominator) {
+                const scaleStr = await window.PlanEditor.showPrompt(
+                    "Quelle sera l'échelle finale de votre plan (ex: 200 pour 1:200) ?",
+                    "200",
+                    { title: "Échelle finale du plan" }
+                );
+                if (scaleStr === null) return;
+                finalScaleDenominator = parseFloat(String(scaleStr).trim().replace(',', '.'));
+            }
             
             if (isNaN(finalScaleDenominator) || finalScaleDenominator <= 0) {
                 alert("Entrée invalide pour l'échelle finale.");
@@ -1828,7 +1839,7 @@ debugCursor() {
             document.dispatchEvent(new CustomEvent('update-ui-tools-state'));
         }
 
-        handleScale(pixels) {
+        async handleScale(pixels) {
             const parseDecimal = (str) => {
                 if (str === null || str === undefined) return NaN;
                 return parseFloat(String(str).trim().replace(',', '.'));
@@ -1837,7 +1848,15 @@ debugCursor() {
             let realDistanceMeters;
 
             // Logique manuelle existante (accepte la virgule française ex: "3,5")
-            const realDistanceMetersStr = prompt("Distance réelle en mètres pour cette ligne ?");
+            const realDistanceMetersStr = await window.PlanEditor.showPrompt(
+                "Distance réelle en mètres pour cette ligne ?",
+                "",
+                { title: "Calibrage de l'échelle (1/3)", placeholder: "Ex : 10 ou 3,5" }
+            );
+            if (realDistanceMetersStr === null) {
+                this.resetScaleDrawingState();
+                return;
+            }
             realDistanceMeters = parseDecimal(realDistanceMetersStr);
             if (isNaN(realDistanceMeters) || realDistanceMeters <= 0) {
                 alert("Entrée invalide pour la distance réelle.");
@@ -1848,7 +1867,15 @@ debugCursor() {
             // Logique standard pour calibrer le calque de base
             const currentRatio = pixels / (realDistanceMeters * 100);
             
-            const baseScaleDenominatorStr = prompt("Veuillez entrer l'échelle de base de votre plan (ex: 500 pour 1:500).\nCeci est nécessaire pour le calibrage.", "500");
+            const baseScaleDenominatorStr = await window.PlanEditor.showPrompt(
+                "Veuillez entrer l'échelle de base de votre plan (ex: 500 pour 1:500).\nCeci est nécessaire pour le calibrage.",
+                "500",
+                { title: "Calibrage de l'échelle (2/3)" }
+            );
+            if (baseScaleDenominatorStr === null) {
+                this.resetScaleDrawingState();
+                return;
+            }
             const baseScaleDenominator = parseDecimal(baseScaleDenominatorStr);
             if (isNaN(baseScaleDenominator) || baseScaleDenominator <= 0) {
                 alert("Entrée invalide pour l'échelle de base.");
@@ -1856,7 +1883,15 @@ debugCursor() {
                 return;
             }
 
-            const finalScaleDenominatorStr = prompt("Quelle sera l'échelle finale de votre plan (ex: 200 pour 1:200) ?", "200");
+            const finalScaleDenominatorStr = await window.PlanEditor.showPrompt(
+                "Quelle sera l'échelle finale de votre plan (ex: 200 pour 1:200) ?",
+                "200",
+                { title: "Calibrage de l'échelle (3/3)" }
+            );
+            if (finalScaleDenominatorStr === null) {
+                this.resetScaleDrawingState();
+                return;
+            }
             const finalScaleDenominator = parseDecimal(finalScaleDenominatorStr);
             if (isNaN(finalScaleDenominator) || finalScaleDenominator <= 0) {
                 alert("Entrée invalide pour l'échelle finale.");
@@ -3082,6 +3117,29 @@ debugCursor() {
             if (!canvas) { 
                 alert("Veuillez d'abord sélectionner un calque."); 
                 return; 
+            }
+
+            const isSvg = typeof dataUrl === 'string' && (/^data:image\/svg\+xml/i.test(dataUrl) || /\.svg(\?|$)/i.test(dataUrl));
+            if (!isSvg) {
+                fabric.Image.fromURL(dataUrl, (img) => {
+                    if (!img) {
+                        alert(`Erreur lors du chargement de l'icône : ${signName}.`);
+                        return;
+                    }
+                    img.scaleToWidth(80);
+                    img.set({
+                        left: canvas.getCenter().left,
+                        top: canvas.getCenter().top,
+                        originX: 'center',
+                        originY: 'center',
+                        isSign: true
+                    });
+                    canvas.add(img).setActiveObject(img).renderAll();
+                    this.layerManager.undoRedoManager.saveState(canvas, this.state.getActiveLayer());
+                    document.dispatchEvent(new CustomEvent('update-layers-panel'));
+                    this.setMode('select');
+                });
+                return;
             }
             
             fabric.loadSVGFromURL(dataUrl, (objects, options) => {

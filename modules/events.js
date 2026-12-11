@@ -353,8 +353,9 @@
             // reçoit la même transformation que le fond (payload.orthoTransform)
             const ARCGIS = 'https://geoservices.wallonie.be/arcgis/rest/services';
             const orthoRect = payload.orthoSource || payload;
+            const orthoService = payload.orthoService || 'IMAGERIE/ORTHO_2026_PRINTEMPS';
             const orthoPromise = payload.basemap === 'ortho' ? null :
-                fetch(`${ARCGIS}/IMAGERIE/ORTHO_2023_ETE/MapServer/export?bbox=${orthoRect.bbox.xmin},${orthoRect.bbox.ymin},${orthoRect.bbox.xmax},${orthoRect.bbox.ymax}&bboxSR=31370&size=${orthoRect.widthPx},${orthoRect.heightPx}&format=jpg&f=image`)
+                fetch(`${ARCGIS}/${orthoService}/MapServer/export?bbox=${orthoRect.bbox.xmin},${orthoRect.bbox.ymin},${orthoRect.bbox.xmax},${orthoRect.bbox.ymax}&bboxSR=31370&size=${orthoRect.widthPx},${orthoRect.heightPx}&format=jpg&f=image`)
                     .then(r => {
                         if (!r.ok) throw new Error('HTTP ' + r.status);
                         return r.blob();
@@ -3391,13 +3392,18 @@ handleLoadingStateChange(isLoading) {
             img.src = dataUrl;
         }
 
-        handleSubsequentLayerImage(img) {
+        async handleSubsequentLayerImage(img) {
             if (!this.state.scaleInfo.userDefinedScaleDenominator) {
                 alert("Veuillez d'abord calibrer l'échelle du calque de fond principal avant d'ajouter un autre calque image.");
                 return;
             }
 
-            const newLayerScaleStr = prompt("Quelle est l'échelle de ce nouveau calque ? (ex: 500 pour 1:500)");
+            const newLayerScaleStr = await window.PlanEditor.showPrompt(
+                "Quelle est l'échelle de ce nouveau calque ? (ex: 500 pour 1:500)",
+                "500",
+                { title: "Échelle du nouveau calque" }
+            );
+            if (newLayerScaleStr === null) return;
             const newLayerScale = newLayerScaleStr !== null ? parseFloat(String(newLayerScaleStr).trim().replace(',', '.')) : NaN;
             if (isNaN(newLayerScale) || newLayerScale <= 0) {
                 alert("Échelle invalide. L'ajout du calque est annulé.");
@@ -3707,32 +3713,52 @@ handleLoadingStateChange(isLoading) {
             const legendTextarea = document.getElementById('legend-textarea');
             const formatSelect = document.getElementById('pdf-format-select');
             const exactCheckbox = document.getElementById('pdf-exact-scale-checkbox');
+            const overlapCheckbox = document.getElementById('pdf-overlap-checkbox');
 
             const isCalibrated = !!(this.state.scaleInfo && this.state.scaleInfo.ratio > 0);
+            const importedFormatId = (this.state.printFormat && this.state.printFormat.id) || null;
+
+            const refreshBanner = () => {
+                if (this.exportManager && typeof this.exportManager.updatePdfOptionsBanner === 'function') {
+                    this.exportManager.updatePdfOptionsBanner(
+                        formatSelect ? formatSelect.value : 'a4-1',
+                        exactCheckbox ? exactCheckbox.checked : false,
+                        overlapCheckbox ? overlapCheckbox.checked : false
+                    );
+                }
+            };
+
+            const syncPdfFormatLock = () => {
+                if (!formatSelect) return;
+                const lockToImported = !!(importedFormatId && isCalibrated && (!exactCheckbox || exactCheckbox.checked));
+                if (lockToImported) {
+                    formatSelect.value = importedFormatId;
+                    formatSelect.disabled = true;
+                    formatSelect.title = "Format verrouillé sur celui choisi lors de l'import Walonmap pour garantir l'impression à 100 % sans rognage. Décochez l'échelle exacte pour ajuster sur un autre format.";
+                } else {
+                    formatSelect.disabled = false;
+                    formatSelect.title = '';
+                }
+            };
+
             if (formatSelect) {
-                const defaultFmt = (this.state.printFormat && this.state.printFormat.id) || 'a4-1';
-                formatSelect.value = defaultFmt;
-                formatSelect.onchange = () => {
-                    if (this.exportManager && typeof this.exportManager.updatePdfOptionsBanner === 'function') {
-                        this.exportManager.updatePdfOptionsBanner(formatSelect.value, exactCheckbox ? exactCheckbox.checked : true);
-                    }
-                };
+                formatSelect.value = importedFormatId || 'a4-1';
+                formatSelect.onchange = refreshBanner;
             }
             if (exactCheckbox) {
                 exactCheckbox.disabled = !isCalibrated;
                 exactCheckbox.checked = isCalibrated;
                 exactCheckbox.onchange = () => {
-                    if (this.exportManager && typeof this.exportManager.updatePdfOptionsBanner === 'function') {
-                        this.exportManager.updatePdfOptionsBanner(formatSelect ? formatSelect.value : 'a4-1', exactCheckbox.checked);
-                    }
+                    syncPdfFormatLock();
+                    refreshBanner();
                 };
             }
-            if (this.exportManager && typeof this.exportManager.updatePdfOptionsBanner === 'function') {
-                this.exportManager.updatePdfOptionsBanner(
-                    formatSelect ? formatSelect.value : 'a4-1',
-                    exactCheckbox ? exactCheckbox.checked : false
-                );
+            if (overlapCheckbox) {
+                overlapCheckbox.checked = true;
+                overlapCheckbox.onchange = refreshBanner;
             }
+            syncPdfFormatLock();
+            refreshBanner();
             
             // ✅ CORRECTION : Utilisation de onclick pour écraser automatiquement les anciens handlers
             // Cela évite la duplication des événements si l'utilisateur annule et recommence
@@ -3741,6 +3767,7 @@ handleLoadingStateChange(isLoading) {
                 const pdfOptions = {
                     formatId: formatSelect ? formatSelect.value : ((this.state.printFormat && this.state.printFormat.id) || 'a4-1'),
                     exactScale: exactCheckbox ? (exactCheckbox.checked && isCalibrated) : isCalibrated,
+                    useOverlap: overlapCheckbox ? overlapCheckbox.checked : false,
                     excludeAerial: Boolean(this.exportManager.pendingExcludeAerial)
                 };
                 this.uiManager.hideLegendModal();
