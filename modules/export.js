@@ -10,6 +10,48 @@
             this.pendingExcludeAerial = false;
         }
 
+        // Retourne les calques triés du bas vers le haut dans l'ordre visuel EXACT du navigateur
+        // (corrige le bug où [...layers].reverse() dessinait PICC sous Fond, le masquant à l'export).
+        _getLayersInPaintOrder() {
+            const layers = Array.isArray(this.state.layers) ? [...this.state.layers] : [];
+            const zoomWrapper = (typeof document !== 'undefined') ? document.getElementById('zoom-wrapper') : null;
+            const domChildren = zoomWrapper ? Array.from(zoomWrapper.children) : [];
+
+            const semanticRank = (layer) => {
+                const name = (layer && layer.name) ? layer.name : '';
+                if (name === this.state.DRAWING_LAYER_NAME) return 1000;
+                if (name === 'Fond' || name === 'Plan rogné' || name === 'Image de fond') return 10;
+                if (name.trim().toLowerCase() === 'vue du ciel') return 20;
+                if (name === 'PICC') return 30;
+                return 40;
+            };
+
+            const getPaintKeys = (layer, idx) => {
+                const isDrawing = layer && layer.name === this.state.DRAWING_LAYER_NAME;
+                let z = isDrawing ? 100 : 1;
+                if (layer && layer.wrapper && layer.wrapper.style && layer.wrapper.style.zIndex) {
+                    const parsed = parseInt(layer.wrapper.style.zIndex, 10);
+                    if (Number.isFinite(parsed)) z = parsed;
+                }
+                const domIdx = (layer && layer.wrapper && domChildren.length > 0)
+                    ? domChildren.indexOf(layer.wrapper)
+                    : -1;
+                return { z, domIdx, sem: semanticRank(layer), idx };
+            };
+
+            return layers
+                .map((layer, idx) => ({ layer, keys: getPaintKeys(layer, idx) }))
+                .sort((a, b) => {
+                    if (a.keys.z !== b.keys.z) return a.keys.z - b.keys.z;
+                    if (a.keys.domIdx !== -1 && b.keys.domIdx !== -1 && a.keys.domIdx !== b.keys.domIdx) {
+                        return a.keys.domIdx - b.keys.domIdx;
+                    }
+                    if (a.keys.sem !== b.keys.sem) return a.keys.sem - b.keys.sem;
+                    return a.keys.idx - b.keys.idx;
+                })
+                .map(entry => entry.layer);
+        }
+
         isAerialLayer(layer) {
             if (!layer || !layer.name) return false;
             return layer.name.trim().toLowerCase() === 'vue du ciel';
@@ -192,9 +234,16 @@
                 tempCtx.translate(-contentBounds.x, -contentBounds.y);
             }
 
-            // Dessiner les calques du bas vers le haut, de manière asynchrone
-            for (const layer of [...this.state.layers].reverse()) {
+            // Dessiner les calques du bas vers le haut dans l'ordre visuel exact (Fond -> Vue du ciel -> PICC -> Dessin)
+            for (const layer of this._getLayersInPaintOrder()) {
                 if (layer.visible && !(excludeAerial && this.isAerialLayer(layer))) {
+                    // Respecter l'option "Fond blanc" du calque de dessin si cochée
+                    if (layer.hasWhiteBackground) {
+                        tempCtx.save();
+                        tempCtx.fillStyle = 'white';
+                        tempCtx.fillRect(layer.x, layer.y, layer.fabricCanvas.width, layer.fabricCanvas.height);
+                        tempCtx.restore();
+                    }
                     // 1. Rendre le calque en data URL pour intégrer toutes les transformations internes
                     const dataUrl = layer.fabricCanvas.toDataURL({ format: 'png' });
                     
@@ -574,10 +623,17 @@
             }
 
             try {
-                for (const layer of [...this.state.layers].reverse()) {
+                for (const layer of this._getLayersInPaintOrder()) {
                     if (!layer.visible || (excludeAerial && this.isAerialLayer(layer))) continue;
 
                     const fc = layer.fabricCanvas;
+                    // Respecter l'option "Fond blanc" du calque de dessin si cochée
+                    if (layer.hasWhiteBackground) {
+                        tempCtx.save();
+                        tempCtx.fillStyle = 'white';
+                        tempCtx.fillRect(layer.x, layer.y, fc.width, fc.height);
+                        tempCtx.restore();
+                    }
                     const angle = layer.angle || 0;
                     const offsetX = contentBounds ? contentBounds.x : 0;
                     const offsetY = contentBounds ? contentBounds.y : 0;
