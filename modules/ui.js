@@ -9,7 +9,9 @@
             this.layerManager = layerManager;
             this.canvasManager = canvasManager;
             this.toolsManager = toolsManager;
+            this._mobileUIInitialized = false;
             this.setupEventListeners();
+            this.setupMobileUI();
         }
 
         init() {
@@ -42,6 +44,13 @@
                 console.log('✅ Bulle outils grisés initialisée');
             } catch (error) {
                 console.error('❌ Erreur setupDisabledToolHints:', error);
+            }
+
+            try {
+                this.setupMobileUI();
+                console.log('✅ Interface mobile initialisée');
+            } catch (error) {
+                console.error('❌ Erreur setupMobileUI:', error);
             }
 
             try {
@@ -446,6 +455,7 @@
             document.getElementById('drawing-options-tools').classList.remove('disabled');
             document.getElementById('shape-options-tools').classList.remove('disabled');
             document.getElementById('skid-options-tools')?.classList.remove('disabled');
+            document.getElementById('vehicle-options-tools')?.classList.remove('disabled');
             document.getElementById('fill-options-tools').classList.remove('disabled');
             document.getElementById('text-options-tools').classList.remove('disabled');
             
@@ -1035,9 +1045,11 @@
 
         showLandmarkModal() {
             const landmarkModal = document.getElementById('landmark-modal');
+            const landmarkNameInput = document.getElementById('landmark-name-input');
             const landmarkXInput = document.getElementById('landmark-x-input');
             const landmarkYInput = document.getElementById('landmark-y-input');
             
+            if (landmarkNameInput) landmarkNameInput.value = '';
             landmarkXInput.value = '0';
             landmarkYInput.value = '0';
             landmarkModal.style.display = 'block';
@@ -1816,21 +1828,32 @@
         setupLandmarkVisibilityControls() {
             const toggleLandmarksCheckbox = document.getElementById('toggle-landmarks-checkbox');
             const toggleLandmarkCoordsCheckbox = document.getElementById('toggle-landmark-coords-checkbox');
+            const toggleLandmarkNamesCheckbox = document.getElementById('toggle-landmark-names-checkbox');
             
             // Mettre à jour l'état initial
             this.updateLandmarkControlsState();
 
-            toggleLandmarksCheckbox.addEventListener('change', (e) => {
-                const isVisible = e.target.checked;
+            const syncLandmarkVisibility = () => {
+                const pointsVisible = toggleLandmarksCheckbox ? toggleLandmarksCheckbox.checked : true;
+                const namesVisible = toggleLandmarkNamesCheckbox ? toggleLandmarkNamesCheckbox.checked : true;
                 this.state.layers.forEach(layer => {
                     layer.fabricCanvas.getObjects().forEach(obj => {
-                        if (obj.isLandmark || obj.isLandmarkLabel) {
-                            obj.set('visible', isVisible);
+                        if (obj.isLandmark) {
+                            obj.set('visible', pointsVisible);
+                        } else if (obj.isLandmarkLabel) {
+                            obj.set('visible', pointsVisible && namesVisible);
                         }
                     });
                     layer.fabricCanvas.renderAll();
                 });
-            });
+            };
+
+            if (toggleLandmarksCheckbox) {
+                toggleLandmarksCheckbox.addEventListener('change', syncLandmarkVisibility);
+            }
+            if (toggleLandmarkNamesCheckbox) {
+                toggleLandmarkNamesCheckbox.addEventListener('change', syncLandmarkVisibility);
+            }
 
             toggleLandmarkCoordsCheckbox.addEventListener('change', (e) => {
                 const canvas = this.state.getActiveCanvas();
@@ -1853,14 +1876,18 @@
         updateLandmarkControlsState() {
             const toggleLandmarksCheckbox = document.getElementById('toggle-landmarks-checkbox');
             const toggleLandmarkCoordsCheckbox = document.getElementById('toggle-landmark-coords-checkbox');
+            const toggleLandmarkNamesCheckbox = document.getElementById('toggle-landmark-names-checkbox');
             const landmarkVisibilityControl = document.querySelector('.landmark-visibility-control');
             
             // Compter les repères présents sur tous les calques
             let landmarkCount = 0;
+            let namedLandmarkCount = 0;
             this.state.layers.forEach(layer => {
                 layer.fabricCanvas.getObjects().forEach(obj => {
                     if (obj.isLandmark) {
                         landmarkCount++;
+                    } else if (obj.isLandmarkLabel) {
+                        namedLandmarkCount++;
                     }
                 });
             });
@@ -1870,6 +1897,9 @@
             // Activer/désactiver les contrôles selon la présence de repères
             toggleLandmarksCheckbox.disabled = !hasLandmarks;
             toggleLandmarkCoordsCheckbox.disabled = !hasLandmarks;
+            if (toggleLandmarkNamesCheckbox) {
+                toggleLandmarkNamesCheckbox.disabled = namedLandmarkCount === 0;
+            }
             
             // Changer le style visuel
             if (hasLandmarks) {
@@ -1879,6 +1909,155 @@
                 landmarkVisibilityControl.style.opacity = '0.5';
                 landmarkVisibilityControl.style.color = '#999';
             }
+        }
+
+        // Détection fiable PC vs Tablette vs GSM (smartphone)
+        detectDeviceType() {
+            const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+            const hasTouch = (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0) ||
+                (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+            const isIPad = /iPad/i.test(ua) || (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+            const isAndroidTablet = /Android/i.test(ua) && !/Mobile/i.test(ua);
+            const isPhoneUA = /iPhone|iPod|Windows Phone|IEMobile|Opera Mini/i.test(ua) || (/Android/i.test(ua) && /Mobile/i.test(ua));
+            const screenW = (typeof window !== 'undefined' && window.screen) ? window.screen.width : window.innerWidth;
+            const screenH = (typeof window !== 'undefined' && window.screen) ? window.screen.height : window.innerHeight;
+            const minScreen = Math.min(screenW || window.innerWidth, screenH || window.innerHeight);
+
+            if (isIPad || isAndroidTablet) return 'tablet';
+            if (hasTouch && !isPhoneUA && minScreen >= 600) return 'tablet';
+            if (isPhoneUA || (hasTouch && minScreen < 600)) return 'phone';
+            return 'desktop';
+        }
+
+        applyUIMode(mode) {
+            const isMobile = mode === 'mobile';
+            document.body.classList.toggle('ui-mode-mobile', isMobile);
+            document.body.classList.toggle('ui-mode-desktop', !isMobile);
+            // Fermer le tiroir calques si on bascule de mode
+            const layersPanel = document.querySelector('.layers-panel');
+            const backdrop = document.getElementById('mobile-drawer-backdrop');
+            const navLayers = document.getElementById('mobile-nav-layers');
+            if (layersPanel) layersPanel.classList.remove('mobile-open');
+            if (backdrop) backdrop.classList.remove('visible');
+            if (navLayers) navLayers.classList.remove('active');
+        }
+
+        // Interface dédiée mobile : détection GSM / Tablette / PC + barre supérieure, tiroir calques et dock inférieur
+        setupMobileUI() {
+            if (this._mobileUIInitialized) return;
+            const layersPanel = document.querySelector('.layers-panel');
+            const backdrop = document.getElementById('mobile-drawer-backdrop');
+
+            const btnSave = document.getElementById('mobile-btn-save');
+            const btnLoad = document.getElementById('mobile-btn-load');
+            const btnNew = document.getElementById('mobile-btn-new');
+
+            const navMap = document.getElementById('mobile-nav-map');
+            const navAr = document.getElementById('mobile-nav-ar');
+            const navLayers = document.getElementById('mobile-nav-layers');
+
+            if (!layersPanel) return;
+            this._mobileUIInitialized = true;
+
+            // 1. Détection de l'appareil (desktop / tablet / phone)
+            const deviceType = this.detectDeviceType();
+            window.PlanEditor.deviceType = deviceType;
+            document.body.classList.remove('device-desktop', 'device-tablet', 'device-phone');
+            document.body.classList.add(`device-${deviceType}`);
+
+            const STORAGE_KEY_TABLET_MODE = 'francis_tablet_ui_mode';
+            const tabletModal = document.getElementById('tablet-mode-modal');
+            const btnChooseDesktop = document.getElementById('btn-tablet-choose-desktop');
+            const btnChooseMobile = document.getElementById('btn-tablet-choose-mobile');
+            const rememberCheckbox = document.getElementById('tablet-mode-remember-checkbox');
+            const btnMobileSwitch = document.getElementById('mobile-btn-switch-mode');
+            const btnDesktopSwitch = document.getElementById('btn-tablet-switch-mode');
+
+            const selectTabletMode = (mode, savePref = true) => {
+                this.applyUIMode(mode);
+                if (savePref) {
+                    try {
+                        if (rememberCheckbox && !rememberCheckbox.checked) {
+                            localStorage.removeItem(STORAGE_KEY_TABLET_MODE);
+                        } else {
+                            localStorage.setItem(STORAGE_KEY_TABLET_MODE, mode);
+                        }
+                    } catch (e) { /* ignoré */ }
+                }
+                if (tabletModal) tabletModal.style.display = 'none';
+            };
+
+            if (deviceType === 'phone') {
+                this.applyUIMode('mobile');
+            } else if (deviceType === 'tablet') {
+                let savedMode = null;
+                try { savedMode = localStorage.getItem(STORAGE_KEY_TABLET_MODE); } catch (e) { /* ignoré */ }
+                if (savedMode === 'mobile' || savedMode === 'desktop') {
+                    this.applyUIMode(savedMode);
+                } else {
+                    // Par défaut on affiche l'éditeur complet en arrière-plan et on propose le choix
+                    this.applyUIMode('desktop');
+                    if (tabletModal) tabletModal.style.display = 'flex';
+                }
+            } else {
+                this.applyUIMode('desktop');
+            }
+
+            if (btnChooseDesktop) btnChooseDesktop.addEventListener('click', () => selectTabletMode('desktop', true));
+            if (btnChooseMobile) btnChooseMobile.addEventListener('click', () => selectTabletMode('mobile', true));
+
+            // Boutons rapides de bascule sur tablette (💻 <-> 📱)
+            if (btnMobileSwitch) {
+                btnMobileSwitch.addEventListener('click', () => selectTabletMode('desktop', true));
+            }
+            if (btnDesktopSwitch) {
+                btnDesktopSwitch.addEventListener('click', () => selectTabletMode('mobile', true));
+            }
+
+            const closeLayersDrawer = () => {
+                layersPanel.classList.remove('mobile-open');
+                if (backdrop) backdrop.classList.remove('visible');
+                if (navLayers) navLayers.classList.remove('active');
+            };
+
+            const toggleLayersDrawer = () => {
+                const alreadyOpen = layersPanel.classList.contains('mobile-open');
+                closeLayersDrawer();
+                if (!alreadyOpen) {
+                    layersPanel.classList.add('mobile-open');
+                    if (backdrop) backdrop.classList.add('visible');
+                    if (navLayers) navLayers.classList.add('active');
+                }
+            };
+
+            if (backdrop) backdrop.addEventListener('click', (e) => { e.stopPropagation(); closeLayersDrawer(); });
+            if (navLayers) navLayers.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); toggleLayersDrawer(); });
+
+            const triggerReal = (id) => {
+                closeLayersDrawer();
+                const el = document.getElementById(id);
+                if (el && !el.disabled) el.click();
+            };
+
+            if (btnSave) btnSave.addEventListener('click', () => triggerReal('btn-save-project'));
+            if (btnLoad) btnLoad.addEventListener('click', () => triggerReal('btn-load-project'));
+            if (btnNew) btnNew.addEventListener('click', () => triggerReal('btn-new-project'));
+            if (navMap) navMap.addEventListener('click', () => triggerReal('btn-toggle-webview'));
+            if (navAr) navAr.addEventListener('click', () => triggerReal('btn-ar-survey'));
+
+            // Synchroniser l'état disabled du bouton Sauvegarder mobile avec l'original
+            const realSave = document.getElementById('btn-save-project');
+            const syncSaveBtn = () => {
+                if (btnSave && realSave) btnSave.disabled = realSave.disabled;
+            };
+            document.addEventListener('update-ui-tools-state', syncSaveBtn);
+            document.addEventListener('update-project-tools-state', syncSaveBtn);
+            document.addEventListener('layers-updated', syncSaveBtn);
+            if (realSave && typeof MutationObserver !== 'undefined') {
+                const observer = new MutationObserver(syncSaveBtn);
+                observer.observe(realSave, { attributes: true, attributeFilter: ['disabled'] });
+            }
+            syncSaveBtn();
         }
     }
 

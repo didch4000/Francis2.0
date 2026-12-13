@@ -3250,6 +3250,445 @@ body.fullscreen-active .layers-panel.hidden {
     min-width: 24px;
 }
 
+.ar-area-type-row {
+    display: flex;
+    gap: 6px;
+}
+
+.ar-area-type-btn {
+    flex: 1;
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1.5px solid rgba(255, 255, 255, 0.22);
+    background: rgba(30, 41, 59, 0.88);
+    color: #cbd5e1;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.ar-area-type-btn.debris.active {
+    background: rgba(234, 88, 12, 0.92);
+    border-color: #fdba74;
+    color: #ffffff;
+}
+
+.ar-area-type-btn.hydro.active {
+    background: rgba(126, 34, 206, 0.92);
+    border-color: #d8b4fe;
+    color: #ffffff;
+}
+
+.ar-hud-btn.area-close {
+    background: rgba(245, 158, 11, 0.95);
+    color: #1c1917;
+    padding: 10px 14px;
+    font-size: 13px;
+    flex: 1;
+    border: 1px solid #fde68a;
+}
+
+.ar-area-summary-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: #27303f;
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 12.5px;
+    flex-wrap: wrap;
+}
+
+.ar-area-type-select {
+    background: #1e293b;
+    color: #f8fafc;
+    border: 1px solid #475569;
+    border-radius: 5px;
+    padding: 4px 6px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.ar-area-surface {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px;
+    color: #94a3b8;
+    margin-left: auto;
+}
+
+.ar-hud-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.ar-hud-mini-btn {
+    border-radius: 999px;
+    padding: 6px 10px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    backdrop-filter: blur(6px);
+}
+
+.ar-hud-mini-btn.night {
+    background: rgba(30, 41, 59, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    color: #fde68a;
+}
+
+.ar-hud-mini-btn.night.active {
+    background: rgba(217, 119, 6, 0.92);
+    border-color: #fde047;
+    color: #1c1917;
+}
+
+.ar-hud-lowlight-banner {
+    margin-top: 6px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(17, 12, 4, 0.94);
+    border: 1.5px solid #f59e0b;
+    color: #fef3c7;
+    font-size: 12px;
+    line-height: 1.35;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
+}
+
+.ar-lowlight-text {
+    flex: 1;
+}
+
+.ar-lowlight-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.ar-lowlight-btn {
+    background: rgba(120, 53, 15, 0.88);
+    border: 1px solid #fbbf24;
+    color: #fef3c7;
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.ar-lowlight-close {
+    background: rgba(30, 41, 59, 0.85);
+    border: 1px solid rgba(251, 191, 36, 0.45);
+    color: #fde68a;
+    border-radius: 6px;
+    width: 26px;
+    height: 26px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+/* Mode Contraste Nuit (anti-éblouissement, vision nocturne + contraste ambre/or) */
+.ar-xr-overlay.ar-night-mode .ar-hud-instruction,
+.ar-xr-overlay.ar-night-mode .ar-hud-summary,
+.ar-xr-overlay.ar-night-mode .ar-hud-close,
+.ar-xr-overlay.ar-night-mode .ar-grid-fine-bar {
+    background: rgba(5, 7, 12, 0.94);
+    border-color: rgba(245, 158, 11, 0.65);
+    color: #fde68a;
+}
+
+.ar-xr-overlay.ar-night-mode .ar-hud-substep {
+    color: #fcd34d;
+}
+
+.ar-xr-overlay.ar-night-mode .ar-hud-live-dist {
+    background: rgba(120, 53, 15, 0.72);
+    color: #fef08a;
+    border: 1px solid rgba(251, 191, 36, 0.5);
+}
+
+.ar-xr-overlay.ar-night-mode .ar-hud-btn.secondary {
+    background: rgba(12, 14, 20, 0.94);
+    border-color: rgba(245, 158, 11, 0.5);
+    color: #fde68a;
+}
+
+.ar-xr-overlay.ar-night-mode .ar-hud-btn.capture {
+    background: #d97706;
+    color: #0c0a09;
+    border: 1.5px solid #fde047;
+    box-shadow: 0 2px 14px rgba(217, 119, 6, 0.45);
+}
+
+.ar-xr-overlay.ar-night-mode .ar-hud-btn.success {
+    background: rgba(21, 128, 61, 0.92);
+    color: #fef9c3;
+    border: 1px solid #86efac;
+}
+
+.ar-xr-overlay.ar-night-mode .ar-hud-mode-btn {
+    background: rgba(12, 14, 20, 0.92);
+    border-color: rgba(245, 158, 11, 0.35);
+    color: #d6d3d1;
+}
+
+.ar-xr-overlay.ar-night-mode .ar-hud-mode-btn.active {
+    background: #b45309;
+    border-color: #fde047;
+    color: #fef9c3;
+}
+
+.ar-xr-overlay.ar-night-mode .ar-box-handle.center {
+    background: rgba(10, 10, 14, 0.94);
+    border-color: #fde047;
+    color: #fde047;
+}
+
+.ar-hud-mini-btn.recenter {
+    background: rgba(2, 132, 199, 0.88);
+    border: 1px solid #7dd3fc;
+    color: #f0f9ff;
+}
+
+.ar-hud-mini-btn.orient {
+    background: rgba(30, 41, 59, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    color: #f8fafc;
+}
+
+.ar-hud-mini-btn.orient.active {
+    background: rgba(250, 204, 21, 0.92);
+    border-color: #fef08a;
+    color: #0f172a;
+}
+
+/* Couche plein écran des contrôles hybrides ancrés à la Box 3D (Design 3) */
+.ar-grid-overlay {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+    z-index: 10;
+}
+
+.ar-xr-overlay .ar-hud-top,
+.ar-xr-overlay .ar-hud-bottom,
+.ar-xr-overlay .ar-hud-toast {
+    position: relative;
+    z-index: 20;
+}
+
+.ar-grid-leader-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+.ar-box-handle {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    pointer-events: auto;
+    touch-action: none;
+    user-select: none;
+    cursor: grab;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    white-space: nowrap;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.48);
+    transition: box-shadow 0.12s, background-color 0.12s;
+}
+
+.ar-box-handle:active {
+    cursor: grabbing;
+}
+
+.ar-box-handle.center {
+    width: 44px;
+    height: 44px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.84);
+    color: #38bdf8;
+    border: 2px solid #38bdf8;
+    font-size: 20px;
+}
+
+.ar-box-handle.center.dragging {
+    background: #facc15;
+    color: #0f172a;
+    border-color: #fef08a;
+}
+
+.ar-box-handle.chip {
+    padding: 5px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    color: #ffffff;
+    border: 1.5px solid rgba(255, 255, 255, 0.88);
+}
+
+.ar-box-handle.chip.rot  { background: rgba(5, 150, 105, 0.92); }
+.ar-box-handle.chip.len  { background: rgba(234, 88, 12, 0.92); }
+.ar-box-handle.chip.wid  { background: rgba(2, 132, 199, 0.92); }
+.ar-box-handle.chip.hei  { background: rgba(124, 58, 237, 0.92); }
+.ar-box-handle.chip.dist { background: rgba(8, 145, 178, 0.92); }
+
+.ar-box-handle.chip.active,
+.ar-box-handle.chip.dragging {
+    box-shadow: 0 0 0 2.5px #facc15, 0 4px 16px rgba(250, 204, 21, 0.5);
+    transform: translate(-50%, -50%) scale(1.07);
+}
+
+.ar-grid-fine-bar {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    pointer-events: auto;
+    touch-action: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: min(calc(100vw - 24px), 360px);
+    padding: 7px 10px;
+    border-radius: 14px;
+    background: rgba(15, 23, 42, 0.9);
+    border: 1.5px solid #facc15;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.52);
+    color: #f8fafc;
+}
+
+.ar-fine-icon {
+    font-size: 12.5px;
+    font-weight: 800;
+    color: #fde047;
+    white-space: nowrap;
+}
+
+.ar-fine-step {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    background: rgba(51, 65, 85, 0.92);
+    color: #ffffff;
+    font-size: 16px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.ar-fine-step:active {
+    background: #facc15;
+    color: #0f172a;
+}
+
+.ar-fine-range {
+    flex: 1;
+    min-width: 80px;
+    margin: 0;
+    accent-color: #facc15;
+}
+
+.ar-fine-val {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #ffffff;
+    min-width: 50px;
+    text-align: right;
+    flex-shrink: 0;
+}
+
+/* Mode Paysage (téléphone tenu horizontalement pendant le relevé AR) */
+@media (orientation: landscape) and (max-height: 540px) {
+    .ar-xr-overlay {
+        padding: 8px 14px calc(8px + env(safe-area-inset-bottom, 0px)) 14px;
+    }
+
+    .ar-hud-header-row {
+        margin-bottom: 4px;
+    }
+
+    .ar-hud-instruction {
+        padding: 5px 10px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+    }
+
+    .ar-hud-mode-switch {
+        margin-bottom: 0;
+        flex: 0 0 auto;
+    }
+
+    .ar-hud-mode-btn {
+        padding: 4px 8px;
+        font-size: 11.5px;
+    }
+
+    .ar-hud-step {
+        font-size: 13px;
+        margin-bottom: 0;
+    }
+
+    .ar-xr-overlay.ar-grid-active .ar-hud-substep,
+    .ar-xr-overlay.ar-grid-active .ar-hud-summary {
+        display: none !important;
+    }
+
+    .ar-hud-live-dist {
+        margin-top: 0;
+        font-size: 12px;
+        padding: 2px 7px;
+    }
+
+    .ar-hud-bottom {
+        flex-direction: row;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .ar-hud-btn-row {
+        flex: 0 0 auto;
+        gap: 6px;
+    }
+
+    .ar-hud-btn.secondary,
+    .ar-hud-btn.success {
+        padding: 8px 12px;
+        font-size: 12.5px;
+        flex: 0 0 auto;
+    }
+
+    .ar-hud-btn.capture {
+        padding: 9px 14px;
+        font-size: 14px;
+        flex: 1;
+    }
+
+    .ar-grid-fine-bar {
+        width: min(calc(100vw - 40px), 420px);
+        padding: 5px 10px;
+    }
+}
+
 .ar-anchors-list {
     display: flex;
     flex-direction: column;
@@ -3327,39 +3766,483 @@ body.fullscreen-active .layers-panel.hidden {
 }
 
 /* =========================================================================
-   Adaptation responsive mobile (smartphone Android)
+   Interface dédiée mobile (<= 900px) — PC (> 900px) strictement inchangé
    ========================================================================= */
-@media (max-width: 768px) {
-    .toolbar {
+.mobile-only-bar,
+.mobile-bottom-nav,
+.mobile-drawer-backdrop {
+    display: none;
+}
+
+/* Mode Mobile (activé automatiquement sur GSM ou sur choix Tablette) */
+body.ui-mode-mobile {
+        height: 100%;
+        overflow: hidden;
+    }
+
+    body.ui-mode-mobile .app-wrapper {
+        height: 100vh;
+        height: 100dvh;
+        overflow: hidden;
+        position: relative;
+    }
+
+    /* 1. Barre supérieure mobile compacte (48px) */
+    body.ui-mode-mobile #mobile-topbar.mobile-only-bar {
+        display: flex !important;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        height: 48px;
+        padding: 0 10px;
+        background: #1f2228;
+        border-bottom: 1px solid #3c414b;
+        flex-shrink: 0;
+        position: relative;
+        z-index: 1300;
+    }
+
+    body.ui-mode-mobile .mobile-topbar-left,
+body.ui-mode-mobile .mobile-topbar-right {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    body.ui-mode-mobile .mobile-brand {
+        font-size: 15px;
+        font-weight: 800;
+        color: #f8fafc;
+        letter-spacing: -0.02em;
+        margin-right: 2px;
+    }
+
+    body.ui-mode-mobile .mobile-top-btn {
+        background: #2f3540;
+        border: 1px solid #475060;
+        color: #f1f5f9;
+        border-radius: 8px;
+        padding: 6px 10px;
+        font-size: 13px;
+        font-weight: 600;
+        min-height: 34px;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        cursor: pointer;
+    }
+
+    body.ui-mode-mobile .mobile-top-btn.ar-accent {
+        background: rgba(56, 189, 248, 0.2);
+        border-color: #38bdf8;
+        color: #7dd3fc;
+    }
+
+    body.ui-mode-mobile .mobile-top-icon {
+        background: #2f3540;
+        border: 1px solid #475060;
+        color: #f1f5f9;
+        border-radius: 8px;
+        min-width: 36px;
+        min-height: 34px;
+        font-size: 16px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+    }
+
+    body.ui-mode-mobile .mobile-top-icon.active {
+        background: #007acc;
+        border-color: #38bdf8;
+        color: #ffffff;
+    }
+
+    body.ui-mode-mobile .mobile-top-icon:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+
+    /* Fond semi-transparent quand le tiroir calques mobile est ouvert */
+    body.ui-mode-mobile .mobile-drawer-backdrop.visible {
+        display: block !important;
+        position: fixed;
+        inset: 48px 0 56px 0;
+        background: rgba(0, 0, 0, 0.45);
+        z-index: 1280;
+    }
+
+    /* 2. Sur mobile, la barre d'outils complète PC est masquée (usage terrain : Projet + Walonmap + AR + Calques) */
+    body.ui-mode-mobile .toolbar {
+        display: none !important;
+    }
+
+    /* 3. Panneau des calques transformé en tiroir inférieur (fermé par défaut) */
+    body.ui-mode-mobile .layers-panel {
+        display: none;
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 56px;
+        width: 100%;
+        max-width: 100vw;
+        box-sizing: border-box;
+        z-index: 1290;
+        padding: 10px 10px 12px 10px;
+        background: #1f2228;
+        border-top: 2px solid #007acc;
+        box-shadow: 0 -10px 26px rgba(0, 0, 0, 0.55);
+        flex-direction: column;
         flex-wrap: nowrap;
-        overflow-x: auto;
-        overflow-y: hidden;
+        align-items: stretch;
+        gap: 8px;
+        max-height: 44vh;
+        overflow: hidden;
+    }
+
+    body.ui-mode-mobile .layers-panel.mobile-open {
+        display: flex !important;
+    }
+
+    body.ui-mode-mobile .layer-controls {
+        display: none !important;
+    }
+
+    body.ui-mode-mobile #layers-list {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        min-height: 122px;
+        padding-bottom: 6px;
+        flex-wrap: nowrap;
+        overflow-x: auto !important;
+        overflow-y: hidden !important;
         -webkit-overflow-scrolling: touch;
+        touch-action: pan-x;
+        overscroll-behavior-x: contain;
+    }
+
+    body.ui-mode-mobile .layer-item {
+        width: 280px;
+        height: 114px;
+        flex-shrink: 0;
+        touch-action: pan-x;
+    }
+
+    body.ui-mode-mobile .layer-preview {
+        width: 118px;
+    }
+
+    /* 4. Dock de navigation inférieur (56px, 3 actions essentielles terrain : Walonmap, Relevé AR, Calques) */
+    body.ui-mode-mobile #mobile-bottom-nav.mobile-bottom-nav {
+        display: grid !important;
+        grid-template-columns: repeat(3, 1fr);
+        height: 56px;
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        background: #1b1e24;
+        border-top: 1px solid #383e48;
+        flex-shrink: 0;
+        position: relative;
+        z-index: 1300;
+    }
+
+    body.ui-mode-mobile #canvas-container {
+        touch-action: pan-x pan-y;
+    }
+
+    body.ui-mode-mobile .mobile-nav-btn {
+        background: transparent;
+        border: none;
+        color: #94a3b8;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        padding: 4px 2px;
+        cursor: pointer;
+    }
+
+    body.ui-mode-mobile .mobile-nav-ico {
+        font-size: 18px;
+        line-height: 1.1;
+    }
+
+    body.ui-mode-mobile .mobile-nav-lbl {
+        font-size: 10.5px;
+        font-weight: 600;
+    }
+
+    body.ui-mode-mobile .mobile-nav-btn.active {
+        color: #38bdf8;
+    }
+
+    body.ui-mode-mobile .mobile-nav-btn.accent {
+        color: #4ade80;
+    }
+
+    /* 5. Message d'accueil, Walonmap, Aperçu, Street View et Modales sur mobile */
+    body.ui-mode-mobile #guide-message {
+        width: 88%;
+        padding: 16px;
+        font-size: 13.5px;
+    }
+
+    body.ui-mode-mobile #webview-header {
+        flex-wrap: wrap;
+        gap: 6px;
         padding: 6px 8px;
+    }
+
+    body.ui-mode-mobile #webview-search-box {
+        width: 100%;
+        order: -1;
+    }
+
+    body.ui-mode-mobile #webview-controls {
+        width: 100%;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        justify-content: space-between;
+    }
+
+    body.ui-mode-mobile #webview-preview-topbar {
+        flex-wrap: nowrap !important;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        justify-content: flex-start !important;
+        padding: 8px !important;
+        gap: 6px !important;
+    }
+
+    body.ui-mode-mobile #webview-preview-topbar > * {
+        flex-shrink: 0;
+    }
+
+    body.ui-mode-mobile #webview-preview-bottombar {
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 8px;
+    }
+
+    body.ui-mode-mobile #webview-preview-dims {
+        width: 100%;
+        font-size: 11.5px;
+        text-align: center;
+    }
+
+    body.ui-mode-mobile #streetview-panel {
+        width: calc(100vw - 16px) !important;
+        height: 42vh !important;
+        left: 8px !important;
+        right: 8px !important;
+        top: 56px !important;
+    }
+
+    body.ui-mode-mobile .ar-align-banner {
+        top: 6px;
+        left: 6px;
+        right: 6px;
+        transform: none;
+        max-width: none;
+        padding: 8px 10px;
         gap: 8px;
     }
 
-    .toolbar .tool-group {
-        flex-shrink: 0;
-        padding-right: 8px;
-    }
-
-    .toolbar .tool-group strong {
-        font-size: 12px;
-    }
-
-    .layers-panel {
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-    }
-
-    .modal-content {
+    body.ui-mode-mobile .modal-content {
         width: 94% !important;
-        max-height: 90vh;
+        max-width: 94vw !important;
+        max-height: 88vh;
         overflow-y: auto;
         padding: 14px;
+        margin: 4% auto;
+    }
+
+    body.ui-mode-mobile #scale-modal .modal-body .form-group,
+body.ui-mode-mobile #landmark-modal .modal-body .form-group,
+body.ui-mode-mobile #vehicle-modal .modal-body .form-group {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 5px;
+    }
+
+    body.ui-mode-mobile #scale-modal .modal-body label,
+body.ui-mode-mobile #landmark-modal .modal-body label,
+body.ui-mode-mobile #vehicle-modal .modal-body label {
+        min-width: 0 !important;
+    }
+
+    /* Bandeau "Tracer la ligne de base" dans Walonmap (empilé proprement sur mobile) */
+    body.ui-mode-mobile #webview-baseline-bar {
+        left: 8px !important;
+        right: 8px !important;
+        top: 8px !important;
+        transform: none !important;
+        max-width: none !important;
+        width: auto !important;
+        box-sizing: border-box;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+        padding: 10px 12px;
+    }
+
+    body.ui-mode-mobile #webview-baseline-msg {
+        font-size: 13px;
+        line-height: 1.4;
+        text-align: left;
+    }
+
+    body.ui-mode-mobile #webview-baseline-bar button {
+        width: 100%;
+        white-space: normal;
+        padding: 9px 12px;
+        font-size: 13.5px;
+        text-align: center;
+    }
+
+    /* Autres modales et grilles sur mobile */
+    body.ui-mode-mobile .modal-content {
+        box-sizing: border-box;
+    }
+
+    body.ui-mode-mobile #scale-choice-modal .scale-options {
+        flex-direction: column !important;
+        gap: 10px !important;
+    }
+
+    body.ui-mode-mobile #scale-choice-modal .scale-option {
+        width: 100% !important;
+        box-sizing: border-box;
+    }
+
+    body.ui-mode-mobile #legend-modal .pdf-print-options-row {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+    }
+
+    body.ui-mode-mobile #legend-modal #pdf-format-select {
+        width: 100%;
+    }
+
+    body.ui-mode-mobile #vehicle-modal .vehicle-coords-grid {
+        grid-template-columns: 1fr !important;
+    }
+
+    body.ui-mode-mobile #disclaimer-modal .modal-body p {
+        font-size: 14px !important;
+        margin-bottom: 12px !important;
+    }
+
+    body.ui-mode-mobile #disclaimer-modal #accept-disclaimer-btn {
+        font-size: 15px !important;
+        padding: 12px 16px !important;
+    }
+
+/* Bouton de bascule Tablette (masqué sur PC et GSM) */
+.tablet-only-switch {
+    display: none !important;
+}
+
+body.device-tablet .tablet-only-switch {
+    display: inline-flex !important;
+}
+
+/* Modale de choix d'interface sur tablette */
+.tablet-mode-content {
+    max-width: 540px;
+    width: 92%;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0;
+    overflow: hidden;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+}
+
+.tablet-mode-body {
+    padding: 18px 20px 20px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.tablet-mode-intro {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.45;
+    color: #cbd5e1;
+}
+
+.tablet-mode-choices {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+}
+
+.tablet-choice-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    text-align: left;
+    gap: 6px;
+    padding: 14px;
+    border-radius: 10px;
+    background: #2b303a;
+    border: 2px solid #454d5d;
+    color: #f8fafc;
+    cursor: pointer;
+    transition: transform 0.12s, border-color 0.15s, background 0.15s;
+}
+
+.tablet-choice-card:hover {
+    transform: translateY(-1px);
+    background: #333946;
+}
+
+.tablet-choice-card.desktop {
+    border-color: #38bdf8;
+    background: rgba(0, 122, 204, 0.16);
+}
+
+.tablet-choice-card.mobile {
+    border-color: #4ade80;
+    background: rgba(34, 197, 94, 0.14);
+}
+
+.tablet-choice-ico {
+    font-size: 28px;
+    line-height: 1;
+}
+
+.tablet-choice-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.tablet-choice-desc {
+    font-size: 12.5px;
+    line-height: 1.4;
+    color: #cbd5e1;
+}
+
+.tablet-mode-remember {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    color: #94a3b8;
+    cursor: pointer;
+}
+
+@media (max-width: 560px) {
+    .tablet-mode-choices {
+        grid-template-columns: 1fr;
     }
 }
+
 
 /* =========================================================================
    Modale de dialogue unifiée (remplace alert / confirm / prompt natifs)
@@ -3436,7 +4319,144 @@ body.fullscreen-active .layers-panel.hidden {
     background-color: #555;
 }
 
+/* Options Zoom Collision dans la modale d'export PDF */
+.pdf-collision-zoom-section {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid #444;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
 
+.pdf-collision-zoom-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 8px 10px;
+    background: #23272e;
+    border: 1px solid #475569;
+    border-radius: 6px;
+}
 
+.pdf-zoom-pick-btn {
+    background: #0284c7;
+    color: #ffffff;
+    border: none;
+    border-radius: 5px;
+    padding: 6px 11px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
 
+.pdf-zoom-pick-btn:hover {
+    background: #0369a1;
+}
 
+.pdf-zoom-scale-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    color: #e2e8f0;
+}
+
+.pdf-zoom-scale-label select {
+    background: #1e293b;
+    color: #f8fafc;
+    border: 1px solid #555;
+    border-radius: 4px;
+    padding: 4px 6px;
+    font-size: 12.5px;
+}
+
+.pdf-collision-zoom-status {
+    width: 100%;
+    font-size: 12px;
+    color: #fbbf24;
+}
+
+.pdf-collision-zoom-status.valid {
+    color: #4ade80;
+}
+
+.pdf-zoom-select-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 4000;
+    cursor: crosshair;
+    background: rgba(15, 23, 42, 0.14);
+    touch-action: none;
+}
+
+.pdf-zoom-banner-select {
+    background: #1e293b;
+    color: #f8fafc;
+    border: 1px solid #64748b;
+    border-radius: 4px;
+    padding: 3px 6px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.pdf-zoom-select-rect {
+    position: absolute;
+    border: 2.5px dashed #0284c7;
+    background: rgba(56, 189, 248, 0.18);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85), 0 4px 16px rgba(0, 0, 0, 0.25);
+    cursor: move;
+    box-sizing: border-box;
+    touch-action: none;
+}
+
+.pdf-zoom-select-rect.exceeds-inline {
+    border-color: #f59e0b;
+    background: rgba(245, 158, 11, 0.16);
+}
+
+.pdf-zoom-select-rect.exceeds-inline .pdf-zoom-select-badge {
+    background: rgba(146, 64, 14, 0.94);
+    color: #fef3c7;
+}
+
+.pdf-zoom-select-rect.invalid-baseline {
+    border-color: #ef4444;
+    background: rgba(239, 68, 68, 0.16);
+}
+
+.pdf-zoom-select-badge {
+    position: absolute;
+    left: 6px;
+    top: 6px;
+    background: rgba(15, 23, 42, 0.88);
+    color: #f8fafc;
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 5px;
+    pointer-events: none;
+    white-space: nowrap;
+}
+
+.pdf-zoom-select-rect.invalid-baseline .pdf-zoom-select-badge {
+    background: rgba(153, 27, 27, 0.92);
+    color: #fecaca;
+}
+
+.pdf-zoom-resize-handle {
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    background: #ffffff;
+    border: 2px solid #0284c7;
+    border-radius: 3px;
+    box-sizing: border-box;
+    touch-action: none;
+}
+
+.pdf-zoom-resize-handle.nw { top: -7px; left: -7px; cursor: nwse-resize; }
+.pdf-zoom-resize-handle.ne { top: -7px; right: -7px; cursor: nesw-resize; }
+.pdf-zoom-resize-handle.sw { bottom: -7px; left: -7px; cursor: nesw-resize; }
+.pdf-zoom-resize-handle.se { bottom: -7px; right: -7px; cursor: nwse-resize; }

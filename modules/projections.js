@@ -300,6 +300,9 @@
 
             vehicle.setCoords();
             const corners = vehicle.aCoords;
+            const cornerList = Object.values(corners);
+            const vehCenterX = cornerList.reduce((s, c) => s + c.x, 0) / Math.max(1, cornerList.length);
+            const vehCenterY = cornerList.reduce((s, c) => s + c.y, 0) / Math.max(1, cornerList.length);
 
             // Détection du parallélisme ou perpendicularité
             // Angle proche de 0 ou 180 modulo 180 (parallèle)
@@ -357,9 +360,15 @@
                         // Pas de flèche pour 0.0
                     }
                     
-                    // Position par défaut de l'ordonnée
-                    let ordinateLeft = corner.x + 5;
-                    let ordinateTop = corner.y + (baselineY - corner.y) / 2;
+                    // Position par défaut de l'ordonnée : ancrée directement à l'extérieur du coin correspondant du véhicule
+                    const cornerDx = corner.x - vehCenterX;
+                    const cornerDy = corner.y - vehCenterY;
+                    const padX = 3;
+                    const padY = 2;
+                    let ordinateOriginX = cornerDx >= 0 ? 'left' : 'right';
+                    let ordinateOriginY = cornerDy <= 0 ? 'bottom' : 'top';
+                    let ordinateLeft = cornerDx >= 0 ? (corner.x + padX) : (corner.x - padX);
+                    let ordinateTop = cornerDy <= 0 ? (corner.y - padY) : (corner.y + padY);
                     let ordinateHasBeenMoved = false;
 
                     // 🎯 Vérifier si un texte déplacé existe déjà pour ce coin
@@ -383,8 +392,8 @@
                             fontSize: 12,
                             fill: projectionColor,
                             backgroundColor: 'rgba(255,255,255,1.0)',
-                            originX: 'left',
-                            originY: 'center',
+                            originX: ordinateOriginX,
+                            originY: ordinateOriginY,
                             projectionRole: 'ordinate',
                             hasControls: false,
                             hasBorders: true, // Permettre la sélection et le déplacement
@@ -513,21 +522,6 @@
                         generatedAbscissaTexts.splice(i, 1);
                     }
                 }
-            }
-
-            // Harmonisation des ordonnées : toutes du même côté
-            if (generatedOrdinateTexts.length > 0) {
-                // Forcer toutes les ordonnées à droite de leur ligne respective pour la cohérence
-                // Sauf si l'utilisateur a déplacé manuellement
-                generatedOrdinateTexts.forEach(item => {
-                    if (!item.hasBeenMoved) {
-                        item.textObj.set({
-                            originX: 'left',
-                            left: item.x + 5
-                        });
-                        item.textObj.setCoords();
-                    }
-                });
             }
 
             // Retourner les textes générés pour le traitement global

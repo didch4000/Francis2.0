@@ -674,10 +674,18 @@
             let drag = null;
             mapArea.addEventListener('pointerdown', (e) => {
                 if (e.target.closest('.webview-overlay, .webview-badge, #webview-baseline-bar')) return; // ne pas dragger via les overlays
-                // Mode tracé de la ligne de base : un clic pose un point
-                // (pas de panoramique, le zoom molette/boutons reste actif)
+                // Mode tracé de la ligne de base : appuyer-glisser pour étirer et orienter la ligne droite rouge
                 if (this.baseline.phase === 'draw') {
-                    if (e.button === 0) this.addBaselinePoint(e.clientX, e.clientY);
+                    if (e.button !== 0) return;
+                    if (!this.baseline.a) {
+                        this.baseline.a = this.clientToWorld(e.clientX, e.clientY);
+                        this.baselineCursor = { x: e.clientX, y: e.clientY };
+                        this.baselineDragging = true;
+                        try { mapArea.setPointerCapture(e.pointerId); } catch (_) {}
+                        this.drawBaselineOverlay();
+                    } else {
+                        this.finishBaselineAt(e.clientX, e.clientY);
+                    }
                     return;
                 }
                 drag = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
@@ -685,10 +693,11 @@
                 mapArea.setPointerCapture(e.pointerId);
             });
             mapArea.addEventListener('pointermove', (e) => {
-                // Aperçu de la ligne de base jusqu'au curseur
+                // Aperçu temps réel de la ligne de base étirée jusqu'au curseur / doigt
                 if (this.baseline.phase === 'draw' && this.baseline.a) {
                     this.baselineCursor = { x: e.clientX, y: e.clientY };
                     this.drawBaselineOverlay();
+                    if (this.baselineDragging) return;
                 }
                 if (!drag) return;
                 drag.dx = e.clientX - drag.x;
@@ -696,6 +705,22 @@
                 stack.style.transform = `translate(${drag.dx}px, ${drag.dy}px)`;
             });
             const endDrag = (e) => {
+                if (this.baseline.phase === 'draw' && this.baselineDragging) {
+                    this.baselineDragging = false;
+                    if (e.type === 'pointerup' && this.baseline.a) {
+                        const rect = mapArea.getBoundingClientRect();
+                        const aLocal = this.worldToLocal(this.baseline.a);
+                        const distPx = Math.hypot(e.clientX - rect.left - aLocal.x, e.clientY - rect.top - aLocal.y);
+                        if (distPx >= 10) {
+                            this.finishBaselineAt(e.clientX, e.clientY);
+                        } else {
+                            // Simple clic court : on garde le point de départ pour un 2e clic éventuel
+                            document.getElementById('webview-baseline-msg').textContent =
+                                'Cliquez l\'extrémité de la ligne de base rouge (ou Échap pour annuler).';
+                        }
+                    }
+                    return;
+                }
                 if (!drag) return;
                 const { dx, dy } = drag;
                 drag = null;
@@ -1748,8 +1773,9 @@
             this.baseline.a = null;
             this.baseline.b = null;
             this.baselineCursor = null;
+            this.baselineDragging = false;
             document.getElementById('webview-baseline-msg').textContent =
-                'Cliquez le premier point de la ligne de base…';
+                'Appuyez sur la carte et glissez pour étirer et orienter la ligne de base rouge…';
             document.getElementById('btn-webview-baseline-trace').style.display = 'none';
             document.getElementById('btn-webview-baseline-skip').style.display = 'none';
             document.getElementById('btn-webview-baseline-cancel').style.display = '';
@@ -1760,10 +1786,27 @@
         cancelBaseline() {
             this.baseline = { phase: 'idle', a: null, b: null };
             this.baselineCursor = null;
+            this.baselineDragging = false;
             document.getElementById('webview-baseline-bar').style.display = 'none';
             document.getElementById('webview-map-area').classList.remove('drawing-baseline');
             const canvas = document.getElementById('webview-baseline-canvas');
             canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+        }
+
+        finishBaselineAt(clientX, clientY) {
+            if (!this.baseline.a) return;
+            const area = document.getElementById('webview-map-area');
+            const a = this.worldToLocal(this.baseline.a);
+            const rect = area.getBoundingClientRect();
+            if (Math.hypot(clientX - rect.left - a.x, clientY - rect.top - a.y) < 4) return;
+            const world = this.clientToWorld(clientX, clientY);
+            this.baseline.b = world;
+            // Mémoriser la ligne tracée (coords monde) : l'import la
+            // reproduira comme ligne de base de l'éditeur
+            this.tracedBaseline = { a: { ...this.baseline.a }, b: { ...world } };
+            const rotation = this.baselineRotation();
+            this.cancelBaseline();
+            this.openPreview(rotation);
         }
 
         addBaselinePoint(clientX, clientY) {
@@ -1772,22 +1815,10 @@
                 this.baseline.a = world;
                 document.getElementById('webview-baseline-msg').textContent =
                     'Cliquez le deuxième point de la ligne de base (Échap pour annuler).';
+                this.drawBaselineOverlay();
             } else {
-                // Points trop proches : angle instable, clic ignoré
-                const area = document.getElementById('webview-map-area');
-                const a = this.worldToLocal(this.baseline.a);
-                const rect = area.getBoundingClientRect();
-                if (Math.hypot(clientX - rect.left - a.x, clientY - rect.top - a.y) < 4) return;
-                this.baseline.b = world;
-                // Mémoriser la ligne tracée (coords monde) : l'import la
-                // reproduira comme ligne de base de l'éditeur
-                this.tracedBaseline = { a: { ...this.baseline.a }, b: { ...world } };
-                const rotation = this.baselineRotation();
-                this.cancelBaseline();
-                this.openPreview(rotation);
-                return;
+                this.finishBaselineAt(clientX, clientY);
             }
-            this.drawBaselineOverlay();
         }
 
         // Orientation d'export rendant la ligne de base horizontale : l'angle
@@ -1814,21 +1845,46 @@
             const p1 = this.baseline.a ? this.worldToLocal(this.baseline.a) : null;
             const p2 = this.baseline.b ? this.worldToLocal(this.baseline.b) :
                 (this.baselineCursor ? { x: this.baselineCursor.x - rect.left, y: this.baselineCursor.y - rect.top } : null);
-            ctx.strokeStyle = '#ffb000';
             if (p1 && p2) {
-                ctx.lineWidth = 3;
-                ctx.setLineDash([9, 6]);
+                // Halo blanc subtil puis ligne droite rouge nette
+                ctx.lineCap = 'round';
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+                ctx.lineWidth = 5;
                 ctx.beginPath();
                 ctx.moveTo(p1.x, p1.y);
                 ctx.lineTo(p2.x, p2.y);
                 ctx.stroke();
-                ctx.setLineDash([]);
+
+                ctx.strokeStyle = '#ef4444';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.moveTo(p1.x, p1.y);
+                ctx.lineTo(p2.x, p2.y);
+                ctx.stroke();
+
+                // Longueur en mètres affichée près du milieu de la ligne
+                if (this.baseline.a && this.baselineCursor) {
+                    const bWorld = this.baseline.b || this.clientToWorld(this.baselineCursor.x, this.baselineCursor.y);
+                    const distM = Math.hypot(bWorld.x - this.baseline.a.x, bWorld.y - this.baseline.a.y);
+                    if (distM >= 0.5) {
+                        const mx = (p1.x + p2.x) / 2;
+                        const my = (p1.y + p2.y) / 2 - 12;
+                        const label = `${distM.toFixed(1).replace('.', ',')} m`;
+                        ctx.font = 'bold 12px sans-serif';
+                        const tw = ctx.measureText(label).width;
+                        ctx.fillStyle = 'rgba(20, 20, 20, 0.8)';
+                        ctx.fillRect(mx - tw / 2 - 5, my - 11, tw + 10, 16);
+                        ctx.fillStyle = '#ffffff';
+                        ctx.textAlign = 'center';
+                        ctx.fillText(label, mx, my + 1);
+                    }
+                }
             }
-            for (const p of [p1, this.baseline.b ? p2 : null]) {
+            for (const p of [p1, p2]) {
                 if (!p) continue;
                 ctx.beginPath();
-                ctx.arc(p.x, p.y, 5, 0, 2 * Math.PI);
-                ctx.fillStyle = '#ffb000';
+                ctx.arc(p.x, p.y, 5.5, 0, 2 * Math.PI);
+                ctx.fillStyle = '#ef4444';
                 ctx.fill();
                 ctx.lineWidth = 2;
                 ctx.strokeStyle = '#fff';
@@ -1989,7 +2045,7 @@
                     formatId = savedFmt;
                 }
                 const savedRatio = localStorage.getItem(PREVIEW_RATIO_STORAGE);
-                if (savedRatio === '2/3' || savedRatio === '3/4') {
+                if (savedRatio === '1/2' || savedRatio === '2/3' || savedRatio === '3/4') {
                     planRatio = savedRatio;
                 }
             } catch (e) { /* stockage indisponible : défaut */ }
@@ -2281,9 +2337,11 @@
                 // Dimensions réelles de la zone qui sera importée et format papier associé
                 const fmt = v => v.toLocaleString('fr-FR', { maximumFractionDigits: 1 });
                 const formatCfg = getPrintFormatConfig(pv.printFormat);
-                const legendRatioTxt = (pv.planRatio === '3/4') ? '1/4' : '1/3';
+                const legendRatioTxt = pv.planRatio === '1/2'
+                    ? '1/2 bas réservé légende / zoom'
+                    : ((pv.planRatio === '3/4' ? '1/4' : '1/3') + ' bas réservé légende');
                 document.getElementById('webview-preview-dims').textContent =
-                    `Zone à importer : ${fmt(pv.frameW * mPerPx)} m × ${fmt(pv.frameH * mPerPx)} m — 1:${pv.scaleDenominator} — ${formatCfg.label} (${legendRatioTxt} bas réservé légende)`;
+                    `Zone à importer : ${fmt(pv.frameW * mPerPx)} m × ${fmt(pv.frameH * mPerPx)} m — 1:${pv.scaleDenominator} — ${formatCfg.label} (${legendRatioTxt})`;
             } catch (e) {
                 console.error("🌍 [WALONMAP] Erreur de préparation de l'aperçu:", e);
                 if (this.previewAlive(pv, seq)) {
@@ -2582,10 +2640,10 @@
             this.renderPreview();
         }
 
-        // Choisit la répartition hauteur Plan / Légende (2/3 – 1/3 par défaut ou 3/4 – 1/4)
+        // Choisit la répartition hauteur Plan / Légende (2/3 – 1/3 par défaut, 3/4 – 1/4 ou 1/2 – 1/2 idéal pour zoom)
         setPreviewPlanRatio(planRatio) {
             const pv = this.preview;
-            const normalized = planRatio === '3/4' ? '3/4' : '2/3';
+            const normalized = (planRatio === '3/4' || planRatio === '1/2') ? planRatio : '2/3';
             if (!pv || pv.busy || (pv.planRatio || DEFAULT_PLAN_RATIO) === normalized) return;
             const formatCfg = getPrintFormatConfig(pv.printFormat, normalized);
             if (this.tracedBaseline && !pv.userDragged) {

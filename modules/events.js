@@ -669,6 +669,33 @@
             const skidSpacingDisplay = document.getElementById('skid-spacing-display');
             const skidStyleButtons = document.getElementById('skid-style-buttons');
 
+            // Options contextuelles pour un véhicule sélectionné (couleur, pointillés, lettre)
+            const colorPickerVehicle = document.getElementById('color-picker-vehicle');
+            const vehicleDashedCheckbox = document.getElementById('vehicle-dashed-checkbox');
+            const vehicleLetterInput = document.getElementById('vehicle-options-letter-input');
+
+            if (colorPickerVehicle) {
+                colorPickerVehicle.addEventListener('input', () => {
+                    this.toolsManager?.updateSelectedVehicle({ color: colorPickerVehicle.value }, { saveHistory: false });
+                });
+                colorPickerVehicle.addEventListener('change', () => {
+                    this.toolsManager?.updateSelectedVehicle({ color: colorPickerVehicle.value }, { saveHistory: true });
+                });
+            }
+            if (vehicleDashedCheckbox) {
+                vehicleDashedCheckbox.addEventListener('change', () => {
+                    this.toolsManager?.updateSelectedVehicle({ dashed: vehicleDashedCheckbox.checked }, { saveHistory: true });
+                });
+            }
+            if (vehicleLetterInput) {
+                vehicleLetterInput.addEventListener('input', () => {
+                    this.toolsManager?.updateSelectedVehicle({ letter: vehicleLetterInput.value }, { saveHistory: false });
+                });
+                vehicleLetterInput.addEventListener('change', () => {
+                    this.toolsManager?.updateSelectedVehicle({ letter: vehicleLetterInput.value }, { saveHistory: true });
+                });
+            }
+
             if (colorPickerSkid) {
                 colorPickerSkid.addEventListener('input', () => {
                     this.toolsManager?.updateSelectedSkidMark({ color: colorPickerSkid.value }, { saveHistory: false });
@@ -1071,23 +1098,79 @@
 
         setupTouchEvents() {
             const canvasContainer = document.getElementById('canvas-container');
-            
+            let pinchState = null;
+
+            const getTouchDistance = (t0, t1) => Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+            const getTouchMidpoint = (t0, t1) => ({
+                x: (t0.clientX + t1.clientX) / 2,
+                y: (t0.clientY + t1.clientY) / 2
+            });
+
             canvasContainer.addEventListener('touchstart', (e) => {
+                if (e.touches && e.touches.length === 2) {
+                    e.preventDefault();
+                    const t0 = e.touches[0];
+                    const t1 = e.touches[1];
+                    const dist = getTouchDistance(t0, t1);
+                    if (dist < 10) return;
+                    const mid = getTouchMidpoint(t0, t1);
+                    const rect = canvasContainer.getBoundingClientRect();
+                    const curZoom = this.state.zoom || 1;
+                    pinchState = {
+                        startDist: dist,
+                        startZoom: curZoom,
+                        focalContentX: (canvasContainer.scrollLeft + (mid.x - rect.left)) / curZoom,
+                        focalContentY: (canvasContainer.scrollTop + (mid.y - rect.top)) / curZoom
+                    };
+                    this.state._isPinching = true;
+                    this.handlePointerUp();
+                    return;
+                }
+                if (this.state._isPinching || Date.now() < (this.state._pinchCooldownUntil || 0)) {
+                    return;
+                }
                 this.handlePointerDown(e);
             }, { passive: false });
 
             window.addEventListener('touchmove', (e) => {
+                if (pinchState && e.touches && e.touches.length === 2) {
+                    e.preventDefault();
+                    const t0 = e.touches[0];
+                    const t1 = e.touches[1];
+                    const curDist = getTouchDistance(t0, t1);
+                    if (curDist < 10) return;
+                    const scaleFactor = curDist / pinchState.startDist;
+                    const targetZoom = Math.max(
+                        this.state.MIN_ZOOM,
+                        Math.min(this.state.MAX_ZOOM, pinchState.startZoom * scaleFactor)
+                    );
+                    this.applyZoom(targetZoom, true);
+
+                    // Maintenir le point pincé sous les deux doigts
+                    const mid = getTouchMidpoint(t0, t1);
+                    const rect = canvasContainer.getBoundingClientRect();
+                    const appliedZoom = this.state.zoom || targetZoom;
+                    canvasContainer.scrollLeft = pinchState.focalContentX * appliedZoom - (mid.x - rect.left);
+                    canvasContainer.scrollTop = pinchState.focalContentY * appliedZoom - (mid.y - rect.top);
+                    return;
+                }
+                if (this.state._isPinching) return;
                 this.handlePointerMove(e);
                 this.uiManager.handleUIVisibility(e);
             }, { passive: false });
 
-            window.addEventListener('touchend', () => {
+            const endPinchOrPointer = (e) => {
+                if (pinchState && (!e.touches || e.touches.length < 2)) {
+                    pinchState = null;
+                    this.state._isPinching = false;
+                    this.state._pinchCooldownUntil = Date.now() + 200;
+                    return;
+                }
                 this.handlePointerUp();
-            });
+            };
 
-            window.addEventListener('touchcancel', () => {
-                this.handlePointerUp();
-            });
+            window.addEventListener('touchend', endPinchOrPointer);
+            window.addEventListener('touchcancel', endPinchOrPointer);
         }
 
         setupCustomEvents() {
@@ -3670,6 +3753,8 @@ handleLoadingStateChange(isLoading) {
             };
 
             const handleSubmit = () => {
+                const landmarkNameInput = document.getElementById('landmark-name-input');
+                const landmarkName = landmarkNameInput ? landmarkNameInput.value.trim() : '';
                 const abscissa = parseFloat(landmarkXInput.value.replace(',', '.'));
                 const ordinate = parseFloat(landmarkYInput.value.replace(',', '.'));
 
@@ -3678,7 +3763,7 @@ handleLoadingStateChange(isLoading) {
                     return;
                 }
 
-                this.addLandmark(abscissa, ordinate);
+                this.addLandmark(abscissa, ordinate, landmarkName);
                 cleanup();
             };
 
@@ -3694,6 +3779,8 @@ handleLoadingStateChange(isLoading) {
                 }
             };
             
+            const landmarkNameInput = document.getElementById('landmark-name-input');
+            if (landmarkNameInput) landmarkNameInput.onkeydown = handleKeyDown;
             landmarkXInput.onkeydown = handleKeyDown;
             landmarkYInput.onkeydown = handleKeyDown;
             
@@ -3714,9 +3801,161 @@ handleLoadingStateChange(isLoading) {
             const formatSelect = document.getElementById('pdf-format-select');
             const exactCheckbox = document.getElementById('pdf-exact-scale-checkbox');
             const overlapCheckbox = document.getElementById('pdf-overlap-checkbox');
+            const zoomCheckbox = document.getElementById('pdf-collision-zoom-checkbox');
+            const zoomControls = document.getElementById('pdf-collision-zoom-controls');
+            const zoomPickBtn = document.getElementById('btn-select-collision-zoom-area');
+            const zoomScaleSelect = document.getElementById('pdf-collision-zoom-scale');
+            const zoomStatus = document.getElementById('pdf-collision-zoom-status');
+            const legendAnnexRow = document.getElementById('pdf-legend-annex-row');
+            const legendAnnexCheckbox = document.getElementById('pdf-legend-annex-checkbox');
 
             const isCalibrated = !!(this.state.scaleInfo && this.state.scaleInfo.ratio > 0);
             const importedFormatId = (this.state.printFormat && this.state.printFormat.id) || null;
+            this.exportManager.pendingCollisionZoomRect = null;
+            this.exportManager.pendingCollisionZoomScale = null;
+            this.exportManager.pendingCollisionZoomExtraPage = false;
+            if (legendAnnexCheckbox) legendAnnexCheckbox.checked = false;
+            if (legendAnnexRow) legendAnnexRow.style.display = 'none';
+
+            const getCurrentZoomSpec = () => {
+                if (!this.exportManager || typeof this.exportManager.computeCollisionZoomBoxSpec !== 'function') return null;
+                return this.exportManager.computeCollisionZoomBoxSpec(
+                    formatSelect ? formatSelect.value : 'a4-1',
+                    exactCheckbox ? (exactCheckbox.checked && isCalibrated) : isCalibrated,
+                    overlapCheckbox ? overlapCheckbox.checked : false,
+                    legendTextarea ? legendTextarea.value : '',
+                    Boolean(legendAnnexCheckbox && legendAnnexCheckbox.checked)
+                );
+            };
+
+            const populateZoomScaleOptions = () => {
+                if (!zoomScaleSelect) return;
+                const spec = getCurrentZoomSpec();
+                if (!spec) return;
+                const { allowed, defaultScale } = this.exportManager.getAllowedZoomScales(spec.planDenom);
+                const prevVal = zoomScaleSelect.value;
+                zoomScaleSelect.innerHTML = `<option value="auto">Auto (1:${defaultScale} conseillé)</option>` +
+                    allowed.map(s => `<option value="${s}">1:${s}</option>`).join('');
+                if (prevVal && (prevVal === 'auto' || allowed.includes(Number(prevVal)))) {
+                    zoomScaleSelect.value = prevVal;
+                } else {
+                    zoomScaleSelect.value = 'auto';
+                }
+            };
+
+            const refreshZoomStatus = () => {
+                if (!zoomStatus) return;
+                const spec = getCurrentZoomSpec();
+                const rect = this.exportManager.pendingCollisionZoomRect;
+                const leg = spec && spec.legend ? spec.legend : null;
+                const boxSizeTxt = spec
+                    ? `${(spec.boxW / 10).toFixed(1).replace('.', ',')} × ${(spec.boxH / 10).toFixed(1).replace('.', ',')} cm`
+                    : '';
+
+                // Afficher la case "page annexe" automatiquement si la légende dépasse même à 7,5 pt (ou si déjà cochée)
+                if (legendAnnexRow) {
+                    const showAnnexOption = Boolean((leg && leg.overflow) || (legendAnnexCheckbox && legendAnnexCheckbox.checked));
+                    legendAnnexRow.style.display = showAnnexOption ? 'flex' : 'none';
+                }
+
+                let legendHint = '';
+                if (leg && leg.moveToAnnex) {
+                    legendHint = ' • Légende complète en page annexe';
+                } else if (leg && leg.overflow) {
+                    legendHint = ` • ⚠️ Légende trop longue (+${leg.overflowLines} ligne${leg.overflowLines > 1 ? 's' : ''} à 7,5 pt : raccourcissez ou cochez « page annexe »)`;
+                } else if (leg && leg.fontSize < 9) {
+                    legendHint = ` • Police légende ajustée à ${String(leg.fontSize).replace('.', ',')} pt`;
+                }
+
+                if (!rect) {
+                    zoomStatus.className = 'pdf-collision-zoom-status';
+                    zoomStatus.textContent = `Encart disponible : ${boxSizeTxt}${legendHint} — Sélectionnez la zone sur le plan (ligne de base obligatoire).`;
+                    return;
+                }
+                const pxPerM = (this.state.scaleInfo && this.state.scaleInfo.ratio > 0)
+                    ? this.state.scaleInfo.ratio * 100
+                    : 0;
+                const dimsTxt = pxPerM > 0
+                    ? `${(rect.width / pxPerM).toFixed(1).replace('.', ',')} × ${(rect.height / pxPerM).toFixed(1).replace('.', ',')} m`
+                    : `${Math.round(rect.width)} × ${Math.round(rect.height)} px`;
+                const chosenDenom = this.exportManager.pendingCollisionZoomScale || (zoomScaleSelect && zoomScaleSelect.value !== 'auto' ? zoomScaleSelect.value : null);
+                const scaleTxt = chosenDenom ? `Échelle 1:${chosenDenom}` : 'Échelle auto';
+                const extraPageTxt = this.exportManager.pendingCollisionZoomExtraPage
+                    ? ' • 📄 Sur feuille A4 ajoutée (avec « Dont acte »)'
+                    : ` • Encart ${boxSizeTxt}${legendHint}`;
+                zoomStatus.className = (!this.exportManager.pendingCollisionZoomExtraPage && leg && leg.overflow) ? 'pdf-collision-zoom-status' : 'pdf-collision-zoom-status valid';
+                zoomStatus.textContent = `✅ Zone valide (${dimsTxt}) — ${scaleTxt}${extraPageTxt}`;
+            };
+
+            const launchZoomSelection = (autoExportAfter = false) => {
+                this.uiManager.hideLegendModal();
+                const selOpts = {
+                    formatId: formatSelect ? formatSelect.value : 'a4-1',
+                    exactScale: exactCheckbox ? (exactCheckbox.checked && isCalibrated) : isCalibrated,
+                    useOverlap: overlapCheckbox ? overlapCheckbox.checked : false,
+                    requestedScale: zoomScaleSelect ? zoomScaleSelect.value : 'auto',
+                    legendText: legendTextarea ? legendTextarea.value : '',
+                    legendAnnex: Boolean(legendAnnexCheckbox && legendAnnexCheckbox.checked)
+                };
+                this.exportManager.startCollisionZoomSelection(
+                    selOpts,
+                    (rect, finalDenom) => {
+                        if (zoomScaleSelect && finalDenom) {
+                            const strD = String(finalDenom);
+                            if (![...zoomScaleSelect.options].some(o => o.value === strD)) {
+                                const opt = document.createElement('option');
+                                opt.value = strD;
+                                opt.textContent = `1:${finalDenom}`;
+                                zoomScaleSelect.appendChild(opt);
+                            }
+                            zoomScaleSelect.value = strD;
+                        }
+                        refreshZoomStatus();
+                        if (autoExportAfter) {
+                            submitLegendBtn.click();
+                        } else {
+                            document.getElementById('legend-modal').style.display = 'flex';
+                        }
+                    },
+                    () => {
+                        document.getElementById('legend-modal').style.display = 'flex';
+                    }
+                );
+            };
+
+            if (zoomCheckbox) {
+                zoomCheckbox.checked = false;
+                if (zoomControls) zoomControls.style.display = 'none';
+                zoomCheckbox.onchange = () => {
+                    if (zoomControls) zoomControls.style.display = zoomCheckbox.checked ? 'flex' : 'none';
+                    populateZoomScaleOptions();
+                    refreshZoomStatus();
+                };
+            }
+            if (zoomScaleSelect) {
+                zoomScaleSelect.onchange = () => {
+                    if (zoomScaleSelect.value !== String(this.exportManager.pendingCollisionZoomScale)) {
+                        this.exportManager.pendingCollisionZoomScale = zoomScaleSelect.value === 'auto' ? null : Number(zoomScaleSelect.value);
+                    }
+                    refreshZoomStatus();
+                };
+            }
+            if (legendAnnexCheckbox) {
+                legendAnnexCheckbox.onchange = () => {
+                    this.exportManager.pendingCollisionZoomRect = null; // Proportions encart modifiées
+                    refreshZoomStatus();
+                };
+            }
+            if (legendTextarea) {
+                legendTextarea.oninput = () => {
+                    if (zoomCheckbox && zoomCheckbox.checked) {
+                        refreshZoomStatus();
+                    }
+                };
+            }
+            if (zoomPickBtn) {
+                zoomPickBtn.onclick = () => launchZoomSelection(false);
+            }
 
             const refreshBanner = () => {
                 if (this.exportManager && typeof this.exportManager.updatePdfOptionsBanner === 'function') {
@@ -3726,6 +3965,8 @@ handleLoadingStateChange(isLoading) {
                         overlapCheckbox ? overlapCheckbox.checked : false
                     );
                 }
+                populateZoomScaleOptions();
+                refreshZoomStatus();
             };
 
             const syncPdfFormatLock = () => {
@@ -3763,12 +4004,25 @@ handleLoadingStateChange(isLoading) {
             // ✅ CORRECTION : Utilisation de onclick pour écraser automatiquement les anciens handlers
             // Cela évite la duplication des événements si l'utilisateur annule et recommence
             submitLegendBtn.onclick = () => {
+                const wantZoom = Boolean(zoomCheckbox && zoomCheckbox.checked);
+                if (wantZoom && !this.exportManager.pendingCollisionZoomRect) {
+                    launchZoomSelection(true);
+                    return;
+                }
                 const legendText = legendTextarea.value;
                 const pdfOptions = {
                     formatId: formatSelect ? formatSelect.value : ((this.state.printFormat && this.state.printFormat.id) || 'a4-1'),
                     exactScale: exactCheckbox ? (exactCheckbox.checked && isCalibrated) : isCalibrated,
                     useOverlap: overlapCheckbox ? overlapCheckbox.checked : false,
-                    excludeAerial: Boolean(this.exportManager.pendingExcludeAerial)
+                    excludeAerial: Boolean(this.exportManager.pendingExcludeAerial),
+                    collisionZoom: wantZoom
+                        ? {
+                            rect: this.exportManager.pendingCollisionZoomRect,
+                            scale: this.exportManager.pendingCollisionZoomScale || (zoomScaleSelect ? zoomScaleSelect.value : 'auto'),
+                            legendAnnex: Boolean(legendAnnexCheckbox && legendAnnexCheckbox.checked),
+                            zoomOnExtraPage: Boolean(this.exportManager.pendingCollisionZoomExtraPage)
+                        }
+                        : null
                 };
                 this.uiManager.hideLegendModal();
                 this.exportManager.exportToPDF(
@@ -3782,6 +4036,9 @@ handleLoadingStateChange(isLoading) {
                 submitLegendBtn.onclick = null;
                 this.exportManager.pendingScalePosition = null;
                 this.exportManager.pendingExcludeAerial = false;
+                this.exportManager.pendingCollisionZoomRect = null;
+                this.exportManager.pendingCollisionZoomScale = null;
+                this.exportManager.pendingCollisionZoomExtraPage = false;
             };
         }
 
@@ -3851,7 +4108,7 @@ handleLoadingStateChange(isLoading) {
         }
 
         // Fonctions de projection et repères
-        addLandmark(abscissa, ordinate) {
+        addLandmark(abscissa, ordinate, landmarkName = '') {
             const drawingLayer = this.state.getActiveLayer();
             if (!drawingLayer) {
                 alert("Le calque de dessin n'existe pas. Impossible d'ajouter un repère.");
@@ -3868,6 +4125,11 @@ handleLoadingStateChange(isLoading) {
             
             const colorPicker = document.getElementById('color-picker');
             const toggleLandmarksCheckbox = document.getElementById('toggle-landmarks-checkbox');
+            const toggleLandmarkNamesCheckbox = document.getElementById('toggle-landmark-names-checkbox');
+            const isVisible = toggleLandmarksCheckbox ? toggleLandmarksCheckbox.checked : true;
+            const namesVisible = toggleLandmarkNamesCheckbox ? toggleLandmarkNamesCheckbox.checked : true;
+            const cleanName = String(landmarkName || '').trim();
+            const landmarkId = 'landmark_' + Date.now();
             
             const landmark = new fabric.Circle({
                 left: landmarkX,
@@ -3879,12 +4141,13 @@ handleLoadingStateChange(isLoading) {
                 originX: 'center',
                 originY: 'center',
                 isLandmark: true,
+                landmarkName: cleanName,
                 selectable: true,
                 lockMovementX: true,
                 lockMovementY: true,
                 hasControls: true,
-                visible: toggleLandmarksCheckbox.checked,
-                id: 'landmark_' + Date.now()
+                visible: isVisible,
+                id: landmarkId
             });
 
             // Configurer les contrôles pour afficher seulement la croix de suppression
@@ -3896,6 +4159,25 @@ handleLoadingStateChange(isLoading) {
             });
 
             canvas.add(landmark);
+            if (cleanName) {
+                const nameTag = new fabric.Text(cleanName, {
+                    left: landmarkX + 8,
+                    top: landmarkY - 12,
+                    fontSize: 12,
+                    fontFamily: 'sans-serif',
+                    fontWeight: 'bold',
+                    fill: '#111111',
+                    backgroundColor: 'rgba(255, 255, 255, 0.88)',
+                    originX: 'left',
+                    originY: 'bottom',
+                    isLandmarkLabel: true,
+                    landmarkLabelForId: landmarkId,
+                    selectable: false,
+                    evented: false,
+                    visible: isVisible && namesVisible
+                });
+                canvas.add(nameTag);
+            }
             this.layerManager.undoRedoManager.saveState(canvas, drawingLayer);
             this.updateAllProjections();
             this.uiManager.updateLayersPanel();

@@ -346,11 +346,11 @@
             printableWidthMm: 277, printableHeightMm: 115, legendReserveMm: 70,
             frameW: 1047, frameH: 435
         };
-        const ratio = (planRatio === '3/4') ? '3/4' : '2/3';
+        const ratio = (planRatio === '3/4' || planRatio === '1/2') ? planRatio : '2/3';
         const topOffsetMm = 25; // marge haute (10 mm) + titre (15 mm)
-        const legendReserveMm = ratio === '3/4'
-            ? Math.ceil(base.pageHeightMm / 4)
-            : Math.ceil(base.pageHeightMm / 3);
+        const legendReserveMm = ratio === '1/2'
+            ? Math.ceil(base.pageHeightMm / 2)
+            : (ratio === '3/4' ? Math.ceil(base.pageHeightMm / 4) : Math.ceil(base.pageHeightMm / 3));
         const printableHeightMm = Math.max(40, base.pageHeightMm - topOffsetMm - legendReserveMm);
         const frameH = Math.round(printableHeightMm * 3.77952755906);
         return {

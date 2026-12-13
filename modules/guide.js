@@ -119,7 +119,8 @@
         {
             id: 'carte', list: 'carte', titre: 'Ouvrir la carte',
             texte: "Bienvenue ! Cliquez sur le globe 🌍 pour ouvrir la carte Walonmap et chercher le lieu de l'accident.",
-            target: '#btn-toggle-webview', blocking: true, advanceOn: '#btn-toggle-webview'
+            elem: () => (window.innerWidth <= 900 ? document.getElementById('mobile-btn-map') : document.getElementById('btn-toggle-webview')),
+            blocking: false, halo: true, advanceOn: '#btn-toggle-webview'
         },
         {
             id: 'lieu', list: 'lieu', titre: 'Trouver le lieu',
@@ -164,7 +165,7 @@
         },
         {
             id: 'format', list: 'baseline', titre: "Format d'impression",
-            texte: "Choisissez le format de feuille souhaité pour l'export PDF :<br>• <strong>1× A4</strong> : croquis compact sur une seule feuille A4.<br>• <strong>2× A4</strong> ou <strong>3× A4</strong> : croquis étendu sur 2 ou 3 feuilles A4 à assembler côte à côte (idéal au 1:200).<br>• <strong>1× A3</strong> : grande feuille unique A3.<br>Vous pouvez aussi ajuster la répartition <strong>Plan / Légende</strong> (<strong>2/3 – 1/3</strong> ou <strong>3/4 – 1/4</strong>). Le cadre en pointillé s'adapte automatiquement à l'échelle réelle.",
+            texte: "Choisissez le format de feuille souhaité pour l'export PDF :<br>• <strong>1× A4</strong> : croquis compact sur une seule feuille A4.<br>• <strong>2× A4</strong> ou <strong>3× A4</strong> : croquis étendu sur 2 ou 3 feuilles A4 à assembler côte à côte (idéal au 1:200).<br>• <strong>1× A3</strong> : grande feuille unique A3.<br>Vous pouvez aussi ajuster la répartition <strong>Plan / Légende</strong> (<strong>2/3 – 1/3</strong>, <strong>3/4 – 1/4</strong> ou <strong>1/2 – 1/2</strong>, idéal si vous prévoyez un zoom collision). Le cadre en pointillé s'adapte automatiquement à l'échelle réelle.",
             target: '.webview-format-btn', blocking: false, optionnelle: true,
             webviewAllowed: ['.webview-format-btn', '.webview-ratio-btn'],
             boutons: [{ label: 'Continuer', action: 'advance' }]
@@ -263,9 +264,30 @@
 
         // ========== INITIALISATION ==========
 
+        isMobileViewport() {
+            if (typeof document !== 'undefined' && document.body) {
+                if (document.body.classList.contains('ui-mode-mobile')) return true;
+                if (document.body.classList.contains('device-tablet')) return true;
+            }
+            const narrow = typeof window !== 'undefined' && window.innerWidth <= 900;
+            const mobileUa = typeof navigator !== 'undefined' && /Android|iPhone|iPod|IEMobile|Opera Mini|Mobile/i.test(navigator.userAgent || '');
+            return narrow || mobileUa;
+        }
+
         init() {
             if (this.initialized) return;
             this.initialized = true;
+
+            // Désactiver complètement le mode guidé sur mobile (trop de bulles/modales sur petit écran)
+            if (this.isMobileViewport()) {
+                this.mode = 'free';
+                document.body.classList.remove('guided');
+                const guideMessage = document.getElementById('guide-message');
+                if (guideMessage) guideMessage.style.display = 'none';
+                console.log('📱 [Guide] Mode guidé désactivé sur mobile (mode libre actif)');
+                return;
+            }
+
             this.injectStyles();
             this.injectChrome();          // bouton "?" permanent
             this.bindGlobalListeners();

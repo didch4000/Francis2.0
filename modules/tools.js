@@ -558,12 +558,66 @@
             return modified;
         }
 
+        syncVehicleOptionsUI(vehicle) {
+            if (!vehicle || !vehicle.isVehicle) return;
+            const colorInput = document.getElementById('color-picker-vehicle');
+            const dashedInput = document.getElementById('vehicle-dashed-checkbox');
+            const letterInput = document.getElementById('vehicle-options-letter-input');
+            const objs = typeof vehicle.getObjects === 'function' ? vehicle.getObjects() : [];
+            const body = objs.find(o => o.type === 'rect') || objs[0];
+            const letterObj = objs.find(o => o.type === 'text' || o.type === 'i-text' || o.type === 'textbox');
+
+            if (colorInput) {
+                const col = vehicle.originalColor || (body && body.stroke) || '#000000';
+                colorInput.value = /^#[0-9a-fA-F]{6}$/.test(col) ? col : '#000000';
+            }
+            if (dashedInput) {
+                dashedInput.checked = Boolean(body && Array.isArray(body.strokeDashArray) && body.strokeDashArray.length > 0);
+            }
+            if (letterInput && letterObj) {
+                letterInput.value = letterObj.text || '';
+            }
+        }
+
+        updateSelectedVehicle(changes = {}, options = {}) {
+            const canvas = this.state.getActiveCanvas();
+            if (!canvas) return false;
+            const activeObject = canvas.getActiveObject();
+            if (!activeObject || !activeObject.isVehicle) return false;
+
+            const objs = typeof activeObject.getObjects === 'function' ? activeObject.getObjects() : [];
+            objs.forEach(child => {
+                if (child.type === 'text' || child.type === 'i-text' || child.type === 'textbox') {
+                    if (changes.color !== undefined) child.set('fill', changes.color);
+                    if (changes.letter !== undefined) child.set('text', changes.letter);
+                } else {
+                    if (changes.color !== undefined) child.set('stroke', changes.color);
+                    if (changes.dashed !== undefined) {
+                        child.set('strokeDashArray', changes.dashed ? [10, 5] : null);
+                    }
+                }
+            });
+
+            if (changes.color !== undefined) {
+                activeObject.originalColor = changes.color;
+            }
+            activeObject.dirty = true;
+            canvas.requestRenderAll();
+
+            if (options.saveHistory !== false && this.layerManager && this.layerManager.undoRedoManager) {
+                this.layerManager.undoRedoManager.saveState(canvas, this.state.getActiveLayer());
+                document.dispatchEvent(new CustomEvent('update-layers-panel'));
+            }
+            return true;
+        }
+
         updateSelectionOptionsVisibility() {
             const canvas = this.state.getActiveCanvas();
             const fillOptions = document.getElementById('fill-options-tools');
             const drawingOptions = document.getElementById('drawing-options-tools');
             const shapeOptions = document.getElementById('shape-options-tools');
             const skidOptions = document.getElementById('skid-options-tools');
+            const vehicleOptions = document.getElementById('vehicle-options-tools');
             const textOptions = document.getElementById('text-options-tools');
             
             if (!canvas || !fillOptions) return;
@@ -592,10 +646,20 @@
                 // Texte en édition : les options de texte sont gérées par showTextControls()
                 // Ne pas interférer avec ce système
                 return;
+            } else if (activeObject && activeObject.isVehicle) {
+                // Véhicule sélectionné : afficher ses options dédiées (couleur, pointillés, lettre)
+                if (drawingOptions) drawingOptions.style.display = 'none';
+                if (shapeOptions) shapeOptions.style.display = 'none';
+                if (skidOptions) skidOptions.style.display = 'none';
+                if (textOptions) textOptions.style.display = 'none';
+                fillOptions.style.display = 'none';
+                if (vehicleOptions) vehicleOptions.style.display = 'flex';
+                this.syncVehicleOptionsUI(activeObject);
             } else if (activeObject && activeObject.isSkidMark) {
                 // Trace de freinage sélectionnée : afficher ses options dédiées (double trace, écartement, 4 styles)
                 if (drawingOptions) drawingOptions.style.display = 'none';
                 if (shapeOptions) shapeOptions.style.display = 'none';
+                if (vehicleOptions) vehicleOptions.style.display = 'none';
                 if (textOptions) textOptions.style.display = 'none';
                 fillOptions.style.display = 'none';
                 if (skidOptions) skidOptions.style.display = 'flex';
@@ -605,6 +669,7 @@
                 if (drawingOptions) drawingOptions.style.display = 'none';
                 if (shapeOptions) shapeOptions.style.display = 'none';
                 if (skidOptions) skidOptions.style.display = 'none';
+                if (vehicleOptions) vehicleOptions.style.display = 'none';
                 if (textOptions) textOptions.style.display = 'none';
                 fillOptions.style.display = 'flex';
                 
@@ -615,6 +680,7 @@
                 if (panel === 'drawing') {
                     if (shapeOptions) shapeOptions.style.display = 'none';
                     if (skidOptions) skidOptions.style.display = 'none';
+                    if (vehicleOptions) vehicleOptions.style.display = 'none';
                     if (textOptions) textOptions.style.display = 'none';
                     fillOptions.style.display = 'none';
                     if (drawingOptions) drawingOptions.style.display = 'flex';
@@ -622,6 +688,7 @@
                 } else if (panel === 'shape') {
                     if (drawingOptions) drawingOptions.style.display = 'none';
                     if (skidOptions) skidOptions.style.display = 'none';
+                    if (vehicleOptions) vehicleOptions.style.display = 'none';
                     if (textOptions) textOptions.style.display = 'none';
                     fillOptions.style.display = 'none';
                     if (shapeOptions) shapeOptions.style.display = 'flex';
@@ -631,6 +698,7 @@
                     if (drawingOptions) drawingOptions.style.display = 'none';
                     if (shapeOptions) shapeOptions.style.display = 'none';
                     if (skidOptions) skidOptions.style.display = 'none';
+                    if (vehicleOptions) vehicleOptions.style.display = 'none';
                     if (textOptions) textOptions.style.display = 'none';
                     fillOptions.style.display = 'none';
                     this._clearCustomThicknessOption(document.getElementById('thickness-selector'));

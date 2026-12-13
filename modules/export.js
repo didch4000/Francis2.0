@@ -435,8 +435,9 @@
                 overlapRow.style.display = (layout.mode === 'exact' && layout.numPages > 1) ? 'flex' : 'none';
             }
 
-            const planRatio = (layout.formatCfg && layout.formatCfg.planRatio === '3/4') ? '3/4' : '2/3';
-            const legendRatio = planRatio === '3/4' ? '1/4' : '1/3';
+            const rawRatio = layout.formatCfg && layout.formatCfg.planRatio;
+            const planRatio = (rawRatio === '3/4' || rawRatio === '1/2') ? rawRatio : '2/3';
+            const legendRatio = planRatio === '1/2' ? '1/2' : (planRatio === '3/4' ? '1/4' : '1/3');
 
             if (!layout.pixelsPerMeter || !layout.effectiveDenominator) {
                 banner.className = 'warning';
@@ -484,24 +485,140 @@
             const { referenceLayer, exportWidth, exportHeight, contentBounds } = this._resolveExportReference();
             console.log(`🖨️ [EXPORT PDF] Dimensions basées sur le calque : "${referenceLayer ? referenceLayer.name : 'Aucun'}" (${exportWidth}x${exportHeight})`);
 
+            const collisionZoom = (pdfOptions && pdfOptions.collisionZoom && pdfOptions.collisionZoom.rect)
+                ? pdfOptions.collisionZoom
+                : null;
+
+            // Passe 1 : Plan général (sans les cotes de projection si un zoom collision est activé ; aucune délimitation tracée sur le plan général)
+            const tempCanvas = await this._renderCompositeCanvas({
+                exportWidth,
+                exportHeight,
+                contentBounds,
+                excludeAerial,
+                hideProjections: Boolean(collisionZoom),
+                cropRect: null,
+                scaleMultiplier: 1
+            });
+
+            const formatId = pdfOptions.formatId || (this.state.printFormat && this.state.printFormat.id) || 'a4-1';
+            const exactScale = pdfOptions.exactScale !== false && this.state.scaleInfo.ratio > 0;
+            const useOverlap = Boolean(pdfOptions.useOverlap);
+            const layout = this.computePdfLayout(tempCanvas.width, tempCanvas.height, formatId, exactScale, useOverlap);
+
+            // Passe 2 : Encart Zoom Collision haute résolution (AVEC les cotes telles que disposées par l'utilisateur)
+            let zoomExportData = null;
+            if (collisionZoom) {
+                const zoomCanvas = await this._renderCompositeCanvas({
+                    exportWidth,
+                    exportHeight,
+                    contentBounds,
+                    excludeAerial,
+                    hideProjections: false,
+                    cropRect: collisionZoom.rect,
+                    scaleMultiplier: 3
+                });
+                zoomExportData = {
+                    canvas: zoomCanvas,
+                    rect: collisionZoom.rect,
+                    requestedScale: collisionZoom.scale || 'auto',
+                    legendAnnex: Boolean(collisionZoom.legendAnnex),
+                    zoomOnExtraPage: Boolean(collisionZoom.zoomOnExtraPage)
+                };
+            }
+
+            // Barre d'échelle avec fond blanc et valeur d'échelle réellement imprimée
+            if (this.state.scaleInfo.ratio > 0 && scalePosition !== 'none') {
+                const tempCtx = tempCanvas.getContext('2d');
+                this.drawScaleBarForPDF(tempCtx, tempCanvas, scalePosition, layout.effectiveDenominator);
+            }
+
+            // Génération du PDF
+            this.generatePDF(tempCanvas, title, legendText, layout, zoomExportData);
+        }
+
+        async _renderCompositeCanvas({ exportWidth, exportHeight, contentBounds, excludeAerial = false, hideProjections = false, cropRect = null, scaleMultiplier = 1 }) {
+            const mult = Math.max(1, scaleMultiplier || 1);
+            const outW = cropRect ? Math.max(1, Math.round(cropRect.width * mult)) : exportWidth;
+            const outH = cropRect ? Math.max(1, Math.round(cropRect.height * mult)) : exportHeight;
+
             const tempCanvas = document.createElement('canvas');
-            tempCanvas.width = exportWidth;
-            tempCanvas.height = exportHeight;
+            tempCanvas.width = outW;
+            tempCanvas.height = outH;
             const tempCtx = tempCanvas.getContext('2d');
-
-            // Fond blanc
             tempCtx.fillStyle = 'white';
-            tempCtx.fillRect(0, 0, tempCanvas.width, tempCanvas.height);
+            tempCtx.fillRect(0, 0, outW, outH);
 
-            // Appliquer le décalage si on a rogné sur le contenu
+            if (cropRect) {
+                tempCtx.scale(mult, mult);
+                tempCtx.translate(-cropRect.x, -cropRect.y);
+            }
             if (contentBounds) {
                 tempCtx.translate(-contentBounds.x, -contentBounds.y);
             }
 
-            // Rendu des calques
-            for (const layer of [...this.state.layers].reverse()) {
-                if (layer.visible && !(excludeAerial && this.isAerialLayer(layer))) {
-                    const dataUrl = layer.fabricCanvas.toDataURL({ format: 'png' });
+            // Masquer temporairement les cotes de projection (isProjectionElement) sur le plan général si demandé
+            const hiddenProjectionStates = [];
+            if (hideProjections) {
+                this.state.layers.forEach(layer => {
+                    if (!layer.fabricCanvas) return;
+                    let touched = false;
+                    layer.fabricCanvas.getObjects().forEach(obj => {
+                        if (obj.isProjectionElement && obj.visible !== false) {
+                            hiddenProjectionStates.push({ obj, prevVisible: obj.visible, canvas: layer.fabricCanvas });
+                            obj.visible = false;
+                            touched = true;
+                        }
+                    });
+                    if (touched) layer.fabricCanvas.renderAll();
+                });
+            }
+
+            try {
+                for (const layer of [...this.state.layers].reverse()) {
+                    if (!layer.visible || (excludeAerial && this.isAerialLayer(layer))) continue;
+
+                    const fc = layer.fabricCanvas;
+                    const angle = layer.angle || 0;
+                    const offsetX = contentBounds ? contentBounds.x : 0;
+                    const offsetY = contentBounds ? contentBounds.y : 0;
+
+                    let dataUrl;
+                    let drawX = layer.x;
+                    let drawY = layer.y;
+                    let drawW = fc.width;
+                    let drawH = fc.height;
+
+                    if (cropRect && Math.abs(angle) < 0.001) {
+                        // Extraction directe haute résolution de la zone recadrée (ultra-net et léger en mémoire)
+                        const lx0 = Math.max(0, Math.floor(cropRect.x + offsetX - layer.x));
+                        const ly0 = Math.max(0, Math.floor(cropRect.y + offsetY - layer.y));
+                        const lx1 = Math.min(fc.width, Math.ceil(cropRect.x + cropRect.width + offsetX - layer.x));
+                        const ly1 = Math.min(fc.height, Math.ceil(cropRect.y + cropRect.height + offsetY - layer.y));
+                        const lw = lx1 - lx0;
+                        const lh = ly1 - ly0;
+                        if (lw <= 0 || lh <= 0) continue;
+                        dataUrl = fc.toDataURL({
+                            format: 'png',
+                            left: lx0,
+                            top: ly0,
+                            width: lw,
+                            height: lh,
+                            multiplier: mult
+                        });
+                        drawX = layer.x + lx0;
+                        drawY = layer.y + ly0;
+                        drawW = lw;
+                        drawH = lh;
+                    } else {
+                        const safeMult = cropRect
+                            ? Math.min(mult, 4096 / Math.max(fc.width || 1, fc.height || 1, 1))
+                            : 1;
+                        dataUrl = fc.toDataURL({
+                            format: 'png',
+                            multiplier: Math.max(1, safeMult)
+                        });
+                    }
+
                     const layerImage = await new Promise(resolve => {
                         const img = new Image();
                         img.onload = () => resolve(img);
@@ -512,32 +629,696 @@
                     if (layerImage) {
                         tempCtx.save();
                         tempCtx.globalAlpha = layer.opacity;
-
-                        const centerX = layer.x + layerImage.width / 2;
-                        const centerY = layer.y + layerImage.height / 2;
-
-                        tempCtx.translate(centerX, centerY);
-                        tempCtx.rotate(layer.angle * Math.PI / 180);
-                        tempCtx.translate(-centerX, -centerY);
-                        
-                        tempCtx.drawImage(layerImage, layer.x, layer.y);
+                        if (Math.abs(angle) >= 0.001) {
+                            const centerX = layer.x + fc.width / 2;
+                            const centerY = layer.y + fc.height / 2;
+                            tempCtx.translate(centerX, centerY);
+                            tempCtx.rotate(angle * Math.PI / 180);
+                            tempCtx.translate(-centerX, -centerY);
+                        }
+                        tempCtx.drawImage(layerImage, drawX, drawY, drawW, drawH);
                         tempCtx.restore();
                     }
                 }
+            } finally {
+                if (hiddenProjectionStates.length > 0) {
+                    const touchedCanvases = new Set();
+                    hiddenProjectionStates.forEach(({ obj, prevVisible, canvas }) => {
+                        obj.visible = prevVisible;
+                        touchedCanvases.add(canvas);
+                    });
+                    touchedCanvases.forEach(c => c.renderAll());
+                }
             }
 
-            const formatId = pdfOptions.formatId || (this.state.printFormat && this.state.printFormat.id) || 'a4-1';
-            const exactScale = pdfOptions.exactScale !== false && this.state.scaleInfo.ratio > 0;
-            const useOverlap = Boolean(pdfOptions.useOverlap);
-            const layout = this.computePdfLayout(tempCanvas.width, tempCanvas.height, formatId, exactScale, useOverlap);
+            return tempCanvas;
+        }
 
-            // Barre d'échelle avec fond blanc et valeur d'échelle réellement imprimée
-            if (this.state.scaleInfo.ratio > 0 && scalePosition !== 'none') {
-                this.drawScaleBarForPDF(tempCtx, tempCanvas, scalePosition, layout.effectiveDenominator);
+        // Retourne les segments de la ligne de base (isBaseline) dans le repère de l'export
+        _getBaselineSegmentsInExportCoords() {
+            const { contentBounds } = this._resolveExportReference();
+            const offX = contentBounds ? contentBounds.x : 0;
+            const offY = contentBounds ? contentBounds.y : 0;
+            const segments = [];
+
+            this.state.layers.forEach(layer => {
+                if (!layer.visible || !layer.fabricCanvas) return;
+                const fc = layer.fabricCanvas;
+                const angleRad = ((layer.angle || 0) * Math.PI) / 180;
+                const cx = layer.x + fc.width / 2;
+                const cy = layer.y + fc.height / 2;
+                const cos = Math.cos(angleRad);
+                const sin = Math.sin(angleRad);
+
+                const toExportPt = (lx, ly) => {
+                    const wx = layer.x + lx;
+                    const wy = layer.y + ly;
+                    if (Math.abs(angleRad) < 1e-6) {
+                        return { x: wx - offX, y: wy - offY };
+                    }
+                    const dx = wx - cx;
+                    const dy = wy - cy;
+                    return {
+                        x: cx + dx * cos - dy * sin - offX,
+                        y: cy + dx * sin + dy * cos - offY
+                    };
+                };
+
+                fc.getObjects().forEach(obj => {
+                    if (!obj.isBaseline || obj.visible === false) return;
+                    if (typeof obj.calcLinePoints === 'function' && typeof obj.calcTransformMatrix === 'function' && typeof fabric !== 'undefined') {
+                        const pts = obj.calcLinePoints();
+                        const mat = obj.calcTransformMatrix();
+                        const p1 = fabric.util.transformPoint({ x: pts.x1, y: pts.y1 }, mat);
+                        const p2 = fabric.util.transformPoint({ x: pts.x2, y: pts.y2 }, mat);
+                        segments.push({ a: toExportPt(p1.x, p1.y), b: toExportPt(p2.x, p2.y) });
+                    } else if (Number.isFinite(obj.x1) && Number.isFinite(obj.x2)) {
+                        segments.push({ a: toExportPt(obj.x1, obj.y1), b: toExportPt(obj.x2, obj.y2) });
+                    }
+                });
+            });
+            return segments;
+        }
+
+        _segmentIntersectsRect(x1, y1, x2, y2, rect) {
+            const minX = rect.x;
+            const maxX = rect.x + rect.width;
+            const minY = rect.y;
+            const maxY = rect.y + rect.height;
+
+            const inside = (x, y) => x >= minX && x <= maxX && y >= minY && y <= maxY;
+            if (inside(x1, y1) || inside(x2, y2)) return true;
+
+            const ccw = (ax, ay, bx, by, cx, cy) => (cy - ay) * (bx - ax) > (by - ay) * (cx - ax);
+            const segsCross = (ax, ay, bx, by, cx, cy, dx, dy) =>
+                (ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy)) &&
+                (ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy));
+
+            return (
+                segsCross(x1, y1, x2, y2, minX, minY, maxX, minY) ||
+                segsCross(x1, y1, x2, y2, maxX, minY, maxX, maxY) ||
+                segsCross(x1, y1, x2, y2, maxX, maxY, minX, maxY) ||
+                segsCross(x1, y1, x2, y2, minX, maxY, minX, minY)
+            );
+        }
+
+        doesRectIntersectBaseline(rect) {
+            if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+            const segments = this._getBaselineSegmentsInExportCoords();
+            return segments.some(s => this._segmentIntersectsRect(s.a.x, s.a.y, s.b.x, s.b.y, rect));
+        }
+
+        // Retourne les échelles standards strictement plus agrandies que le plan général (dénominateur < planDenom)
+        getAllowedZoomScales(planDenom) {
+            const baseDenom = Math.max(25, Math.round(planDenom || 200));
+            const allStd = [20, 25, 40, 50, 75, 100, 125, 150, 200, 250, 300, 400, 500];
+            let allowed = allStd.filter(s => s < baseDenom);
+            if (allowed.length === 0) {
+                allowed = [Math.max(10, Math.floor(baseDenom / 2))];
+            }
+            // Échelle par défaut la plus proche de moitié du dénominateur (ex. 1:200 -> 1:100, 1:500 -> 1:200/250)
+            const target = baseDenom / 2;
+            let defaultScale = allowed[0];
+            let bestDiff = Math.abs(defaultScale - target);
+            for (const s of allowed) {
+                const diff = Math.abs(s - target);
+                if (diff < bestDiff) {
+                    bestDiff = diff;
+                    defaultScale = s;
+                }
+            }
+            return { allowed, defaultScale, maxAllowedDenom: Math.max(10, Math.min(allowed[allowed.length - 1], Math.floor(baseDenom * 0.85))) };
+        }
+
+        // Mesure exacte de la légende via jsPDF (ou estimation métrique fidèle en secours)
+        _measureLegendFit(doc, text, maxW, maxH, fontSize) {
+            const cleanText = String(text || '').trim();
+            if (!cleanText) {
+                return { fits: true, lines: [], usedH: 0, lineH: fontSize * 0.3528 * 1.25, actualMaxLineW: 0, overflowLines: 0 };
+            }
+            const lineH = fontSize * 0.3528 * 1.28;
+            let lines;
+            let actualMaxLineW = 0;
+
+            if (doc && typeof doc.splitTextToSize === 'function' && typeof doc.getTextWidth === 'function') {
+                doc.setFontSize(fontSize);
+                lines = doc.splitTextToSize(cleanText, Math.max(20, maxW));
+                for (const l of lines) {
+                    const w = doc.getTextWidth(l);
+                    if (w > actualMaxLineW) actualMaxLineW = w;
+                }
+            } else {
+                // Secours hors jsPDF (ex. tests Node.js) : ~0,50 * fontSize * 0,3528 mm par caractère
+                const charW = fontSize * 0.3528 * 0.52;
+                const maxChars = Math.max(10, Math.floor(maxW / charW));
+                lines = [];
+                cleanText.split(/\r?\n/).forEach(para => {
+                    if (!para) { lines.push(''); return; }
+                    let rem = para;
+                    while (rem.length > maxChars) {
+                        let cut = rem.lastIndexOf(' ', maxChars);
+                        if (cut <= 0) cut = maxChars;
+                        lines.push(rem.slice(0, cut));
+                        rem = rem.slice(cut).trimStart();
+                    }
+                    lines.push(rem);
+                });
+                for (const l of lines) {
+                    const w = l.length * charW;
+                    if (w > actualMaxLineW) actualMaxLineW = w;
+                }
             }
 
-            // Génération du PDF
-            this.generatePDF(tempCanvas, title, legendText, layout);
+            const usedH = lines.length * lineH;
+            const overflowLines = usedH > maxH ? Math.ceil((usedH - maxH) / lineH) : 0;
+            return { fits: usedH <= maxH + 0.5, lines, usedH, lineH, actualMaxLineW, overflowLines };
+        }
+
+        // Source unique de vérité (Option 1) : place le cadre Zoom À GAUCHE de "Dont acte" sur toute la hauteur
+        // de la bande inférieure, et adapte automatiquement l'espace Légende <-> Zoom sur 1 page d'après le texte réel.
+        computeBottomBandLayout(layout, imageBottomY, legendText = '', options = {}) {
+            const pageW = layout.pageW;
+            const pageH = layout.pageH;
+            const margin = layout.margin;
+            const legendZoneTopY = pageH - (layout.legendReserveMm || Math.ceil(pageH / 3));
+            // Mention "Dont acte" relevée de 14 mm (même sans zoom) pour laisser la place à la signature manuscrite
+            const dontActeY = pageH - margin - 14;
+            const sigColW = 34; // Colonne réservée tout à droite pour "Dont acte" + signature
+            const footerNoteReserve = 7.5; // Espace réservé pour la mention d'échelle centrée en pied de page
+
+            const bandTopY = Math.max(imageBottomY + 3.0, legendZoneTopY + 1.0);
+            const bandBottomY = pageH - margin - footerNoteReserve;
+            const bandH = Math.max(24, bandBottomY - bandTopY);
+            const zoomRightEdgeX = pageW - margin - sigColW - 4;
+            const headerH = 7.2;
+
+            const hasZoom = Boolean(options.hasZoom);
+            const legendAnnexRequested = Boolean(options.legendAnnex);
+
+            let measureDoc = options.doc || null;
+            if (!measureDoc && typeof window !== 'undefined' && window.jspdf && window.jspdf.jsPDF) {
+                if (!this._measureDoc) {
+                    this._measureDoc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+                }
+                measureDoc = this._measureDoc;
+            }
+
+            // Cas 1 : Sans zoom (légende libre à gauche, "Dont acte" relevé à droite)
+            if (!hasZoom) {
+                return {
+                    dontActeY,
+                    sigColW,
+                    bandTopY,
+                    bandBottomY,
+                    bandH,
+                    zoomBox: null,
+                    legend: {
+                        fontSize: 9,
+                        maxWidth: Math.max(60, zoomRightEdgeX - margin),
+                        overflow: false,
+                        overflowLines: 0,
+                        moveToAnnex: false
+                    }
+                };
+            }
+
+            // Cas 2 : Multi-pages (légende sur Page 1 ; sur la dernière page, Zoom pleine largeur à gauche de "Dont acte")
+            if (layout.numPages > 1) {
+                const maxAvailZoomW = Math.max(60, zoomRightEdgeX - margin);
+                const boxW = Math.min(maxAvailZoomW, layout.availW * 0.80);
+                const boxX = zoomRightEdgeX - boxW;
+                const boxH = bandH;
+                const innerW = Math.max(10, boxW - 2.8);
+                const innerH = Math.max(10, boxH - headerH - 2.2);
+                return {
+                    dontActeY,
+                    sigColW,
+                    bandTopY,
+                    bandBottomY,
+                    bandH,
+                    zoomBox: { boxX, boxY: bandTopY, boxW, boxH, headerH, innerX: boxX + 1.4, innerY: bandTopY + headerH + 1.0, innerW, innerH, aspect: innerW / innerH },
+                    legend: {
+                        fontSize: 9,
+                        maxWidth: layout.availW * 0.85,
+                        overflow: false,
+                        overflowLines: 0,
+                        moveToAnnex: false
+                    }
+                };
+            }
+
+            // Cas 3 : 1 seule feuille + Zoom — Le cadre Zoom est PRIORITAIRE ; la légende s'adapte à l'espace à gauche
+            // tout en garantissant une largeur minimale confortable pour la légende standard du modal.
+            const sharedW = Math.max(110, zoomRightEdgeX - margin);
+            const gapMm = 5;
+            const minLegendW = pageW >= 380 ? 95 : 78; // Largeur min. confortable pour la légende du modal (78 mm sur A4, 95 mm sur A3)
+            const availLegendH = Math.max(18, bandH - 2);
+
+            if (legendAnnexRequested) {
+                const noteW = 48;
+                const boxW = Math.max(80, sharedW - noteW - gapMm);
+                const boxX = zoomRightEdgeX - boxW;
+                const innerW = Math.max(10, boxW - 2.8);
+                const innerH = Math.max(10, bandH - headerH - 2.2);
+                return {
+                    dontActeY,
+                    sigColW,
+                    bandTopY,
+                    bandBottomY,
+                    bandH,
+                    zoomBox: { boxX, boxY: bandTopY, boxW, boxH: bandH, headerH, innerX: boxX + 1.4, innerY: bandTopY + headerH + 1.0, innerW, innerH, aspect: innerW / innerH },
+                    legend: {
+                        fontSize: 9,
+                        maxWidth: noteW,
+                        overflow: false,
+                        overflowLines: 0,
+                        moveToAnnex: true
+                    }
+                };
+            }
+
+            // Largeur maximale attribuée au Zoom (tout l'espace disponible en gardant minLegendW à gauche)
+            const boxW = Math.max(80, sharedW - minLegendW - gapMm);
+            const boxX = zoomRightEdgeX - boxW;
+            const legendMaxW = Math.max(minLegendW, boxX - margin - gapMm);
+            const innerW = Math.max(10, boxW - 2.8);
+            const innerH = Math.max(10, bandH - headerH - 2.2);
+
+            // Adapter la mise en page de la légende dans legendMaxW (compression douce 9 -> 8,5 -> 8 -> 7,5 -> 7 pt)
+            const fontCandidates = [9, 8.5, 8, 7.5, 7];
+            let chosenFont = 7;
+            let chosenFit = null;
+            for (const fs of fontCandidates) {
+                const fit = this._measureLegendFit(measureDoc, legendText, legendMaxW, availLegendH, fs);
+                chosenFont = fs;
+                chosenFit = fit;
+                if (fit.fits) break;
+            }
+
+            return {
+                dontActeY,
+                sigColW,
+                bandTopY,
+                bandBottomY,
+                bandH,
+                zoomBox: { boxX, boxY: bandTopY, boxW, boxH: bandH, headerH, innerX: boxX + 1.4, innerY: bandTopY + headerH + 1.0, innerW, innerH, aspect: innerW / innerH },
+                legend: {
+                    fontSize: chosenFont,
+                    maxWidth: legendMaxW,
+                    overflow: chosenFit ? !chosenFit.fits : false,
+                    overflowLines: chosenFit ? chosenFit.overflowLines : 0,
+                    moveToAnnex: false
+                }
+            };
+        }
+
+        // Calcule les dimensions imprimables exactes (en mm) de la zone intérieure de l'encart Zoom Style 1
+        computeCollisionZoomBoxSpec(formatId, exactScale, useOverlap = false, legendText = '', legendAnnex = false) {
+            const { exportWidth, exportHeight } = this._resolveExportReference();
+            const layout = this.computePdfLayout(exportWidth, exportHeight, formatId, exactScale, useOverlap);
+            const y_pdf = layout.topOffsetMm || (layout.margin + 15);
+            const imageBottomY = (layout.mode === 'exact' && layout.overflowHeight)
+                ? (y_pdf + layout.availH)
+                : (y_pdf + layout.totalHeightMm);
+
+            const band = this.computeBottomBandLayout(layout, imageBottomY, legendText, {
+                hasZoom: true,
+                legendAnnex
+            });
+            const zb = band.zoomBox;
+
+            return {
+                layout,
+                band,
+                legend: band.legend,
+                boxW: zb.boxW,
+                boxH: zb.boxH,
+                headerH: zb.headerH,
+                innerW: zb.innerW,
+                innerH: zb.innerH,
+                aspect: zb.aspect,
+                planDenom: layout.effectiveDenominator || 200,
+                pixelsPerMeter: layout.pixelsPerMeter || 0
+            };
+        }
+
+        // Sélection interactive d'un cadre aux proportions exactes de l'encart PDF (déplaçable + redimensionnable, échelle > plan général)
+        startCollisionZoomSelection(options, onSelected, onCancelled) {
+            const opts = (options && typeof options === 'object') ? options : {};
+            const baselineSegments = this._getBaselineSegmentsInExportCoords();
+            if (baselineSegments.length === 0) {
+                alert("Aucune ligne de base n'est présente sur le plan. La zone de zoom doit impérativement inclure au moins une partie de la ligne de base.");
+                if (typeof onCancelled === 'function') onCancelled();
+                return;
+            }
+
+            const zoomWrapper = document.getElementById('zoom-wrapper');
+            const banner = document.getElementById('pdf-zoom-select-banner');
+            const statusEl = document.getElementById('pdf-zoom-select-status');
+            const bannerScaleSel = document.getElementById('pdf-zoom-banner-scale');
+            const confirmBtn = document.getElementById('btn-confirm-pdf-zoom-select');
+            const cancelBtn = document.getElementById('btn-cancel-pdf-zoom-select');
+            if (!zoomWrapper) {
+                if (typeof onCancelled === 'function') onCancelled();
+                return;
+            }
+
+            const { exportWidth, exportHeight, contentBounds } = this._resolveExportReference();
+            const offX = contentBounds ? contentBounds.x : 0;
+            const offY = contentBounds ? contentBounds.y : 0;
+
+            const spec = this.computeCollisionZoomBoxSpec(
+                opts.formatId,
+                opts.exactScale,
+                opts.useOverlap,
+                opts.legendText || '',
+                Boolean(opts.legendAnnex)
+            );
+            const { allowed, defaultScale, maxAllowedDenom } = this.getAllowedZoomScales(spec.planDenom);
+            const aspect = spec.aspect;
+            const pxPerM = spec.pixelsPerMeter;
+
+            const reqNum = Number(opts.requestedScale);
+            let curDenom = (Number.isFinite(reqNum) && reqNum > 0 && reqNum < spec.planDenom)
+                ? reqNum
+                : defaultScale;
+
+            // Remplir le sélecteur d'échelle dans la bannière (uniquement des échelles plus agrandies que le plan)
+            if (bannerScaleSel) {
+                bannerScaleSel.innerHTML = allowed.map(s => `<option value="${s}">1:${s}</option>`).join('');
+                if (!allowed.includes(curDenom)) {
+                    const opt = document.createElement('option');
+                    opt.value = String(curDenom);
+                    opt.textContent = `1:${curDenom}`;
+                    bannerScaleSel.appendChild(opt);
+                }
+                bannerScaleSel.value = String(curDenom);
+            }
+
+            // Dimensions intérieures disponibles sur une feuille A4 paysage dédiée au zoom (297×210 mm)
+            const extraPageInnerW = 297 - 20 - 2.8; // 274.2 mm
+            const extraPageInnerH = (210 - 10 - 14 - 5) - 23 - 7.2 - 2.2; // 148.6 mm
+
+            // Bornes de taille en pixels : du petit cadre jusqu'à la capacité d'une feuille A4 dédiée
+            const minW = pxPerM > 0 ? Math.max(40, (spec.innerW * 0.35 * curDenom / 1000) * pxPerM) : 50;
+            const minH = minW / aspect;
+            const getMaxCanvasBounds = () => {
+                if (pxPerM > 0) {
+                    return {
+                        maxW: Math.min(exportWidth * 0.96, (extraPageInnerW * curDenom / 1000) * pxPerM),
+                        maxH: Math.min(exportHeight * 0.96, (extraPageInnerH * curDenom / 1000) * pxPerM)
+                    };
+                }
+                return { maxW: exportWidth * 0.96, maxH: exportHeight * 0.96 };
+            };
+
+            const inlineDimsPxForDenom = (denom) => {
+                if (pxPerM > 0) {
+                    const w = Math.min(exportWidth * 0.96, (spec.innerW * denom / 1000) * pxPerM);
+                    const h = w / aspect;
+                    return { w, h };
+                }
+                const w = Math.min(exportWidth * 0.45, exportHeight * 0.45 * aspect);
+                return { w, h: w / aspect };
+            };
+
+            const checkExceedsInline = (rect, denom) => {
+                if (pxPerM <= 0 || !denom) return { exceeds: false, paperW: spec.innerW, paperH: spec.innerH };
+                const paperW = ((rect.width / pxPerM) * 1000) / denom;
+                const paperH = ((rect.height / pxPerM) * 1000) / denom;
+                return {
+                    exceeds: (paperW > spec.innerW + 1.5) || (paperH > spec.innerH + 1.5),
+                    paperW,
+                    paperH
+                };
+            };
+
+            // Position initiale : proportions exactes de l'encart sous le plan à l'échelle curDenom
+            const initInline = inlineDimsPxForDenom(curDenom);
+            let initW = initInline.w;
+            let initH = initInline.h;
+            let cx = (baselineSegments[0].a.x + baselineSegments[0].b.x) / 2;
+            let cy = (baselineSegments[0].a.y + baselineSegments[0].b.y) / 2;
+
+            // Si des véhicules existent, centrer entre véhicules et ligne de base
+            const vehPts = [];
+            this.state.layers.forEach(layer => {
+                if (!layer.visible || !layer.fabricCanvas) return;
+                layer.fabricCanvas.getObjects().forEach(o => {
+                    if (o.isVehicle && o.visible !== false) {
+                        const c = typeof o.getCenterPoint === 'function' ? o.getCenterPoint() : { x: o.left, y: o.top };
+                        vehPts.push({ x: layer.x + c.x - offX, y: layer.y + c.y - offY });
+                    }
+                });
+            });
+            if (vehPts.length > 0) {
+                const vx = vehPts.reduce((s, p) => s + p.x, 0) / vehPts.length;
+                const vy = vehPts.reduce((s, p) => s + p.y, 0) / vehPts.length;
+                cx = vx;
+                cy = (vy + cy) / 2;
+            }
+
+            const prevRect = this.pendingCollisionZoomRect;
+            const boundsInit = getMaxCanvasBounds();
+            let rectState = prevRect
+                ? {
+                    x: prevRect.x,
+                    y: prevRect.y,
+                    width: Math.max(minW, Math.min(boundsInit.maxW, prevRect.width)),
+                    height: Math.max(minH, Math.min(boundsInit.maxH, prevRect.height))
+                }
+                : {
+                    x: Math.max(0, Math.min(exportWidth - initW, cx - initW / 2)),
+                    y: Math.max(0, Math.min(exportHeight - initH, cy - initH / 2)),
+                    width: initW,
+                    height: initH
+                };
+
+            // Si le placement initial ne touche pas la ligne de base, recentrer directement sur la ligne de base
+            if (!this.doesRectIntersectBaseline(rectState)) {
+                const bx = (baselineSegments[0].a.x + baselineSegments[0].b.x) / 2;
+                const by = (baselineSegments[0].a.y + baselineSegments[0].b.y) / 2;
+                rectState.x = Math.max(0, Math.min(exportWidth - rectState.width, bx - rectState.width / 2));
+                rectState.y = Math.max(0, Math.min(exportHeight - rectState.height, by - rectState.height / 2));
+            }
+
+            const oldOverlay = document.getElementById('pdf-zoom-select-overlay');
+            if (oldOverlay) oldOverlay.remove();
+
+            const overlay = document.createElement('div');
+            overlay.id = 'pdf-zoom-select-overlay';
+            overlay.className = 'pdf-zoom-select-overlay';
+            overlay.style.width = `${exportWidth + offX}px`;
+            overlay.style.height = `${exportHeight + offY}px`;
+            zoomWrapper.appendChild(overlay);
+            if (banner) banner.style.display = 'flex';
+
+            const rectEl = document.createElement('div');
+            rectEl.className = 'pdf-zoom-select-rect';
+            const badgeEl = document.createElement('div');
+            badgeEl.className = 'pdf-zoom-select-badge';
+            rectEl.appendChild(badgeEl);
+
+            ['nw', 'ne', 'sw', 'se'].forEach(corner => {
+                const h = document.createElement('div');
+                h.className = `pdf-zoom-resize-handle ${corner}`;
+                h.dataset.corner = corner;
+                rectEl.appendChild(h);
+            });
+            overlay.appendChild(rectEl);
+
+            const syncRectVisual = () => {
+                const { maxW, maxH } = getMaxCanvasBounds();
+                rectState.width = Math.max(minW, Math.min(maxW, rectState.width));
+                rectState.height = Math.max(minH, Math.min(maxH, rectState.height));
+                rectState.x = Math.max(0, Math.min(exportWidth - rectState.width, rectState.x));
+                rectState.y = Math.max(0, Math.min(exportHeight - rectState.height, rectState.y));
+
+                rectEl.style.left = `${rectState.x + offX}px`;
+                rectEl.style.top = `${rectState.y + offY}px`;
+                rectEl.style.width = `${rectState.width}px`;
+                rectEl.style.height = `${rectState.height}px`;
+
+                const validBase = this.doesRectIntersectBaseline(rectState);
+                const fitInfo = checkExceedsInline(rectState, curDenom);
+                rectEl.classList.toggle('invalid-baseline', !validBase);
+                rectEl.classList.toggle('exceeds-inline', validBase && fitInfo.exceeds);
+
+                const dimsTxt = pxPerM > 0
+                    ? `${(rectState.width / pxPerM).toFixed(1).replace('.', ',')} × ${(rectState.height / pxPerM).toFixed(1).replace('.', ',')} m`
+                    : `${Math.round(rectState.width)} × ${Math.round(rectState.height)} px`;
+                const paperTxt = `${(fitInfo.paperW / 10).toFixed(1).replace('.', ',')} × ${(fitInfo.paperH / 10).toFixed(1).replace('.', ',')} cm`;
+
+                if (!validBase) {
+                    badgeEl.textContent = `Zoom 1:${curDenom} • ⚠️ Doit inclure la ligne de base`;
+                } else if (fitInfo.exceeds) {
+                    badgeEl.textContent = `Zoom 1:${curDenom} • ${dimsTxt} (${paperTxt}) • 📄 Feuille A4 ajoutée`;
+                } else {
+                    badgeEl.textContent = `Zoom 1:${curDenom} • ${dimsTxt} • ✓ Ligne de base`;
+                }
+
+                if (confirmBtn) confirmBtn.disabled = !validBase;
+                if (statusEl) {
+                    if (!validBase) {
+                        statusEl.innerHTML = `<strong>⚠️ Ligne de base manquante</strong> — déplacez le cadre pour inclure au moins une partie de la <strong>ligne de base</strong>.`;
+                    } else if (fitInfo.exceeds) {
+                        statusEl.innerHTML = `<strong>📄 Zone plus grande que l'encart (${paperTxt} &gt; ${(spec.innerW / 10).toFixed(1).replace('.', ',')} × ${(spec.innerH / 10).toFixed(1).replace('.', ',')} cm)</strong> — une feuille A4 supplémentaire vous sera proposée à la validation.`;
+                    } else {
+                        statusEl.innerHTML = `<strong>🔍 Zoom 1:${curDenom}</strong> (plan général 1:${Math.round(spec.planDenom)}) — déplacez le cadre ou agrandissez ses coins.`;
+                    }
+                }
+                if (bannerScaleSel && allowed.includes(curDenom)) {
+                    bannerScaleSel.value = String(curDenom);
+                }
+            };
+
+            const cleanup = () => {
+                overlay.remove();
+                if (banner) banner.style.display = 'none';
+                document.removeEventListener('keydown', onKeyDown);
+                if (cancelBtn) cancelBtn.onclick = null;
+                if (confirmBtn) confirmBtn.onclick = null;
+                if (bannerScaleSel) bannerScaleSel.onchange = null;
+            };
+
+            const confirmSelection = async () => {
+                if (!this.doesRectIntersectBaseline(rectState)) {
+                    alert("La zone sélectionnée doit impérativement inclure au moins une partie de la ligne de base.");
+                    return;
+                }
+                const fitInfo = checkExceedsInline(rectState, curDenom);
+                let zoomOnExtraPage = false;
+
+                if (fitInfo.exceeds) {
+                    const fmtCm = mm => (mm / 10).toFixed(1).replace('.', ',');
+                    const msg = `À l'échelle 1:${curDenom}, la zone sélectionnée mesure ${fmtCm(fitInfo.paperW)} × ${fmtCm(fitInfo.paperH)} cm sur papier, ce qui dépasse l'espace maximum disponible sous le plan (${fmtCm(spec.innerW)} × ${fmtCm(spec.innerH)} cm).\n\nSouhaitez-vous ajouter une feuille A4 dédiée au zoom ? La mention « Dont acte » sera alors placée sur cette feuille ajoutée.`;
+                    const addSheet = (window.PlanEditor && typeof window.PlanEditor.showConfirm === 'function')
+                        ? await window.PlanEditor.showConfirm(msg, {
+                            title: '📄 Ajouter une feuille A4 pour le zoom ?',
+                            okLabel: 'Ajouter une feuille A4',
+                            cancelLabel: 'Ajuster dans l\'encart'
+                        })
+                        : window.confirm(msg);
+
+                    if (addSheet) {
+                        zoomOnExtraPage = true;
+                    } else {
+                        // Recaler le cadre sur les proportions exactes de l'encart sous le plan et laisser l'utilisateur ajuster
+                        const oldCx = rectState.x + rectState.width / 2;
+                        const oldCy = rectState.y + rectState.height / 2;
+                        const inl = inlineDimsPxForDenom(curDenom);
+                        rectState.width = inl.w;
+                        rectState.height = inl.h;
+                        rectState.x = oldCx - inl.w / 2;
+                        rectState.y = oldCy - inl.h / 2;
+                        syncRectVisual();
+                        return;
+                    }
+                }
+
+                const finalRect = { ...rectState };
+                const finalDenom = curDenom;
+                cleanup();
+                this.pendingCollisionZoomRect = finalRect;
+                this.pendingCollisionZoomScale = finalDenom;
+                this.pendingCollisionZoomExtraPage = zoomOnExtraPage;
+                if (typeof onSelected === 'function') onSelected(finalRect, finalDenom, zoomOnExtraPage);
+            };
+
+            const onKeyDown = (e) => {
+                if (e.key === 'Escape') {
+                    cleanup();
+                    if (typeof onCancelled === 'function') onCancelled();
+                } else if (e.key === 'Enter') {
+                    confirmSelection();
+                }
+            };
+            document.addEventListener('keydown', onKeyDown);
+            if (cancelBtn) {
+                cancelBtn.onclick = () => {
+                    cleanup();
+                    if (typeof onCancelled === 'function') onCancelled();
+                };
+            }
+            if (confirmBtn) confirmBtn.onclick = confirmSelection;
+
+            if (bannerScaleSel) {
+                bannerScaleSel.onchange = () => {
+                    const chosen = Number(bannerScaleSel.value);
+                    if (!Number.isFinite(chosen) || chosen <= 0) return;
+                    curDenom = chosen;
+                    const oldCx = rectState.x + rectState.width / 2;
+                    const oldCy = rectState.y + rectState.height / 2;
+                    const inl = inlineDimsPxForDenom(chosen);
+                    rectState.width = inl.w;
+                    rectState.height = inl.h;
+                    rectState.x = oldCx - inl.w / 2;
+                    rectState.y = oldCy - inl.h / 2;
+                    syncRectVisual();
+                };
+            }
+
+            // Déplacement du cadre ou redimensionnement proportionnel par les 4 coins
+            let dragMode = null; // 'move' | 'nw' | 'ne' | 'sw' | 'se'
+            let dragStartClient = null;
+            let dragStartRect = null;
+
+            rectEl.addEventListener('pointerdown', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                rectEl.setPointerCapture(e.pointerId);
+                const handle = e.target.closest('.pdf-zoom-resize-handle');
+                dragMode = handle ? handle.dataset.corner : 'move';
+                dragStartClient = { x: e.clientX, y: e.clientY };
+                dragStartRect = { ...rectState };
+            });
+
+            rectEl.addEventListener('pointermove', (e) => {
+                if (!dragMode || !dragStartClient || !dragStartRect) return;
+                const z = this.state.zoom || 1;
+                const dx = (e.clientX - dragStartClient.x) / z;
+                const dy = (e.clientY - dragStartClient.y) / z;
+
+                if (dragMode === 'move') {
+                    rectState.x = dragStartRect.x + dx;
+                    rectState.y = dragStartRect.y + dy;
+                } else {
+                    // Redimensionnement libre par les 4 coins (jusqu'à la taille d'une feuille A4 dédiée)
+                    const { maxW, maxH } = getMaxCanvasBounds();
+                    const signX = (dragMode === 'ne' || dragMode === 'se') ? 1 : -1;
+                    const signY = (dragMode === 'sw' || dragMode === 'se') ? 1 : -1;
+                    const newW = Math.max(minW, Math.min(maxW, dragStartRect.width + dx * signX));
+                    const newH = Math.max(minH, Math.min(maxH, dragStartRect.height + dy * signY));
+                    rectState.width = newW;
+                    rectState.height = newH;
+                    rectState.x = signX > 0 ? dragStartRect.x : (dragStartRect.x + dragStartRect.width - newW);
+                    rectState.y = signY > 0 ? dragStartRect.y : (dragStartRect.y + dragStartRect.height - newH);
+                }
+                syncRectVisual();
+            });
+
+            const endDrag = () => {
+                dragMode = null;
+                dragStartClient = null;
+                dragStartRect = null;
+            };
+            rectEl.addEventListener('pointerup', endDrag);
+            rectEl.addEventListener('pointercancel', endDrag);
+
+            // Clic en dehors du cadre : recentre immédiatement le cadre à l'endroit cliqué
+            overlay.addEventListener('pointerdown', (e) => {
+                if (e.target !== overlay) return;
+                e.preventDefault();
+                const r = overlay.getBoundingClientRect();
+                const z = this.state.zoom || 1;
+                const clickX = (e.clientX - r.left) / z - offX;
+                const clickY = (e.clientY - r.top) / z - offY;
+                rectState.x = clickX - rectState.width / 2;
+                rectState.y = clickY - rectState.height / 2;
+                syncRectVisual();
+            });
+
+            syncRectVisual();
         }
 
         // Longueur adaptée et compacte de la barre d'échelle graphique (5 m au 1:200 pour éviter d'obstruer le plan)
@@ -666,7 +1447,7 @@
             }
         }
 
-        generatePDF(canvas, title, legendText, layout = null) {
+        generatePDF(canvas, title, legendText, layout = null, zoomExportData = null) {
             const { jsPDF } = window.jspdf;
             const effectiveLayout = layout || this.computePdfLayout(canvas.width, canvas.height, null, true, false);
             const { formatCfg, margin, marginX = margin, topOffsetMm, legendReserveMm, availW, availH, overlapMm = 0, stepW = availW, pixelsPerMeter, effectiveDenominator, numPages, mode } = effectiveLayout;
@@ -681,6 +1462,159 @@
             const pageHeight = doc.internal.pageSize.getHeight();
             const y_pdf = topOffsetMm || (margin + 15);
             const legendZoneTopY = pageHeight - (legendReserveMm || Math.ceil(pageHeight / 3));
+            // Mention "Dont acte" relevée de 14 mm (même sans zoom) pour laisser l'espace de signature manuscrite
+            const dontActeY = pageHeight - margin - 14;
+            const zoomOnExtraPage = Boolean(zoomExportData && zoomExportData.canvas && zoomExportData.zoomOnExtraPage);
+            const totalDisplayedPages = (mode === 'exact' && pixelsPerMeter > 0 && effectiveDenominator > 0 ? numPages : 1) + (zoomOnExtraPage ? 1 : 0);
+            let needLegendAnnexPage = false;
+
+            // Calcul géométrique unifié : Zoom inline À GAUCHE de "Dont acte" (sauf si déplacé sur une feuille A4 ajoutée)
+            const computeZoomBoxMetrics = (totalPages, imageBottomY) => {
+                const inlineZoomActive = Boolean(zoomExportData && zoomExportData.canvas && !zoomOnExtraPage);
+                const band = this.computeBottomBandLayout(effectiveLayout, imageBottomY, legendText, {
+                    hasZoom: inlineZoomActive,
+                    legendAnnex: Boolean(zoomExportData && zoomExportData.legendAnnex && !zoomOnExtraPage),
+                    doc
+                });
+                if (!inlineZoomActive || !band.zoomBox) {
+                    return { band, zoomMetrics: null };
+                }
+                const zb = band.zoomBox;
+                const rect = zoomExportData.rect;
+                const cropW_m = (pixelsPerMeter > 0) ? (rect.width / pixelsPerMeter) : 0;
+                const cropH_m = (pixelsPerMeter > 0) ? (rect.height / pixelsPerMeter) : 0;
+
+                let zoomDenom = 0;
+                if (cropW_m > 0 && cropH_m > 0) {
+                    const maxAllowed = effectiveDenominator > 0
+                        ? Math.max(10, Math.floor(effectiveDenominator * 0.85))
+                        : 150;
+                    const exactDenom = Math.round((cropW_m * 1000) / zb.innerW);
+                    const req = Number(zoomExportData.requestedScale);
+                    if (Number.isFinite(req) && req > 0 && req < (effectiveDenominator || 99999)) {
+                        zoomDenom = req;
+                    } else {
+                        zoomDenom = Math.max(10, Math.min(maxAllowed, exactDenom));
+                    }
+                }
+                return {
+                    band,
+                    zoomMetrics: { ...zb, cropW_m, cropH_m, zoomDenom }
+                };
+            };
+
+            // Rendu de l'encart Zoom Style 1 — Cartouche Police Classique (cadre double-filet + bandeau gris clair + échelle + barre graphique)
+            const renderCollisionZoomStyle1 = (zm) => {
+                if (!zm || !zoomExportData || !zoomExportData.canvas) return;
+                const { boxX, boxY, boxW, boxH, headerH, innerX, innerY, innerW, innerH, cropW_m, cropH_m, zoomDenom } = zm;
+                const zCanvas = zoomExportData.canvas;
+
+                // Fond blanc de l'encart
+                doc.setFillColor(255, 255, 255);
+                doc.rect(boxX, boxY, boxW, boxH, 'F');
+
+                // Calcul dimensions image au rapport métrique exact zoomDenom (avec recadrage centré si l'échelle forcée dépasse)
+                let srcX = 0, srcY = 0, srcW = zCanvas.width, srcH = zCanvas.height;
+                let drawW = innerW, drawH = innerH;
+                if (zoomDenom > 0 && cropW_m > 0 && cropH_m > 0) {
+                    const fullW_mm = (cropW_m * 1000) / zoomDenom;
+                    const fullH_mm = (cropH_m * 1000) / zoomDenom;
+                    if (fullW_mm > innerW) {
+                        const fracX = innerW / fullW_mm;
+                        srcW = Math.max(1, Math.round(zCanvas.width * fracX));
+                        srcX = Math.round((zCanvas.width - srcW) / 2);
+                        drawW = innerW;
+                    } else {
+                        drawW = fullW_mm;
+                    }
+                    if (fullH_mm > innerH) {
+                        const fracY = innerH / fullH_mm;
+                        srcH = Math.max(1, Math.round(zCanvas.height * fracY));
+                        srcY = Math.round((zCanvas.height - srcH) / 2);
+                        drawH = innerH;
+                    } else {
+                        drawH = fullH_mm;
+                    }
+                } else {
+                    const aspect = zCanvas.width / Math.max(1, zCanvas.height);
+                    if (innerW / innerH > aspect) {
+                        drawH = innerH;
+                        drawW = innerH * aspect;
+                    } else {
+                        drawW = innerW;
+                        drawH = innerW / aspect;
+                    }
+                }
+
+                let finalImgData;
+                if (srcX > 0 || srcY > 0 || srcW < zCanvas.width || srcH < zCanvas.height) {
+                    const clipCanvas = document.createElement('canvas');
+                    clipCanvas.width = srcW;
+                    clipCanvas.height = srcH;
+                    const clipCtx = clipCanvas.getContext('2d');
+                    clipCtx.fillStyle = 'white';
+                    clipCtx.fillRect(0, 0, srcW, srcH);
+                    clipCtx.drawImage(zCanvas, srcX, srcY, srcW, srcH, 0, 0, srcW, srcH);
+                    finalImgData = clipCanvas.toDataURL('image/png');
+                } else {
+                    finalImgData = zCanvas.toDataURL('image/png');
+                }
+
+                const imgX = innerX + (innerW - drawW) / 2;
+                const imgY = innerY + (innerH - drawH) / 2;
+                doc.addImage(finalImgData, 'PNG', imgX, imgY, drawW, drawH);
+
+                // Double filet sobre (filet intérieur gris fin + filet extérieur noir)
+                doc.setDrawColor(150, 160, 172);
+                doc.setLineWidth(0.2);
+                doc.rect(boxX + 0.9, boxY + 0.9, boxW - 1.8, boxH - 1.8);
+
+                doc.setDrawColor(17, 17, 17);
+                doc.setLineWidth(0.55);
+                doc.rect(boxX, boxY, boxW, boxH);
+
+                // Bandeau d'en-tête gris pâle (#f1f5f9)
+                doc.setFillColor(241, 245, 249);
+                doc.rect(boxX, boxY, boxW, headerH, 'FD');
+
+                doc.setTextColor(15, 23, 42);
+                doc.setFont(undefined, 'bold');
+                doc.setFontSize(8);
+                doc.text('ZOOM — ZONE DE COLLISION', boxX + 2.8, boxY + 4.8);
+
+                if (zoomDenom > 0) {
+                    // Longueur de barre graphique exacte sur papier (1 m, 2 m ou 5 m selon l'échelle)
+                    let barM = 2;
+                    if (zoomDenom <= 50) barM = 1;
+                    else if (zoomDenom <= 125) barM = 2;
+                    else barM = 5;
+                    const barMm = Math.min(28, (barM * 1000) / zoomDenom);
+                    const barX = boxX + boxW - 2.8 - barMm;
+                    const barY = boxY + 2.0;
+
+                    doc.setFontSize(7.5);
+                    doc.text(`Échelle 1:${Math.round(zoomDenom)}`, barX - 2.5, boxY + 4.8, { align: 'right' });
+
+                    // Mini barre d'échelle graphique bicolore N&B
+                    doc.setFillColor(17, 17, 17);
+                    doc.rect(barX, barY, barMm / 2, 1.8, 'F');
+                    doc.setFillColor(255, 255, 255);
+                    doc.setDrawColor(17, 17, 17);
+                    doc.setLineWidth(0.25);
+                    doc.rect(barX + barMm / 2, barY, barMm / 2, 1.8, 'FD');
+                    doc.rect(barX, barY, barMm, 1.8, 'S');
+
+                    doc.setFont(undefined, 'normal');
+                    doc.setFontSize(5.5);
+                    doc.setTextColor(51, 65, 85);
+                    doc.text('0', barX, barY + 3.9);
+                    doc.text(`${barM} m`, barX + barMm, barY + 3.9, { align: 'right' });
+                }
+
+                doc.setFont(undefined, 'normal');
+                doc.setTextColor(0, 0, 0);
+                doc.setDrawColor(0, 0, 0);
+            };
 
             const renderPageChrome = (pageIndex, totalPages, imageBottomY) => {
                 // Titre : affiché sur une seule page (page 1 pour 1 ou 2 pages, page 2 pour 3 pages)
@@ -691,30 +1625,57 @@
                     doc.text(title, pageWidth / 2, margin + 5, { align: 'center' });
                 }
 
-                if (totalPages > 1) {
+                if (totalDisplayedPages > 1) {
                     doc.setFontSize(10);
-                    doc.text(`Page ${pageIndex + 1} / ${totalPages}`, pageWidth - margin, margin + 5, { align: 'right' });
+                    doc.text(`Page ${pageIndex + 1} / ${totalDisplayedPages}`, pageWidth - margin, margin + 5, { align: 'right' });
                 }
 
-                // Légende sur la première page, dans la zone basse réservée de la feuille
-                if (pageIndex === 0 && legendText) {
-                    const legendTextY = Math.max(imageBottomY + 4, legendZoneTopY + 3);
+                const isLastPage = pageIndex === totalPages - 1;
+                const { band, zoomMetrics } = computeZoomBoxMetrics(totalPages, imageBottomY);
+                const activeZoomMetrics = isLastPage ? zoomMetrics : null;
 
-                    doc.setFontSize(9);
-                    doc.text(legendText, margin, legendTextY + 1, {
-                        align: 'left',
-                        baseline: 'top',
-                        maxWidth: availW * 0.85
-                    });
+                // Légende sur la première page, dans la zone basse réservée de la feuille (Option 1)
+                if (pageIndex === 0 && legendText) {
+                    const legendTextY = Math.max(imageBottomY + 3.5, legendZoneTopY + 2.5);
+                    if (band.legend && band.legend.moveToAnnex) {
+                        needLegendAnnexPage = true;
+                        doc.setFontSize(8.5);
+                        doc.setFont(undefined, 'italic');
+                        doc.setTextColor(60, 60, 60);
+                        doc.text('Légende complète :\nvoir page annexe (p. 2).', margin, legendTextY + 1, {
+                            align: 'left',
+                            baseline: 'top',
+                            maxWidth: band.legend.maxWidth
+                        });
+                        doc.setFont(undefined, 'normal');
+                        doc.setTextColor(0, 0, 0);
+                    } else {
+                        const lFontSize = (band.legend && band.legend.fontSize) || 9;
+                        const lMaxW = (band.legend && band.legend.maxWidth) || (availW * 0.85);
+                        doc.setFontSize(lFontSize);
+                        doc.text(legendText, margin, legendTextY + 1, {
+                            align: 'left',
+                            baseline: 'top',
+                            maxWidth: lMaxW
+                        });
+                    }
+                }
+
+                // Encart Zoom Collision (Style 1) sur la page la plus à droite, À GAUCHE de "Dont acte"
+                if (isLastPage && activeZoomMetrics) {
+                    renderCollisionZoomStyle1(activeZoomMetrics);
                 }
 
                 // Rappel d'impression à l'échelle exacte en pied de page
                 if (effectiveDenominator > 0) {
                     doc.setFontSize(8);
                     doc.setTextColor(80, 80, 80);
+                    const zoomNote = (isLastPage && activeZoomMetrics && activeZoomMetrics.zoomDenom > 0)
+                        ? ` • Zoom détail 1:${Math.round(activeZoomMetrics.zoomDenom)}`
+                        : '';
                     const scaleNote = mode === 'exact'
-                        ? `Imprimer à 100 % (Taille réelle) — Échelle exacte 1:${Math.round(effectiveDenominator)}`
-                        : `Plan ajusté à la page — Échelle réelle imprimée 1:${Math.round(effectiveDenominator)}`;
+                        ? `Imprimer à 100 % (Taille réelle) — Échelle exacte 1:${Math.round(effectiveDenominator)}${zoomNote}`
+                        : `Plan ajusté à la page — Échelle réelle imprimée 1:${Math.round(effectiveDenominator)}${zoomNote}`;
                     doc.text(scaleNote, pageWidth / 2, pageHeight - margin, {
                         align: 'center',
                         baseline: 'bottom'
@@ -722,10 +1683,10 @@
                     doc.setTextColor(0, 0, 0);
                 }
 
-                // Signature sur la dernière page
-                if (pageIndex === totalPages - 1) {
+                // Mention "Dont acte" sur la dernière page du plan (SAUF si une feuille A4 zoom est ajoutée : elle ira sur la feuille ajoutée)
+                if (isLastPage && !zoomOnExtraPage) {
                     doc.setFontSize(10);
-                    doc.text("Dont acte", pageWidth - margin, pageHeight - margin, {
+                    doc.text("Dont acte", pageWidth - margin, dontActeY, {
                         align: 'right',
                         baseline: 'bottom'
                     });
@@ -807,6 +1768,84 @@
                 const imgData = canvas.toDataURL('image/png');
                 doc.addImage(imgData, 'PNG', x_pdf, y_pdf, totalWidthMm, totalHeightMm);
                 renderPageChrome(0, 1, y_pdf + totalHeightMm);
+            }
+
+            // Feuille A4 ajoutée dédiée au Zoom Collision + mention "Dont acte" (si la zone dépassait l'encart sous le plan)
+            if (zoomOnExtraPage && zoomExportData && zoomExportData.canvas) {
+                doc.addPage('a4', 'landscape');
+                const zPageW = doc.internal.pageSize.getWidth();
+                const zPageH = doc.internal.pageSize.getHeight();
+                const zMargin = 10;
+                const zDontActeY = zPageH - zMargin - 14;
+
+                doc.setTextColor(0, 0, 0);
+                doc.setFont(undefined, 'normal');
+                doc.setFontSize(15);
+                doc.text(`${title} — Zoom zone de collision`, zPageW / 2, zMargin + 5, { align: 'center' });
+                doc.setFontSize(10);
+                doc.text(`Page ${totalDisplayedPages} / ${totalDisplayedPages}`, zPageW - zMargin, zMargin + 5, { align: 'right' });
+
+                const boxX = zMargin;
+                const boxY = zMargin + 13;
+                const boxW = zPageW - 2 * zMargin;
+                const boxH = Math.max(40, (zDontActeY - 5) - boxY);
+                const headerH = 7.2;
+                const innerX = boxX + 1.4;
+                const innerY = boxY + headerH + 1.0;
+                const innerW = boxW - 2.8;
+                const innerH = boxH - headerH - 2.2;
+
+                const rect = zoomExportData.rect;
+                const cropW_m = (pixelsPerMeter > 0) ? (rect.width / pixelsPerMeter) : 0;
+                const cropH_m = (pixelsPerMeter > 0) ? (rect.height / pixelsPerMeter) : 0;
+                let extraZoomDenom = Number(zoomExportData.requestedScale);
+                if (!Number.isFinite(extraZoomDenom) || extraZoomDenom <= 0) {
+                    extraZoomDenom = (cropW_m > 0 && cropH_m > 0)
+                        ? Math.max(10, Math.round(Math.max((cropW_m * 1000) / innerW, (cropH_m * 1000) / innerH)))
+                        : 100;
+                }
+
+                renderCollisionZoomStyle1({
+                    boxX, boxY, boxW, boxH, headerH, innerX, innerY, innerW, innerH,
+                    cropW_m, cropH_m, zoomDenom: extraZoomDenom
+                });
+
+                // Mention "Dont acte" placée sur cette feuille A4 ajoutée (relevée pour signature)
+                doc.setFontSize(10);
+                doc.setTextColor(0, 0, 0);
+                doc.text("Dont acte", zPageW - zMargin, zDontActeY, {
+                    align: 'right',
+                    baseline: 'bottom'
+                });
+
+                if (extraZoomDenom > 0) {
+                    doc.setFontSize(8);
+                    doc.setTextColor(80, 80, 80);
+                    doc.text(`Imprimer à 100 % (Taille réelle) — Zoom détail 1:${Math.round(extraZoomDenom)}`, zPageW / 2, zPageH - zMargin, {
+                        align: 'center',
+                        baseline: 'bottom'
+                    });
+                    doc.setTextColor(0, 0, 0);
+                }
+            }
+
+            // Page annexe de légende complète si demandée par l'utilisateur (Option 1 — filet de sécurité)
+            if (needLegendAnnexPage && legendText) {
+                doc.addPage(formatCfg.paperFormat || 'a4', formatCfg.orientation || 'landscape');
+                doc.setTextColor(0, 0, 0);
+                doc.setFont(undefined, 'bold');
+                doc.setFontSize(14);
+                doc.text(`${title} — Légende complète`, pageWidth / 2, margin + 8, { align: 'center' });
+                doc.setDrawColor(180, 180, 180);
+                doc.setLineWidth(0.3);
+                doc.line(margin, margin + 12, pageWidth - margin, margin + 12);
+                doc.setFont(undefined, 'normal');
+                doc.setFontSize(10.5);
+                doc.text(legendText, margin, margin + 18, {
+                    align: 'left',
+                    baseline: 'top',
+                    maxWidth: pageWidth - 2 * margin
+                });
             }
 
             // Téléchargement

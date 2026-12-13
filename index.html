@@ -8,10 +8,24 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
     <!-- Ajout de la bibliothèque jsPDF -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=20261211-6">
+    <link rel="stylesheet" href="style.css?v=20261213-1">
 </head>
 <body>
     <div class="app-wrapper">
+        <!-- Barre supérieure compacte mobile (masquée sur PC > 900px) -->
+        <div id="mobile-topbar" class="mobile-only-bar">
+            <div class="mobile-topbar-left">
+                <span class="mobile-brand">Francis AR</span>
+            </div>
+            <div class="mobile-topbar-right">
+                <button type="button" id="mobile-btn-switch-mode" class="mobile-top-icon tablet-only-switch" title="Passer à l'éditeur complet (version PC)">💻</button>
+                <button type="button" id="mobile-btn-save" class="mobile-top-icon" title="Sauvegarder le projet" disabled>💾</button>
+                <button type="button" id="mobile-btn-load" class="mobile-top-icon" title="Charger un projet">📁</button>
+                <button type="button" id="mobile-btn-new" class="mobile-top-icon" title="Nouveau projet">📄</button>
+            </div>
+        </div>
+        <div id="mobile-drawer-backdrop" class="mobile-drawer-backdrop"></div>
+
         <!-- Barre d'outils -->
         <header class="toolbar">
             <div class="tool-group permanent-tools" id="project-tools">
@@ -50,6 +64,7 @@
                     </svg>
                 </button>
                 <button id="btn-fullscreen" title="Mode Plein Écran">⛶</button>
+                <button type="button" id="btn-tablet-switch-mode" class="tablet-only-switch" title="Passer en version Mobile (Relevé AR)">📱</button>
             </div>
             <div class="tool-group" id="object-tools">
                 <strong>Ajouter Objet :</strong>
@@ -85,6 +100,8 @@
                     <input type="checkbox" id="toggle-landmarks-checkbox" checked>
                     <label for="toggle-landmark-coords-checkbox" style="cursor:pointer;" title="Afficher/Cacher les coordonnées des Repères">Coords :</label>
                     <input type="checkbox" id="toggle-landmark-coords-checkbox" checked>
+                    <label for="toggle-landmark-names-checkbox" style="cursor:pointer;" title="Afficher/Cacher les noms des Repères">Noms :</label>
+                    <input type="checkbox" id="toggle-landmark-names-checkbox" checked>
                 </span>
             </div>
             <div class="tool-group options-group" id="drawing-options-tools" style="display: flex;">
@@ -155,6 +172,15 @@
                         <svg width="26" height="12" viewBox="0 0 26 12" fill="none" stroke="currentColor" stroke-width="1.4"><line x1="2" y1="2.5" x2="24" y2="2.5"/><line x1="2" y1="9.5" x2="24" y2="9.5"/><path d="M4,9.5 L8,2.5 M9,9.5 L13,2.5 M14,9.5 L18,2.5 M19,9.5 L23,2.5"/></svg>
                     </button>
                 </span>
+            </div>
+            <div class="tool-group options-group" id="vehicle-options-tools" style="display: none;">
+                <strong>Véhicule :</strong>
+                <label for="color-picker-vehicle">Couleur:</label>
+                <input type="color" id="color-picker-vehicle" value="#000000">
+                <label for="vehicle-dashed-checkbox">Pointillés:</label>
+                <input type="checkbox" id="vehicle-dashed-checkbox">
+                <label for="vehicle-options-letter-input">Lettre:</label>
+                <input type="text" id="vehicle-options-letter-input" maxlength="4" style="width: 44px; text-align: center; font-weight: bold;" value="A">
             </div>
             <div class="tool-group options-group" id="text-options-tools" style="display: none;">
                 <strong>Texte :</strong>
@@ -239,6 +265,20 @@
                     <button type="button" id="ar-align-reset-btn" class="ar-btn secondary small">↺ Réinitialiser</button>
                     <button type="button" id="ar-align-apply-btn" class="ar-btn primary small" disabled>✓ Placer les véhicules</button>
                     <button type="button" id="ar-align-cancel-btn" class="ar-btn cancel small">Annuler</button>
+                </div>
+            </div>
+            <!-- Barre flottante de sélection de la zone de zoom PDF -->
+            <div id="pdf-zoom-select-banner" class="ar-align-banner" style="display: none;">
+                <div class="ar-align-status-text" id="pdf-zoom-select-status">
+                    <strong>🔍 Zoom PDF</strong> : déplacez ou redimensionnez le cadre (proportions exactes de l'encart, doit inclure la <strong>ligne de base</strong>).
+                </div>
+                <div class="ar-align-controls">
+                    <label class="ar-align-scale-toggle" title="Échelle du zoom (toujours plus agrandie que le plan général)">
+                        <span>Échelle :</span>
+                        <select id="pdf-zoom-banner-scale" class="pdf-zoom-banner-select"></select>
+                    </label>
+                    <button type="button" id="btn-confirm-pdf-zoom-select" class="ar-btn primary small">✓ Valider la zone</button>
+                    <button type="button" id="btn-cancel-pdf-zoom-select" class="ar-btn cancel small">Annuler</button>
                 </div>
             </div>
         </main>
@@ -329,6 +369,7 @@
                         <span class="webview-preview-label">Plan / Légende :</span>
                         <button type="button" class="webview-ratio-btn" data-plan-ratio="2/3" title="2/3 de la page pour le plan, 1/3 pour la légende (par défaut)">2/3 – 1/3</button>
                         <button type="button" class="webview-ratio-btn" data-plan-ratio="3/4" title="3/4 de la page pour le plan, 1/4 pour la légende">3/4 – 1/4</button>
+                        <button type="button" class="webview-ratio-btn" data-plan-ratio="1/2" title="1/2 de la page pour le plan, 1/2 pour la légende et le zoom (ratio idéal pour l'encart zoom collision)">1/2 – 1/2 (idéal zoom)</button>
                         <span class="webview-preview-sep"></span>
                         <span class="webview-preview-label">Vue du ciel :</span>
                         <select id="webview-preview-ortho-select" class="webview-ortho-select" title="Choisir l'année de l'orthophoto à importer (de la plus récente à la plus ancienne)">
@@ -396,6 +437,22 @@
                 <!-- Les calques seront ajoutés ici par JavaScript -->
             </ul>
         </footer>
+
+        <!-- Dock de navigation inférieur mobile (masqué sur PC > 900px) -->
+        <nav id="mobile-bottom-nav" class="mobile-bottom-nav" aria-label="Navigation mobile">
+            <button type="button" id="mobile-nav-map" class="mobile-nav-btn">
+                <span class="mobile-nav-ico">🌍</span>
+                <span class="mobile-nav-lbl">Walonmap</span>
+            </button>
+            <button type="button" id="mobile-nav-ar" class="mobile-nav-btn accent">
+                <span class="mobile-nav-ico">📱</span>
+                <span class="mobile-nav-lbl">Relevé AR</span>
+            </button>
+            <button type="button" id="mobile-nav-layers" class="mobile-nav-btn">
+                <span class="mobile-nav-ico">🗂️</span>
+                <span class="mobile-nav-lbl">Calques</span>
+            </button>
+        </nav>
     </div>
     
     <!-- Fenêtre modale pour les panneaux -->
@@ -475,6 +532,10 @@
             </header>
             <main class="modal-body">
                 <p>Entrez les coordonnées du repère par rapport à la ligne de base et au point 0 (en mètres).</p>
+                <div class="form-group">
+                    <label for="landmark-name-input">Nom (facultatif) :</label>
+                    <input type="text" id="landmark-name-input" maxlength="50" placeholder="Ex : Débris, Taque d'égout, Centre roue…" style="flex: 1; padding: 7px 8px; background-color: #3f3f3f; border: 1px solid #555; color: #eee; border-radius: 4px;">
+                </div>
                 <div class="form-group">
                     <label for="landmark-x-input">Abscisse (X) :</label>
                     <input type="number" id="landmark-x-input" value="0" placeholder="Distance horizontale">
@@ -746,6 +807,32 @@
                             <input type="checkbox" id="pdf-overlap-checkbox" checked>
                             Recouvrement 12 mm + repères de pliure/raccord (assemblage sans découpe)
                         </label>
+                    </div>
+                    <div id="pdf-collision-zoom-section" class="pdf-collision-zoom-section">
+                        <label class="pdf-exact-scale-label" title="Ajoute un encart agrandi de la zone de collision en bas à droite (les cotes ne seront affichées que dans ce zoom)">
+                            <input type="checkbox" id="pdf-collision-zoom-checkbox">
+                            🔍 Ajouter un zoom sur la zone de collision (cotes uniquement dans le zoom)
+                        </label>
+                        <div id="pdf-collision-zoom-controls" class="pdf-collision-zoom-controls" style="display: none;">
+                            <button type="button" id="btn-select-collision-zoom-area" class="pdf-zoom-pick-btn">📐 Sélectionner la zone sur le plan</button>
+                            <label class="pdf-zoom-scale-label">
+                                Échelle zoom :
+                                <select id="pdf-collision-zoom-scale">
+                                    <option value="auto" selected>Auto (adaptée)</option>
+                                    <option value="50">1:50</option>
+                                    <option value="75">1:75</option>
+                                    <option value="100">1:100</option>
+                                    <option value="125">1:125</option>
+                                    <option value="150">1:150</option>
+                                    <option value="200">1:200</option>
+                                </select>
+                            </label>
+                            <div id="pdf-collision-zoom-status" class="pdf-collision-zoom-status">Aucune zone sélectionnée (ligne de base obligatoire).</div>
+                            <label id="pdf-legend-annex-row" class="pdf-exact-scale-label" style="display: none; width: 100%; color: #fde68a;">
+                                <input type="checkbox" id="pdf-legend-annex-checkbox">
+                                📄 Légende trop longue : reporter la légende complète sur une page annexe (maximise le zoom sur la page 1)
+                            </label>
+                        </div>
                     </div>
                     <div id="pdf-scale-info-banner"></div>
                 </div>
@@ -1043,12 +1130,19 @@
         <div class="ar-hud-top">
             <div class="ar-hud-header-row">
                 <span id="ar-hud-tracking" class="ar-hud-pill searching">Initialisation AR…</span>
-                <button type="button" id="ar-hud-exit-btn" class="ar-hud-close">✕ Quitter</button>
+                <div class="ar-hud-header-actions">
+                    <button type="button" id="ar-hud-night-btn" class="ar-hud-mini-btn night" title="Activer / désactiver le mode contraste nuit">🌙</button>
+                    <button type="button" id="ar-grid-recenter-btn" class="ar-hud-mini-btn recenter" style="display: none;" title="Replacer la box devant la caméra">🎯 Devant moi</button>
+                    <button type="button" id="ar-grid-orient-btn" class="ar-hud-mini-btn orient" style="display: none;" title="Basculer l'orientation Paysage / Portrait">📱↻</button>
+                    <button type="button" id="ar-hud-exit-btn" class="ar-hud-close">✕ Quitter</button>
+                </div>
             </div>
             <div class="ar-hud-instruction">
                 <div id="ar-hud-mode-switch" class="ar-hud-mode-switch" style="display: none;">
-                    <button type="button" id="ar-hud-mode-vehicle" class="ar-hud-mode-btn active">🚗 Véhicule</button>
-                    <button type="button" id="ar-hud-mode-landmark" class="ar-hud-mode-btn">📍 Repère unique</button>
+                    <button type="button" id="ar-hud-mode-vehicle" class="ar-hud-mode-btn active">🚗 3 pts</button>
+                    <button type="button" id="ar-hud-mode-grid" class="ar-hud-mode-btn">🟦 Box 3D</button>
+                    <button type="button" id="ar-hud-mode-landmark" class="ar-hud-mode-btn">📍 Repère</button>
+                    <button type="button" id="ar-hud-mode-area" class="ar-hud-mode-btn">⬠ Zone</button>
                 </div>
                 <div id="ar-hud-step" class="ar-hud-step">Étape 1/2 — Repère fixe R1</div>
                 <div id="ar-hud-substep" class="ar-hud-substep">Visez un point fixe visible sur le plan.</div>
@@ -1076,10 +1170,44 @@
                         <button type="button" class="ar-hud-poi-chip" data-label="Trace freinage">Trace freinage</button>
                     </div>
                 </div>
+                <div id="ar-hud-area-box" class="ar-hud-anchor-box" style="display: none;">
+                    <div class="ar-area-type-row">
+                        <button type="button" id="ar-area-type-debris" class="ar-area-type-btn debris active" data-type="debris">🪨 Zone de débris</button>
+                        <button type="button" id="ar-area-type-hydro" class="ar-area-type-btn hydro" data-type="hydrocarbure">🛢️ Hydrocarbure</button>
+                    </div>
+                    <input type="text" id="ar-hud-area-input" class="ar-hud-anchor-input" maxlength="50" placeholder="Libellé optionnel (ex. Bris de verre, Fuite diesel…)">
+                </div>
                 <div id="ar-hud-live-dist" class="ar-hud-live-dist" style="display: none;">Distance : 0,00 m</div>
+            </div>
+            <div id="ar-hud-lowlight-banner" class="ar-hud-lowlight-banner" style="display: none;">
+                <span class="ar-lowlight-text">🌙 <strong>Pénombre détectée</strong> — Mode contraste nuit activé. Éclairez la chaussée (lampe torche / phares) pour stabiliser le suivi AR.</span>
+                <div class="ar-lowlight-actions">
+                    <button type="button" id="ar-lowlight-disable-btn" class="ar-lowlight-btn">Désactiver</button>
+                    <button type="button" id="ar-lowlight-dismiss-btn" class="ar-lowlight-close" title="Fermer ce rappel">✕</button>
+                </div>
             </div>
             <div id="ar-hud-drift-banner" class="ar-hud-drift-banner" style="display: none;"></div>
             <div id="ar-hud-summary" class="ar-hud-summary">Zone 1 • Repères : 0/2 • Véhicules : 0</div>
+        </div>
+
+        <!-- Contrôles hybrides ancrés directement à la Box 3D (Design 3) -->
+        <div id="ar-grid-overlay" class="ar-grid-overlay" style="display: none;">
+            <svg id="ar-grid-leader-svg" class="ar-grid-leader-svg" aria-hidden="true">
+                <line id="ar-grid-leader-line" x1="0" y1="0" x2="0" y2="0" stroke="rgba(250, 204, 21, 0.8)" stroke-width="1.5" stroke-dasharray="4 3"></line>
+            </svg>
+            <button type="button" id="ar-handle-center" class="ar-box-handle center" title="Glisser pour déplacer la box">✥</button>
+            <button type="button" id="ar-chip-rot" class="ar-box-handle chip rot" data-axis="rotDeg">↻ 0°</button>
+            <button type="button" id="ar-chip-len" class="ar-box-handle chip len" data-axis="lengthM">L 4,50m</button>
+            <button type="button" id="ar-chip-wid" class="ar-box-handle chip wid" data-axis="widthM">l 1,80m</button>
+            <button type="button" id="ar-chip-hei" class="ar-box-handle chip hei" data-axis="heightM">H 1,45m</button>
+            <button type="button" id="ar-chip-dist" class="ar-box-handle chip dist active" data-axis="distM">P 8,0m</button>
+            <div id="ar-grid-fine-bar" class="ar-grid-fine-bar">
+                <span id="ar-fine-icon" class="ar-fine-icon">⇕ P</span>
+                <button type="button" id="ar-fine-minus" class="ar-fine-step" aria-label="Diminuer">−</button>
+                <input type="range" id="ar-fine-range" class="ar-fine-range" min="2" max="35" step="0.1" value="8">
+                <button type="button" id="ar-fine-plus" class="ar-fine-step" aria-label="Augmenter">+</button>
+                <span id="ar-fine-val" class="ar-fine-val">8,0m</span>
+            </div>
         </div>
 
         <div id="ar-hud-toast" class="ar-hud-toast" style="display: none;"></div>
@@ -1088,6 +1216,7 @@
             <div class="ar-hud-btn-row">
                 <button type="button" id="ar-hud-undo-btn" class="ar-hud-btn secondary">↩ Annuler</button>
                 <button type="button" id="ar-hud-autowidth-btn" class="ar-hud-btn secondary" style="display: none;">Largeur 1,80 m</button>
+                <button type="button" id="ar-hud-closearea-btn" class="ar-hud-btn area-close" style="display: none;">✓ Fermer la zone</button>
                 <button type="button" id="ar-hud-newzone-btn" class="ar-hud-btn secondary" style="display: none;">📍 + Nouvelle zone</button>
                 <button type="button" id="ar-hud-finish-btn" class="ar-hud-btn success" disabled>✓ Terminer</button>
             </div>
@@ -1139,6 +1268,34 @@
         </div>
     </div>
 
+    <!-- Fenêtre modale de choix d'interface sur tablette -->
+    <div id="tablet-mode-modal" class="modal" style="z-index: 10050;">
+        <div class="modal-content tablet-mode-content">
+            <header class="modal-header">
+                <h2>📱💻 Tablette détectée — Choisissez votre interface</h2>
+            </header>
+            <main class="modal-body tablet-mode-body">
+                <p class="tablet-mode-intro">Votre appareil a été détecté comme une <strong>tablette</strong>. Quelle version souhaitez-vous utiliser ?</p>
+                <div class="tablet-mode-choices">
+                    <button type="button" id="btn-tablet-choose-desktop" class="tablet-choice-card desktop">
+                        <span class="tablet-choice-ico">💻</span>
+                        <span class="tablet-choice-title">Éditeur de plan complet (PC)</span>
+                        <span class="tablet-choice-desc">Tous les outils de dessin, mesures, panneaux, véhicules et export PDF/PNG.</span>
+                    </button>
+                    <button type="button" id="btn-tablet-choose-mobile" class="tablet-choice-card mobile">
+                        <span class="tablet-choice-ico">📱</span>
+                        <span class="tablet-choice-title">Version Mobile (Relevé AR)</span>
+                        <span class="tablet-choice-desc">Interface épurée terrain : Projet, Walonmap, Relevé AR, Calques et zoom au pincement.</span>
+                    </button>
+                </div>
+                <label class="tablet-mode-remember">
+                    <input type="checkbox" id="tablet-mode-remember-checkbox" checked>
+                    <span>Mémoriser mon choix sur cette tablette (modifiable à tout moment via l'icône 💻/📱)</span>
+                </label>
+            </main>
+        </div>
+    </div>
+
     <!-- SOLUTION SANS SERVEUR : Chargement des scripts dans l'ordre -->
     
     <!-- 1. D'abord l'état global -->
@@ -1149,22 +1306,22 @@
     </script>
     
     <!-- 2. Ensuite les modules dans l'ordre de dépendance -->
-    <script src="modules/state.js?v=20261211-2"></script>
+    <script src="modules/state.js?v=20261213-1"></script>
     <script src="modules/layers.js?v=20261211-1"></script>
     <script src="modules/shape-selection.js?v=20261130-2"></script>
     <script src="modules/canvas.js?v=20261211-2"></script>
-    <script src="modules/tools.js?v=20261211-2"></script>
+    <script src="modules/tools.js?v=20261213-2"></script>
     <script src="modules/project.js?v=20261211-1"></script>
-    <script src="modules/ui.js?v=20261211-1"></script>
-    <script src="modules/export.js?v=20261211-3"></script>
-    <script src="modules/walonmap.js?v=20261210-5"></script>
-    <script src="modules/events.js?v=20261211-2"></script>
-	<script src="modules/projections.js?v=20260916-3"></script>
+    <script src="modules/ui.js?v=20261212-8"></script>
+    <script src="modules/export.js?v=20261213-4"></script>
+    <script src="modules/walonmap.js?v=20261213-1"></script>
+    <script src="modules/events.js?v=20261213-2"></script>
+	<script src="modules/projections.js?v=20261213-3"></script>
     <script src="modules/layer-transform.js?v=20260916-3"></script>
     <!-- 2bis. Mode guidé (primo-utilisateurs) -->
-    <script src="modules/guide.js?v=20261210-2"></script>
+    <script src="modules/guide.js?v=20261213-1"></script>
     <!-- 2bis-ar. Relevé véhicules en Réalité Augmentée (WebXR Android, expérimental) -->
-    <script src="modules/ar-survey.js?v=20261211-5"></script>
+    <script src="modules/ar-survey.js?v=20261212-6"></script>
     <!-- 3. Enfin l'initialisation -->
     <script src="app.js?v=20261210-1"></script>
 </body>
