@@ -285,6 +285,7 @@
             }
 
             this.downloadCanvas(tempCanvas, 'plan_export.png');
+            window.PlanEditor.trackEvent?.('export_png', { exclude_aerial: excludeAerial });
         }
 
         _getPrintFormatConfig(formatId) {
@@ -1907,6 +1908,12 @@
             // Téléchargement
             const filename = (title.replace(/[^a-z0-9]/gi, '_').toLowerCase() || 'plan') + '.pdf';
             doc.save(filename);
+            window.PlanEditor.trackEvent?.('export_pdf', {
+                format: (formatCfg && formatCfg.id) || 'a4-1',
+                pages: totalDisplayedPages,
+                collision_zoom: Boolean(zoomExportData && zoomExportData.canvas),
+                extra_zoom_page: Boolean(zoomOnExtraPage)
+            });
         }
 
         downloadCanvas(canvas, filename) {

@@ -40,6 +40,7 @@
                 
                 // Télécharger le fichier
                 this.downloadFile(jsonData, `${projectName}.fpj`, 'application/json');
+                window.PlanEditor.trackEvent?.('project_save');
                 
                 console.log('✅ Téléchargement de projet initié:', projectName);
                 
@@ -84,6 +85,7 @@
 
                 // Charger le projet
                 await this.loadProjectData(projectData);
+                window.PlanEditor.trackEvent?.('project_load');
                 
                 console.log('✅ Projet chargé:', projectData.projectName);
                 this.showNotification(`Projet "${projectData.projectName}" chargé avec succès !`, 'success');
@@ -725,6 +727,7 @@
                 }
                 
                 await this.loadProjectData(projectData);
+                window.PlanEditor.trackEvent?.('project_load');
                 this.showNotification('Projet importé depuis le presse-papiers !', 'success');
                 
                 return true;

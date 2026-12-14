@@ -735,6 +735,8 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
     left: 0;
     width: 100%;
     height: 100%;
+    will-change: transform;
+    transform: translate3d(0, 0, 0);
 }
 #webview-image-stack img {
     position: absolute;
@@ -744,6 +746,8 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
     height: 100%;
     user-select: none;
     -webkit-user-drag: none;
+    pointer-events: none;
+    backface-visibility: hidden;
 }
 .webview-overlay {
     position: absolute;
@@ -853,9 +857,13 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
 #webview-preview-fond,
 #webview-preview-picc {
     position: absolute;
+    top: 0;
+    left: 0;
     pointer-events: none; /* le glisser est porté par la stage */
     user-select: none;
     -webkit-user-drag: none;
+    will-change: transform;
+    backface-visibility: hidden;
 }
 #webview-preview-frame {
     position: absolute;
@@ -867,10 +875,13 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
    walonmap.js (positionPreviewImages), suit l'image au glisser et au layout */
 #webview-preview-ligne {
     position: absolute;
+    top: 0;
+    left: 0;
     height: 0;
     border-top: 3px dashed #ff453a;
     filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.8));
     pointer-events: none;
+    will-change: transform;
     z-index: 1;
 }
 #webview-preview-hint {
@@ -927,6 +938,23 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
 .webview-ratio-btn:hover {
     border-color: #007acc;
 }
+.webview-scale-btn.webview-scale-recommended {
+    border-color: #f59e0b;
+    background-color: rgba(245, 158, 11, 0.14);
+    color: #fff3d6;
+    font-weight: 600;
+}
+.webview-scale-btn.webview-scale-recommended:hover {
+    border-color: #fbbf24;
+    background-color: rgba(245, 158, 11, 0.24);
+}
+.webview-scale-rec-badge {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #fbbf24;
+    margin-left: 3px;
+    letter-spacing: 0.2px;
+}
 .webview-scale-btn.active,
 .webview-format-btn.active,
 .webview-ratio-btn.active,
@@ -934,6 +962,14 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
     background-color: #007acc;
     border-color: #005fa3;
     color: white;
+}
+.webview-scale-btn.webview-scale-recommended.active {
+    background-color: #007acc;
+    border-color: #fbbf24;
+    box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.55);
+}
+.webview-scale-btn.webview-scale-recommended.active .webview-scale-rec-badge {
+    color: #fde68a;
 }
 .webview-format-btn:disabled,
 .webview-scale-btn:disabled {
@@ -3248,6 +3284,66 @@ body.fullscreen-active .layers-panel.hidden {
     font-weight: 700;
     color: #e879f9;
     min-width: 24px;
+}
+
+.ar-marking-status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.ar-marking-snap-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(14, 165, 233, 0.25);
+    border: 1px solid rgba(56, 189, 248, 0.65);
+    color: #bae6fd;
+}
+
+.ar-marking-snap-badge.locked {
+    background: rgba(34, 197, 94, 0.28);
+    border-color: #4ade80;
+    color: #dcfce7;
+}
+
+.ar-marking-chips {
+    display: flex;
+    gap: 5px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x;
+}
+
+.ar-marking-chip {
+    flex-shrink: 0;
+    background: rgba(30, 41, 59, 0.92);
+    color: #e2e8f0;
+    border: 1.5px solid rgba(255, 255, 255, 0.24);
+    border-radius: 999px;
+    padding: 5px 10px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.ar-marking-chip.active {
+    background: #38bdf8;
+    border-color: #bae6fd;
+    color: #082f49;
+}
+
+.ar-marking-summary-badge {
+    font-weight: 700;
+    color: #38bdf8;
+    white-space: nowrap;
 }
 
 .ar-area-type-row {

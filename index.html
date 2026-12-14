@@ -8,7 +8,9 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
     <!-- Ajout de la bibliothèque jsPDF -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=20261213-1">
+    <link rel="stylesheet" href="style.css?v=20261214-3">
+    <!-- Statistiques anonymes sans cookies (Umami Cloud — production didch4000.github.io uniquement) -->
+    <script defer src="https://cloud.umami.is/script.js" data-website-id="d752cee3-1964-4d2b-a9f8-65ff2edcdc20" data-domains="didch4000.github.io"></script>
 </head>
 <body>
     <div class="app-wrapper">
@@ -355,7 +357,7 @@
                     <div id="webview-preview-topbar">
                         <span class="webview-preview-label">Échelle du plan :</span>
                         <button type="button" class="webview-scale-btn" data-scale="100">1:100</button>
-                        <button type="button" class="webview-scale-btn" data-scale="200">1:200</button>
+                        <button type="button" class="webview-scale-btn webview-scale-recommended" data-scale="200" title="Échelle généralement conseillée pour un plan d'accident">1:200 <span class="webview-scale-rec-badge">★ conseillé</span></button>
                         <button type="button" class="webview-scale-btn" data-scale="250">1:250</button>
                         <button type="button" class="webview-scale-btn" data-scale="500">1:500</button>
                         <button type="button" class="webview-scale-btn" data-scale="1000">1:1000</button>
@@ -1143,6 +1145,7 @@
                     <button type="button" id="ar-hud-mode-grid" class="ar-hud-mode-btn">🟦 Box 3D</button>
                     <button type="button" id="ar-hud-mode-landmark" class="ar-hud-mode-btn">📍 Repère</button>
                     <button type="button" id="ar-hud-mode-area" class="ar-hud-mode-btn">⬠ Zone</button>
+                    <button type="button" id="ar-hud-mode-marking" class="ar-hud-mode-btn">🛣️ Marquage</button>
                 </div>
                 <div id="ar-hud-step" class="ar-hud-step">Étape 1/2 — Repère fixe R1</div>
                 <div id="ar-hud-substep" class="ar-hud-substep">Visez un point fixe visible sur le plan.</div>
@@ -1176,6 +1179,23 @@
                         <button type="button" id="ar-area-type-hydro" class="ar-area-type-btn hydro" data-type="hydrocarbure">🛢️ Hydrocarbure</button>
                     </div>
                     <input type="text" id="ar-hud-area-input" class="ar-hud-anchor-input" maxlength="50" placeholder="Libellé optionnel (ex. Bris de verre, Fuite diesel…)">
+                </div>
+                <div id="ar-hud-marking-box" class="ar-hud-anchor-box" style="display: none;">
+                    <div class="ar-marking-status-row">
+                        <span id="ar-marking-snap-badge" class="ar-marking-snap-badge">🧲 Snap-to-line (Hough)</span>
+                    </div>
+                    <div class="ar-marking-chips" id="ar-marking-type-chips">
+                        <button type="button" class="ar-marking-chip active" data-mtype="solid_line">━ Continue</button>
+                        <button type="button" class="ar-marking-chip" data-mtype="dashed_line">┄ Discontinue</button>
+                        <button type="button" class="ar-marking-chip" data-mtype="double_solid">═ Double continue</button>
+                        <button type="button" class="ar-marking-chip" data-mtype="mixed_line">╼ Mixte</button>
+                        <button type="button" class="ar-marking-chip" data-mtype="crosswalk">🦓 Passage piéton</button>
+                        <button type="button" class="ar-marking-chip" data-mtype="stop_line">▬ Ligne STOP</button>
+                        <button type="button" class="ar-marking-chip" data-mtype="yield_line">▽ Céder passage</button>
+                        <button type="button" class="ar-marking-chip" data-mtype="cycle_lane">🚲 Piste cyclable</button>
+                        <button type="button" class="ar-marking-chip" data-mtype="yellow_dashed">🟨 Jaune bordure</button>
+                        <button type="button" class="ar-marking-chip" data-mtype="hatched_zone">▤ Zone évitement</button>
+                    </div>
                 </div>
                 <div id="ar-hud-live-dist" class="ar-hud-live-dist" style="display: none;">Distance : 0,00 m</div>
             </div>
@@ -1302,6 +1322,18 @@
     <script>
         // Namespace global pour éviter les conflits
         window.PlanEditor = window.PlanEditor || {};
+        // Helper d'événements anonymes Umami (sans cookies, aucune donnée personnelle transmise)
+        window.PlanEditor.trackEvent = function(eventName, data) {
+            try {
+                if (window.umami && typeof window.umami.track === 'function') {
+                    if (data && typeof data === 'object') {
+                        window.umami.track(eventName, data);
+                    } else {
+                        window.umami.track(eventName);
+                    }
+                }
+            } catch (e) { /* silencieux si bloqué ou hors-ligne */ }
+        };
         console.log('✅ Namespace PlanEditor créé');
     </script>
     
@@ -1311,17 +1343,17 @@
     <script src="modules/shape-selection.js?v=20261130-2"></script>
     <script src="modules/canvas.js?v=20261211-2"></script>
     <script src="modules/tools.js?v=20261213-2"></script>
-    <script src="modules/project.js?v=20261211-1"></script>
+    <script src="modules/project.js?v=20261213-1"></script>
     <script src="modules/ui.js?v=20261212-8"></script>
-    <script src="modules/export.js?v=20261213-5"></script>
-    <script src="modules/walonmap.js?v=20261213-1"></script>
+    <script src="modules/export.js?v=20261213-6"></script>
+    <script src="modules/walonmap.js?v=20261214-3"></script>
     <script src="modules/events.js?v=20261213-2"></script>
 	<script src="modules/projections.js?v=20261213-3"></script>
     <script src="modules/layer-transform.js?v=20260916-3"></script>
     <!-- 2bis. Mode guidé (primo-utilisateurs) -->
-    <script src="modules/guide.js?v=20261213-1"></script>
+    <script src="modules/guide.js?v=20261214-4"></script>
     <!-- 2bis-ar. Relevé véhicules en Réalité Augmentée (WebXR Android, expérimental) -->
-    <script src="modules/ar-survey.js?v=20261212-6"></script>
+    <script src="modules/ar-survey.js?v=20261214-1"></script>
     <!-- 3. Enfin l'initialisation -->
     <script src="app.js?v=20261210-1"></script>
 </body>

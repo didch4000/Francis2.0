@@ -670,7 +670,7 @@
             const mapArea = document.getElementById('webview-map-area');
             const stack = document.getElementById('webview-image-stack');
 
-            // Déplacement : Pointer Events (souris + tactile)
+            // Déplacement : Pointer Events (souris + tactile) avec lissage rAF + GPU translate3d
             let drag = null;
             mapArea.addEventListener('pointerdown', (e) => {
                 if (e.target.closest('.webview-overlay, .webview-badge, #webview-baseline-bar')) return; // ne pas dragger via les overlays
@@ -688,9 +688,13 @@
                     }
                     return;
                 }
-                drag = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                if (drag) return; // ignorer un 2e doigt pendant un glisser actif
+                e.preventDefault();
+                clearTimeout(this.renderTimer);
+                drag = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0, rafId: null };
                 mapArea.classList.add('panning');
-                mapArea.setPointerCapture(e.pointerId);
+                try { mapArea.setPointerCapture(e.pointerId); } catch (_) {}
             });
             mapArea.addEventListener('pointermove', (e) => {
                 // Aperçu temps réel de la ligne de base étirée jusqu'au curseur / doigt
@@ -699,10 +703,16 @@
                     this.drawBaselineOverlay();
                     if (this.baselineDragging) return;
                 }
-                if (!drag) return;
+                if (!drag || e.pointerId !== drag.pointerId) return;
                 drag.dx = e.clientX - drag.x;
                 drag.dy = e.clientY - drag.y;
-                stack.style.transform = `translate(${drag.dx}px, ${drag.dy}px)`;
+                if (!drag.rafId) {
+                    drag.rafId = requestAnimationFrame(() => {
+                        if (!drag) return;
+                        drag.rafId = null;
+                        stack.style.transform = `translate3d(${drag.dx}px, ${drag.dy}px, 0)`;
+                    });
+                }
             });
             const endDrag = (e) => {
                 if (this.baseline.phase === 'draw' && this.baselineDragging) {
@@ -721,11 +731,12 @@
                     }
                     return;
                 }
-                if (!drag) return;
+                if (!drag || e.pointerId !== drag.pointerId) return;
+                if (drag.rafId) cancelAnimationFrame(drag.rafId);
                 const { dx, dy } = drag;
                 drag = null;
                 mapArea.classList.remove('panning');
-                stack.style.transform = '';
+                stack.style.transform = 'translate3d(0px, 0px, 0px)';
                 if (dx || dy) this.panByPixels(dx, dy);
             };
             mapArea.addEventListener('pointerup', endDrag);
@@ -1045,11 +1056,16 @@
             stack.querySelectorAll('img[data-layer-id]').forEach(img => {
                 if (!layerIds.includes(img.dataset.layerId)) img.remove();
             });
-            // Réordonner (le fond doit rester en bas)
-            layerIds.forEach(id => {
-                const img = stack.querySelector(`img[data-layer-id="${id}"]`);
-                stack.appendChild(img);
-            });
+            // Réordonner uniquement si l'ordre DOM a réellement changé
+            const currentOrder = Array.from(stack.children).map(el => el.dataset.layerId);
+            const orderChanged = currentOrder.length !== layerIds.length ||
+                layerIds.some((id, idx) => currentOrder[idx] !== id);
+            if (orderChanged) {
+                layerIds.forEach(id => {
+                    const img = stack.querySelector(`img[data-layer-id="${id}"]`);
+                    if (img) stack.appendChild(img);
+                });
+            }
             return layerIds.map(id => stack.querySelector(`img[data-layer-id="${id}"]`));
         }
 
@@ -1334,9 +1350,9 @@
             });
         }
 
-        scheduleRender() {
+        scheduleRender(delayMs = 180) {
             clearTimeout(this.renderTimer);
-            this.renderTimer = setTimeout(() => this.render(), 180);
+            this.renderTimer = setTimeout(() => this.render(), delayMs);
         }
 
         async render() {
@@ -1416,6 +1432,22 @@
                     }
                 }));
                 if (seq !== this.fetchSeq) return; // rendu obsolète
+
+                // Pré-décoder les nouvelles images hors écran pour éviter tout gel / flash lors du swap
+                await Promise.all(results.map(r => {
+                    if (!r.ok || !r.dataUrl) return Promise.resolve();
+                    return new Promise((resolve) => {
+                        const pre = new Image();
+                        pre.src = r.dataUrl;
+                        if (typeof pre.decode === 'function') {
+                            pre.decode().then(resolve, resolve);
+                        } else {
+                            pre.onload = resolve;
+                            pre.onerror = resolve;
+                        }
+                    });
+                }));
+                if (seq !== this.fetchSeq) return; // rendu obsolète après décodage
 
                 // Libérer les URL du rendu précédent, puis empiler les nouvelles
                 this.revokeUrls();
@@ -1570,7 +1602,26 @@
                 ymin: this.bbox.ymin + dyPx * mPerPxY,
                 ymax: this.bbox.ymax + dyPx * mPerPxY
             });
-            this.render();
+
+            // Repositionner immédiatement l'image déjà affichée (aucun retour en arrière
+            // visuel même si un rechargement réseau est nécessaire au-delà de la réserve)
+            this.applyImageOffset();
+            this.updateScaleInfo(widthPx);
+            if (this.baseline.phase !== 'idle') this.drawBaselineOverlay();
+
+            const layers = this.getActiveLayers();
+            const layersKey = this.getLayersKey(layers);
+            const res = (this.bbox.xmax - this.bbox.xmin) / widthPx;
+            const ci = this.currentImage;
+            if (!this._rendering && ci && ci.fullBbox && ci.layersKey === layersKey &&
+                Math.abs(ci.res - res) < 1e-9 &&
+                this.bbox.xmin >= ci.fullBbox.xmin && this.bbox.xmax <= ci.fullBbox.xmax &&
+                this.bbox.ymin >= ci.fullBbox.ymin && this.bbox.ymax <= ci.fullBbox.ymax) {
+                ci.bbox = { ...this.bbox };
+                return;
+            }
+            // Hors réserve : court debounce pour enchaîner plusieurs glissers sans saccade
+            this.scheduleRender(90);
         }
 
         // Niveau Walonmap le plus proche de la vue actuelle
@@ -1751,12 +1802,36 @@
             };
         }
 
+        // Convertit l'échelle actuelle de la visionneuse vers l'échelle de preview la plus proche
+        getNearestPreviewScaleFromViewer() {
+            let denom = PREVIEW_DEFAULT_SCALE;
+            if (this.bbox) {
+                const { widthPx } = this.getMapAreaSize();
+                if (widthPx > 0) {
+                    const mPerPx = (this.bbox.xmax - this.bbox.xmin) / widthPx;
+                    denom = mPerPx * PX_PER_CM * 100;
+                } else {
+                    const zIdx = this.getZoomIndex();
+                    if (ZOOM_LEVELS[zIdx]) denom = ZOOM_LEVELS[zIdx].scale;
+                }
+            }
+            if (!Number.isFinite(denom) || denom <= 0) return PREVIEW_DEFAULT_SCALE;
+            let best = PREVIEW_SCALES[0];
+            let bestDiff = Math.abs(Math.log(denom / best));
+            for (const s of PREVIEW_SCALES) {
+                const d = Math.abs(Math.log(denom / s));
+                if (d < bestDiff) { bestDiff = d; best = s; }
+            }
+            return best;
+        }
+
         // Bandeau de proposition du tracé (bouton "Utiliser comme fond")
         proposeBaseline() {
             if (!this.currentImage) {
                 alert("Aucune carte affichée à importer. Attendez la fin du chargement.");
                 return;
             }
+            this.importTriggerScale = this.getNearestPreviewScaleFromViewer();
             this.baseline = { phase: 'prompt', a: null, b: null };
             this.baselineCursor = null;
             this.tracedBaseline = null; // un nouvel import repart sans ligne tracée
@@ -2053,16 +2128,16 @@
             const frameW = formatCfg.frameW;
             const frameH = formatCfg.frameH;
 
-            // Échelle finale : dernier choix validé, sinon le défaut
-            let scale = PREVIEW_DEFAULT_SCALE;
+            // Échelle finale par défaut : échelle de la vue au moment de l'appui sur « Utiliser comme fond »
+            let scale = PREVIEW_SCALES.includes(this.importTriggerScale)
+                ? this.importTriggerScale
+                : this.getNearestPreviewScaleFromViewer();
             let orthoService = DEFAULT_ORTHO_SERVICE;
             const orthoSelect = document.getElementById('webview-preview-ortho-select');
             if (orthoSelect && orthoSelect.options.length > 0) {
                 orthoService = orthoSelect.options[0].value;
             }
             try {
-                const saved = parseInt(localStorage.getItem(PREVIEW_SCALE_STORAGE), 10);
-                if (PREVIEW_SCALES.includes(saved)) scale = saved;
                 const savedOrtho = localStorage.getItem(PREVIEW_ORTHO_STORAGE);
                 if (savedOrtho && orthoSelect && Array.from(orthoSelect.options).some(o => o.value === savedOrtho)) {
                     orthoService = savedOrtho;
@@ -2393,29 +2468,36 @@
             this.positionPreviewImages();
         }
 
-        positionPreviewImages() {
+        positionPreviewImages(stageHalfW = null, stageHalfH = null) {
             const pv = this.preview;
             if (!pv || !pv.imgSize) return;
-            const stage = document.getElementById('webview-preview-stage');
-            const cx = stage.clientWidth / 2 + pv.offset.x;
-            const cy = stage.clientHeight / 2 + pv.offset.y;
+            let hw = stageHalfW;
+            let hh = stageHalfH;
+            if (hw === null || hh === null) {
+                const stage = document.getElementById('webview-preview-stage');
+                hw = stage.clientWidth / 2;
+                hh = stage.clientHeight / 2;
+            }
+            const tx = hw + pv.offset.x - pv.imgSize.w / 2;
+            const ty = hh + pv.offset.y - pv.imgSize.h / 2;
+            const wStr = `${pv.imgSize.w}px`;
+            const hStr = `${pv.imgSize.h}px`;
+            const tf = `translate3d(${tx}px, ${ty}px, 0)`;
             for (const id of ['webview-preview-fond', 'webview-preview-picc']) {
                 const el = document.getElementById(id);
-                el.style.left = `${cx - pv.imgSize.w / 2}px`;
-                el.style.top = `${cy - pv.imgSize.h / 2}px`;
-                el.style.width = `${pv.imgSize.w}px`;
-                el.style.height = `${pv.imgSize.h}px`;
+                if (el.style.width !== wStr) el.style.width = wStr;
+                if (el.style.height !== hStr) el.style.height = hStr;
+                el.style.transform = tf;
             }
-            this.positionPreviewLigne();
+            this.positionPreviewLigne(hw, hh);
         }
 
         // Superpose la ligne de base tracée à l'image affichée : l'utilisateur
-        // voit exactement où se trouve la ligne pendant le cadrage (elle était
-        // invisible depuis la v3.10, d'où des cadrages à l'aveugle). Les px
+        // voit exactement où se trouve la ligne pendant le cadrage. Les px
         // canvas (pv.baselinePx, recalculés à chaque rendu) sont convertis en
         // fractions de l'image affichée — la ligne suit glisser, échelle et
-        // redimensionnement.
-        positionPreviewLigne() {
+        // redimensionnement via translate3d sans déclencher de reflow.
+        positionPreviewLigne(stageHalfW = null, stageHalfH = null) {
             const pv = this.preview;
             const ligne = document.getElementById('webview-preview-ligne');
             if (!ligne) return;
@@ -2424,64 +2506,77 @@
                 return;
             }
             const bp = pv.baselinePx;
-            this.applyPreviewLigne(ligne, bp.p1.x / bp.w, bp.p2.x / bp.w, bp.p1.y / bp.h);
-            // Diagnostic (position de la ligne dans la preview)
-            const sig = `${bp.w}x${bp.h}|${bp.p1.x.toFixed(0)},${bp.p1.y.toFixed(0)}|${ligne.style.top}|${ligne.style.left}|${ligne.style.width}`;
-            if (sig !== this._ligneSig) {
-                this._ligneSig = sig;
-                console.log('🌍 [WALONMAP] Ligne preview :', JSON.stringify({
-                    bp: { w: bp.w, h: bp.h, p1: { x: +bp.p1.x.toFixed(1), y: +bp.p1.y.toFixed(1) } },
-                    img: { w: +pv.imgSize.w.toFixed(1), h: +pv.imgSize.h.toFixed(1) },
-                    off: { x: +pv.offset.x.toFixed(0), y: +pv.offset.y.toFixed(0) },
-                    ds: +pv.displayScale.toFixed(4),
-                    style: { top: ligne.style.top, left: ligne.style.left, width: ligne.style.width }
-                }));
-            }
+            this.applyPreviewLigne(ligne, bp.p1.x / bp.w, bp.p2.x / bp.w, bp.p1.y / bp.h, stageHalfW, stageHalfH);
         }
 
         // Applique la position de la ligne (fractions de l'image affichée)
-        applyPreviewLigne(ligne, fx1, fx2, fy) {
+        applyPreviewLigne(ligne, fx1, fx2, fy, stageHalfW = null, stageHalfH = null) {
             const pv = this.preview;
             if (!pv || !pv.imgSize) return;
-            const stage = document.getElementById('webview-preview-stage');
-            const cx = stage.clientWidth / 2 + pv.offset.x;
-            const cy = stage.clientHeight / 2 + pv.offset.y;
-            const left = cx - pv.imgSize.w / 2 + Math.min(fx1, fx2) * pv.imgSize.w;
+            let hw = stageHalfW;
+            let hh = stageHalfH;
+            if (hw === null || hh === null) {
+                const stage = document.getElementById('webview-preview-stage');
+                hw = stage.clientWidth / 2;
+                hh = stage.clientHeight / 2;
+            }
+            const left = hw + pv.offset.x - pv.imgSize.w / 2 + Math.min(fx1, fx2) * pv.imgSize.w;
             const width = Math.abs(fx2 - fx1) * pv.imgSize.w;
-            const top = cy - pv.imgSize.h / 2 + fy * pv.imgSize.h;
+            const top = hh + pv.offset.y - pv.imgSize.h / 2 + fy * pv.imgSize.h;
+            const wStr = `${width}px`;
             ligne.style.display = '';
-            ligne.style.left = `${left}px`;
-            ligne.style.width = `${width}px`;
-            ligne.style.top = `${top}px`;
+            if (ligne.style.width !== wStr) ligne.style.width = wStr;
+            ligne.style.transform = `translate3d(${left}px, ${top}px, 0)`;
         }
 
-        // --- Glisser de l'image (styles seuls : aucun fetch tant que la réserve
-        // de panoramique suffit, comme applyImageOffset pour la visionneuse) ---
+        // --- Glisser de l'image (GPU translate3d + rAF : aucun reflow ni fetch
+        // tant que la réserve de panoramique suffit) ---
 
         startPreviewDrag(e) {
             const pv = this.preview;
-            if (!pv || e.button !== 0) return;
+            if (!pv || (e.pointerType === 'mouse' && e.button !== 0)) return;
+            if (pv.drag) return;
             e.preventDefault();
-            pv.drag = { x: e.clientX, y: e.clientY, ox: pv.offset.x, oy: pv.offset.y };
             const stage = document.getElementById('webview-preview-stage');
+            pv.drag = {
+                pointerId: e.pointerId,
+                x: e.clientX,
+                y: e.clientY,
+                ox: pv.offset.x,
+                oy: pv.offset.y,
+                hw: stage.clientWidth / 2,
+                hh: stage.clientHeight / 2,
+                rafId: null
+            };
             stage.classList.add('dragging');
             try { stage.setPointerCapture(e.pointerId); } catch (err) { /* la stage reste la cible des pointermove */ }
         }
 
         movePreviewDrag(e) {
             const pv = this.preview;
-            if (!pv || !pv.drag) return;
+            if (!pv || !pv.drag || e.pointerId !== pv.drag.pointerId) return;
             if (Math.hypot(e.clientX - pv.drag.x, e.clientY - pv.drag.y) > 3) {
                 pv.userDragged = true;
             }
             pv.offset.x = Math.min(pv.maxOffset.x, Math.max(-pv.maxOffset.x, pv.drag.ox + e.clientX - pv.drag.x));
             pv.offset.y = Math.min(pv.maxOffset.y, Math.max(-pv.maxOffset.y, pv.drag.oy + e.clientY - pv.drag.y));
-            this.positionPreviewImages();
+            if (!pv.drag.rafId) {
+                pv.drag.rafId = requestAnimationFrame(() => {
+                    if (!this.preview || !this.preview.drag) return;
+                    const d = this.preview.drag;
+                    d.rafId = null;
+                    this.positionPreviewImages(d.hw, d.hh);
+                });
+            }
         }
 
         endPreviewDrag(e) {
             const pv = this.preview;
-            if (!pv || !pv.drag) return;
+            if (!pv || !pv.drag || e.pointerId !== pv.drag.pointerId) return;
+            if (pv.drag.rafId) {
+                cancelAnimationFrame(pv.drag.rafId);
+                this.positionPreviewImages(pv.drag.hw, pv.drag.hh);
+            }
             pv.drag = null;
             document.getElementById('webview-preview-stage').classList.remove('dragging');
             // Réserve épuisée (au-delà de 70 % de la marge) : recentrer le rendu
@@ -2908,6 +3003,11 @@
                 this.closePreview();
                 this.hide();
                 this.eventManager.importWalonmapBackground(payload);
+                window.PlanEditor.trackEvent?.('walonmap_import', {
+                    scale: pv.scaleDenominator,
+                    format: pv.printFormat,
+                    ratio: pv.planRatio || DEFAULT_PLAN_RATIO
+                });
             } catch (e) {
                 console.error("🌍 [WALONMAP] Erreur de préparation de l'image:", e);
                 if (this.previewAlive(pv, seq)) {

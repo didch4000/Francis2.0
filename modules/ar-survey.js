@@ -8,6 +8,246 @@
     const WARN_DRIFT_RADIUS_M = 20;  // Avertissement d'éloignement des repères actifs
     const MAX_DRIFT_RADIUS_M = 28;   // Seuil au-delà duquel 2 nouveaux repères d'ancrage sont obligatoires
 
+    // Catalogue des marquages routiers standards en Wallonie (Code de la route belge / SPW)
+    const WALLONIA_MARKINGS = {
+        solid_line:   { label: 'Ligne continue',      widthM: 0.15, yellow: false },
+        dashed_line:  { label: 'Ligne discontinue',   widthM: 0.15, yellow: false },
+        double_solid: { label: 'Double ligne continue', widthM: 0.35, yellow: false },
+        mixed_line:   { label: 'Ligne mixte',         widthM: 0.35, yellow: false },
+        crosswalk:    { label: 'Passage piéton',      widthM: 2.50, yellow: false },
+        stop_line:    { label: 'Ligne STOP',          widthM: 0.40, yellow: false },
+        yield_line:   { label: 'Céder le passage',    widthM: 0.50, yellow: false },
+        cycle_lane:   { label: 'Piste cyclable',      widthM: 1.50, yellow: false },
+        yellow_dashed:{ label: 'Ligne jaune bordure', widthM: 0.15, yellow: true  },
+        hatched_zone: { label: 'Zone d\'évitement',   widthM: 1.20, yellow: false }
+    };
+
+    // -------------------------------------------------------------------------
+    // Vision par ordinateur (Snap-to-line) : Seuillage adaptatif + Transformée de Hough
+    // -------------------------------------------------------------------------
+
+    function detectRoadLineFromRGBA(rgba, width, height, options = {}) {
+        if (!rgba || width < 32 || height < 32) return { detected: false };
+        const expectYellow = Boolean(options.expectYellow);
+        const total = width * height;
+        const lum = new Uint8Array(total);
+        const sat = new Uint8Array(total);
+
+        // 1. Conversion luminance + saturation
+        for (let i = 0, p = 0; i < total; i++, p += 4) {
+            const r = rgba[p];
+            const g = rgba[p + 1];
+            const b = rgba[p + 2];
+            lum[i] = (77 * r + 150 * g + 29 * b) >> 8;
+            const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+            const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+            sat[i] = mx - mn;
+        }
+
+        // 2. Image intégrale (Summed-Area Table) pour seuillage adaptatif insensible aux ombres
+        const satW = width + 1;
+        const integral = new Int32Array(satW * (height + 1));
+        for (let y = 0; y < height; y++) {
+            let rowSum = 0;
+            const rowOff = y * width;
+            const iRow = (y + 1) * satW;
+            const pRow = y * satW;
+            for (let x = 0; x < width; x++) {
+                rowSum += lum[rowOff + x];
+                integral[iRow + x + 1] = integral[pRow + x + 1] + rowSum;
+            }
+        }
+
+        const rad = 12; // fenêtre locale 25×25
+        const mask = new Uint8Array(total);
+        let paintCount = 0;
+        for (let y = 2; y < height - 2; y++) {
+            const y0 = Math.max(0, y - rad);
+            const y1 = Math.min(height - 1, y + rad);
+            const r0 = y0 * satW;
+            const r1 = (y1 + 1) * satW;
+            const rowOff = y * width;
+            for (let x = 2; x < width - 2; x++) {
+                const x0 = Math.max(0, x - rad);
+                const x1 = Math.min(width - 1, x + rad);
+                const area = (x1 - x0 + 1) * (y1 - y0 + 1);
+                const sum = integral[r1 + x1 + 1] - integral[r0 + x1 + 1] - integral[r1 + x0] + integral[r0 + x0];
+                const localMean = sum / area;
+                const idx = rowOff + x;
+                const L = lum[idx];
+                if (expectYellow) {
+                    const p = idx * 4;
+                    const r = rgba[p], g = rgba[p + 1], b = rgba[p + 2];
+                    if (L > localMean + 12 && r > 115 && g > 95 && (r - b) > 35 && (g - b) > 22) {
+                        mask[idx] = 1;
+                        paintCount++;
+                    }
+                } else {
+                    if (L > localMean + 20 && L > 105 && sat[idx] < 78) {
+                        mask[idx] = 1;
+                        paintCount++;
+                    }
+                }
+            }
+        }
+
+        if (paintCount < 24) return { detected: false, paintCount };
+
+        // 3. Extraction des contours du masque peinture + Transformée de Hough pondérée au centre
+        const thetaSteps = 180;
+        const maxRho = Math.ceil(Math.hypot(width, height));
+        const rhoStep = 2;
+        const rhoOffset = Math.ceil(maxRho / rhoStep);
+        const rhoBins = rhoOffset * 2 + 1;
+        const acc = new Float32Array(thetaSteps * rhoBins);
+
+        const cosTable = new Float32Array(thetaSteps);
+        const sinTable = new Float32Array(thetaSteps);
+        for (let t = 0; t < thetaSteps; t++) {
+            const radT = (t * Math.PI) / 180;
+            cosTable[t] = Math.cos(radT);
+            sinTable[t] = Math.sin(radT);
+        }
+
+        const cx = width / 2;
+        const cy = height / 2;
+        const maxCenterDist = Math.hypot(cx, cy) || 1;
+        let edgeCount = 0;
+
+        for (let y = 3; y < height - 3; y++) {
+            const rowOff = y * width;
+            for (let x = 3; x < width - 3; x++) {
+                const idx = rowOff + x;
+                if (!mask[idx]) continue;
+                // Pixel de bord du masque peinture (filtre bruit isolé : au moins 1 voisin peinture)
+                const n4 = mask[idx - 1] + mask[idx + 1] + mask[idx - width] + mask[idx + width];
+                if (n4 === 0 || n4 === 4) continue;
+                edgeCount++;
+
+                const distNorm = Math.hypot(x - cx, y - cy) / maxCenterDist;
+                const weight = 1.6 - 0.8 * distNorm; // Privilégie la peinture proche du réticule
+                const rx = x - cx;
+                const ry = y - cy;
+                for (let t = 0; t < thetaSteps; t++) {
+                    const rho = rx * cosTable[t] + ry * sinTable[t];
+                    const rBin = Math.round(rho / rhoStep) + rhoOffset;
+                    if (rBin >= 0 && rBin < rhoBins) {
+                        acc[t * rhoBins + rBin] += weight;
+                    }
+                }
+            }
+        }
+
+        if (edgeCount < 16) return { detected: false, edgeCount };
+
+        // Recherche du pic principal dans l'espace de Hough
+        let bestScore = 0;
+        let bestT = 0;
+        let bestRBin = rhoOffset;
+        for (let t = 0; t < thetaSteps; t++) {
+            const base = t * rhoBins;
+            for (let r = 0; r < rhoBins; r++) {
+                const sc = acc[base + r];
+                if (sc > bestScore) {
+                    bestScore = sc;
+                    bestT = t;
+                    bestRBin = r;
+                }
+            }
+        }
+
+        const minScore = Math.max(18, Math.min(width, height) * 0.14);
+        if (bestScore < minScore) {
+            return { detected: false, bestScore };
+        }
+
+        const rho = (bestRBin - rhoOffset) * rhoStep;
+        const ct = cosTable[bestT];
+        const st = sinTable[bestT];
+        // Point de la droite le plus proche du centre du réticule (cx, cy)
+        const snapX = cx + rho * ct;
+        const snapY = cy + rho * st;
+        // Vecteur directeur unitaire le long de la droite peinte
+        const dirX = -st;
+        const dirY = ct;
+        const halfSpan = Math.min(width, height) * 0.32;
+
+        return {
+            detected: true,
+            snapX,
+            snapY,
+            p1: { x: snapX - dirX * halfSpan, y: snapY - dirY * halfSpan },
+            p2: { x: snapX + dirX * halfSpan, y: snapY + dirY * halfSpan },
+            angleRad: Math.atan2(dirY, dirX),
+            score: Math.round(bestScore * 10) / 10,
+            confidence: Math.min(1, bestScore / (Math.min(width, height) * 0.55))
+        };
+    }
+
+    function mulMat4(a, b) {
+        const out = new Float32Array(16);
+        for (let c = 0; c < 4; c++) {
+            for (let r = 0; r < 4; r++) {
+                out[c * 4 + r] =
+                    a[0 * 4 + r] * b[c * 4 + 0] +
+                    a[1 * 4 + r] * b[c * 4 + 1] +
+                    a[2 * 4 + r] * b[c * 4 + 2] +
+                    a[3 * 4 + r] * b[c * 4 + 3];
+            }
+        }
+        return out;
+    }
+
+    function invertMat4(m) {
+        const inv = new Float32Array(16);
+        inv[0] = m[5]*m[10]*m[15] - m[5]*m[11]*m[14] - m[9]*m[6]*m[15] + m[9]*m[7]*m[14] + m[13]*m[6]*m[11] - m[13]*m[7]*m[10];
+        inv[4] = -m[4]*m[10]*m[15] + m[4]*m[11]*m[14] + m[8]*m[6]*m[15] - m[8]*m[7]*m[14] - m[12]*m[6]*m[11] + m[12]*m[7]*m[10];
+        inv[8] = m[4]*m[9]*m[15] - m[4]*m[11]*m[13] - m[8]*m[5]*m[15] + m[8]*m[7]*m[13] + m[12]*m[5]*m[11] - m[12]*m[7]*m[9];
+        inv[12] = -m[4]*m[9]*m[14] + m[4]*m[10]*m[13] + m[8]*m[5]*m[14] - m[8]*m[6]*m[13] - m[12]*m[5]*m[10] + m[12]*m[6]*m[9];
+        inv[1] = -m[1]*m[10]*m[15] + m[1]*m[11]*m[14] + m[9]*m[2]*m[15] - m[9]*m[3]*m[14] - m[13]*m[2]*m[11] + m[13]*m[3]*m[10];
+        inv[5] = m[0]*m[10]*m[15] - m[0]*m[11]*m[14] - m[8]*m[2]*m[15] + m[8]*m[3]*m[14] + m[12]*m[2]*m[11] - m[12]*m[3]*m[10];
+        inv[9] = -m[0]*m[9]*m[15] + m[0]*m[11]*m[13] + m[8]*m[1]*m[15] - m[8]*m[3]*m[13] - m[12]*m[1]*m[11] + m[12]*m[3]*m[9];
+        inv[13] = m[0]*m[9]*m[14] - m[0]*m[10]*m[13] - m[8]*m[1]*m[14] + m[8]*m[2]*m[13] + m[12]*m[1]*m[10] - m[12]*m[2]*m[9];
+        inv[2] = m[1]*m[6]*m[15] - m[1]*m[7]*m[14] - m[5]*m[2]*m[15] + m[5]*m[3]*m[14] + m[13]*m[2]*m[7] - m[13]*m[3]*m[6];
+        inv[6] = -m[0]*m[6]*m[15] + m[0]*m[7]*m[14] + m[4]*m[2]*m[15] - m[4]*m[3]*m[14] - m[12]*m[2]*m[7] + m[12]*m[3]*m[6];
+        inv[10] = m[0]*m[5]*m[15] - m[0]*m[7]*m[13] - m[4]*m[1]*m[15] + m[4]*m[3]*m[13] + m[12]*m[1]*m[7] - m[12]*m[3]*m[5];
+        inv[14] = -m[0]*m[5]*m[14] + m[0]*m[6]*m[13] + m[4]*m[1]*m[14] - m[4]*m[2]*m[13] - m[12]*m[1]*m[6] + m[12]*m[2]*m[5];
+        inv[3] = -m[1]*m[6]*m[11] + m[1]*m[7]*m[10] + m[5]*m[2]*m[11] - m[5]*m[3]*m[10] - m[9]*m[2]*m[7] + m[9]*m[3]*m[6];
+        inv[7] = m[0]*m[6]*m[11] - m[0]*m[7]*m[10] - m[4]*m[2]*m[11] + m[4]*m[3]*m[10] + m[8]*m[2]*m[7] - m[8]*m[3]*m[6];
+        inv[11] = -m[0]*m[5]*m[11] + m[0]*m[7]*m[9] + m[4]*m[1]*m[11] - m[4]*m[3]*m[9] - m[8]*m[1]*m[7] + m[8]*m[3]*m[5];
+        inv[15] = m[0]*m[5]*m[10] - m[0]*m[6]*m[9] - m[4]*m[1]*m[10] + m[4]*m[2]*m[9] + m[8]*m[1]*m[6] - m[8]*m[2]*m[5];
+
+        let det = m[0]*inv[0] + m[1]*inv[4] + m[2]*inv[8] + m[3]*inv[12];
+        if (Math.abs(det) < 1e-8) return null;
+        det = 1.0 / det;
+        for (let i = 0; i < 16; i++) inv[i] *= det;
+        return inv;
+    }
+
+    function unprojectNdcToGround(ndcX, ndcY, invVP, groundY) {
+        if (!invVP) return null;
+        const transform = (x, y, z) => {
+            const ox = invVP[0]*x + invVP[4]*y + invVP[8]*z + invVP[12];
+            const oy = invVP[1]*x + invVP[5]*y + invVP[9]*z + invVP[13];
+            const oz = invVP[2]*x + invVP[6]*y + invVP[10]*z + invVP[14];
+            const ow = invVP[3]*x + invVP[7]*y + invVP[11]*z + invVP[15];
+            if (Math.abs(ow) < 1e-6) return null;
+            return { x: ox / ow, y: oy / ow, z: oz / ow };
+        };
+        const nearP = transform(ndcX, ndcY, -1);
+        const farP = transform(ndcX, ndcY, 1);
+        if (!nearP || !farP) return null;
+        const dy = farP.y - nearP.y;
+        if (Math.abs(dy) < 1e-5) return null;
+        const t = (groundY - nearP.y) / dy;
+        if (t <= 0) return null;
+        return {
+            x: nearP.x + (farP.x - nearP.x) * t,
+            y: groundY,
+            z: nearP.z + (farP.z - nearP.z) * t
+        };
+    }
+
     // -------------------------------------------------------------------------
     // Mathématiques 2D / 3D pour la géométrie AR (plan sol XZ -> plan 2D XY)
     // -------------------------------------------------------------------------
@@ -287,7 +527,7 @@
             ]);
         }
 
-        render(proj, view, reticleMatrix, placedAnchors, placedVehicles, currentVehiclePts, liveHitPose = null, placedLandmarks = [], remoteGridBox = null, placedAreas = [], currentArea = null) {
+        render(proj, view, reticleMatrix, placedAnchors, placedVehicles, currentVehiclePts, liveHitPose = null, placedLandmarks = [], remoteGridBox = null, placedAreas = [], currentArea = null, placedMarkings = [], currentMarking = null) {
             const gl = this.gl;
             gl.enable(gl.BLEND);
             gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -640,6 +880,107 @@
                     this._drawVerts(closeSeg, gl.LINES, proj, view, this.identity, [col[0], col[1], col[2], 0.55]);
                 }
             }
+
+            // 9. Marquages routiers Wallonie enregistrés (Snap-to-line)
+            const drawMarking3D = (mk, preview = false) => {
+                if (!mk || !mk.start || !mk.end) return;
+                const a = mk.start;
+                const b = mk.end;
+                const dx = b.x - a.x;
+                const dz = b.z - a.z;
+                const len = Math.hypot(dx, dz);
+                if (len < 0.15) return;
+                const ux = dx / len, uz = dz / len;
+                const nx = -uz, nz = ux;
+                const y = (((a.y || 0) + (b.y || 0)) / 2) + 0.022;
+                const isYellow = mk.type === 'yellow_dashed';
+                const col = isYellow
+                    ? [1.0, 0.85, 0.12, preview ? 0.8 : 1.0]
+                    : (preview ? [0.25, 0.92, 1.0, 0.9] : [0.98, 0.99, 1.0, 0.98]);
+
+                const segs = [];
+                const pushS = (x1, z1, x2, z2) => segs.push(x1, y, z1, x2, y, z2);
+                const pushDashed = (offN, dashLen = 0.8, gapLen = 0.6) => {
+                    for (let d = 0; d < len; d += dashLen + gapLen) {
+                        const d2 = Math.min(len, d + dashLen);
+                        pushS(a.x + ux * d + nx * offN, a.z + uz * d + nz * offN, a.x + ux * d2 + nx * offN, a.z + uz * d2 + nz * offN);
+                    }
+                };
+
+                if (mk.type === 'dashed_line' || mk.type === 'yellow_dashed') {
+                    pushDashed(0, 0.9, 0.7);
+                } else if (mk.type === 'double_solid') {
+                    pushS(a.x + nx * 0.1, a.z + nz * 0.1, b.x + nx * 0.1, b.z + nz * 0.1);
+                    pushS(a.x - nx * 0.1, a.z - nz * 0.1, b.x - nx * 0.1, b.z - nz * 0.1);
+                } else if (mk.type === 'mixed_line') {
+                    pushS(a.x + nx * 0.1, a.z + nz * 0.1, b.x + nx * 0.1, b.z + nz * 0.1);
+                    pushDashed(-0.1, 0.8, 0.6);
+                } else if (mk.type === 'cycle_lane') {
+                    const hw = (mk.widthM || 1.5) / 2;
+                    pushDashed(hw, 0.7, 0.5);
+                    pushDashed(-hw, 0.7, 0.5);
+                } else if (mk.type === 'crosswalk') {
+                    const hw = (mk.widthM || 2.5) / 2;
+                    for (let d = 0.25; d < len; d += 0.85) {
+                        pushS(a.x + ux * d - nx * hw, a.z + uz * d - nz * hw, a.x + ux * d + nx * hw, a.z + uz * d + nz * hw);
+                    }
+                } else if (mk.type === 'yield_line') {
+                    for (let d = 0.25; d < len - 0.1; d += 0.65) {
+                        const mx = a.x + ux * d, mz = a.z + uz * d;
+                        const p1x = mx - ux * 0.2, p1z = mz - uz * 0.2;
+                        const p2x = mx + ux * 0.2, p2z = mz + uz * 0.2;
+                        const tipx = mx + nx * 0.45, tipz = mz + nz * 0.45;
+                        pushS(p1x, p1z, p2x, p2z);
+                        pushS(p1x, p1z, tipx, tipz);
+                        pushS(p2x, p2z, tipx, tipz);
+                    }
+                } else if (mk.type === 'hatched_zone') {
+                    const hw = (mk.widthM || 1.2) / 2;
+                    pushS(a.x + nx * hw, a.z + nz * hw, b.x + nx * hw, b.z + nz * hw);
+                    pushS(a.x - nx * hw, a.z - nz * hw, b.x - nx * hw, b.z - nz * hw);
+                    for (let d = 0; d < len - 0.3; d += 0.65) {
+                        const d2 = Math.min(len, d + 0.55);
+                        pushS(a.x + ux * d - nx * hw, a.z + uz * d - nz * hw, a.x + ux * d2 + nx * hw, a.z + uz * d2 + nz * hw);
+                    }
+                } else {
+                    // solid_line / stop_line
+                    pushS(a.x, a.z, b.x, b.z);
+                    if (mk.type === 'stop_line') {
+                        pushS(a.x + nx * 0.15, a.z + nz * 0.15, b.x + nx * 0.15, b.z + nz * 0.15);
+                        pushS(a.x - nx * 0.15, a.z - nz * 0.15, b.x - nx * 0.15, b.z - nz * 0.15);
+                    }
+                }
+                if (segs.length >= 6) {
+                    this._drawVerts(new Float32Array(segs), gl.LINES, proj, view, this.identity, col);
+                }
+            };
+
+            for (const mk of placedMarkings) {
+                drawMarking3D(mk, false);
+            }
+
+            // 10. Marquage routier en cours de capture (point 1 + axe aimanté Hough + aperçu vers réticule)
+            if (currentMarking && currentMarking.start) {
+                const m1 = this._translationMatrix(currentMarking.start.x, currentMarking.start.y || 0, currentMarking.start.z);
+                this._drawVerts(this.pinVerts, gl.LINES, proj, view, m1, [0.22, 0.96, 0.65, 1.0]);
+                if (currentMarking.snapDir) {
+                    const sd = currentMarking.snapDir;
+                    const y = (currentMarking.start.y || 0) + 0.025;
+                    const guide = new Float32Array([
+                        currentMarking.start.x - sd.ux * 5, y, currentMarking.start.z - sd.uz * 5,
+                        currentMarking.start.x + sd.ux * 10, y, currentMarking.start.z + sd.uz * 10
+                    ]);
+                    this._drawVerts(guide, gl.LINES, proj, view, this.identity, [0.98, 0.85, 0.15, 0.72]);
+                }
+                if (liveHitPose) {
+                    drawMarking3D({
+                        type: currentMarking.type,
+                        widthM: currentMarking.widthM,
+                        start: currentMarking.start,
+                        end: liveHitPose
+                    }, true);
+                }
+            }
         }
     }
 
@@ -659,6 +1000,13 @@
             this.xrSession = null;
             this.xrRefSpace = null;
             this.xrHitTestSource = null;
+            this.xrGLBinding = null;
+            this.cameraAccessAvailable = false;
+            this._pendingMarkingSnap = null;
+            this._camReadFbo = null;
+            this._camReadTex = null;
+            this._camBlitProg = null;
+            this._camBlitBuf = null;
             this.xrLightProbe = null;
             this.ambientLightSensor = null;
             this.nightMode = false;
@@ -800,10 +1148,21 @@
             const btnModeGrid = document.getElementById('ar-hud-mode-grid');
             const btnModeLandmark = document.getElementById('ar-hud-mode-landmark');
             const btnModeArea = document.getElementById('ar-hud-mode-area');
+            const btnModeMarking = document.getElementById('ar-hud-mode-marking');
             if (btnModeVehicle) btnModeVehicle.addEventListener('click', () => this._setARCaptureMode('vehicle'));
             if (btnModeGrid) btnModeGrid.addEventListener('click', () => this._setARCaptureMode('grid'));
             if (btnModeLandmark) btnModeLandmark.addEventListener('click', () => this._setARCaptureMode('landmark'));
             if (btnModeArea) btnModeArea.addEventListener('click', () => this._setARCaptureMode('area'));
+            if (btnModeMarking) btnModeMarking.addEventListener('click', () => this._setARCaptureMode('marking'));
+
+            document.querySelectorAll('.ar-marking-chip').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    const mtype = btn.dataset.mtype || 'solid_line';
+                    if (this.capture) this.capture.currentMarkingType = mtype;
+                    document.querySelectorAll('.ar-marking-chip').forEach(b => b.classList.toggle('active', b === btn));
+                    this._updateARHud();
+                });
+            });
 
             document.querySelectorAll('.ar-area-type-btn').forEach((btn) => {
                 btn.addEventListener('click', () => {
@@ -919,21 +1278,24 @@
             const glCanvas = document.getElementById('ar-xr-canvas');
             if (!overlayEl || !glCanvas) return;
 
-            // Initialiser l'état de capture multi-zones (chaque zone possède ses 2 repères + véhicules + repères uniques + zones au sol)
+            // Initialiser l'état de capture multi-zones (chaque zone possède ses 2 repères + véhicules + repères uniques + zones au sol + marquages)
             this.capture = {
                 zones: [
-                    { id: 1, anchors: [], vehicles: [], landmarks: [], areas: [] }
+                    { id: 1, anchors: [], vehicles: [], landmarks: [], areas: [], markings: [] }
                 ],
-                captureMode: 'vehicle', // 'vehicle' | 'grid' | 'landmark' | 'area'
+                captureMode: 'vehicle', // 'vehicle' | 'grid' | 'landmark' | 'area' | 'marking'
                 gridBox: null,          // gabarit 3D bleu ajustable à distance
                 history: [],            // pile chronologique d'actions pour ↩ Annuler
                 currentVehiclePts: [],  // [rear, front, side]
                 currentAreaPts: [],     // sommets de la zone au sol en cours de tracé
                 currentAreaType: 'debris', // 'debris' | 'hydrocarbure'
+                currentMarkingStart: null, // { x, y, z, snapDir, snapped }
+                currentMarkingType: 'solid_line',
                 nextLetterCode: 65,     // 'A'
                 nextAnchorNumber: 1,    // R1, R2, R3, R4...
                 nextLandmarkNumber: 1,  // P1, P2, ...
                 nextAreaNumber: 1,      // Z1, Z2, ...
+                nextMarkingNumber: 1,   // M1, M2, ...
                 driftBlocked: false,
                 gps: null
             };
@@ -966,7 +1328,7 @@
 
                 const sessionInit = {
                     requiredFeatures: ['hit-test'],
-                    optionalFeatures: ['dom-overlay', 'local-floor', 'light-estimation'],
+                    optionalFeatures: ['dom-overlay', 'local-floor', 'light-estimation', 'camera-access'],
                     domOverlay: { root: overlayEl }
                 };
 
@@ -974,6 +1336,16 @@
                 this.xrSession = session;
                 this.gl = gl;
                 this.renderer = new MinimalARRenderer(gl);
+                this.xrGLBinding = null;
+                this.cameraAccessAvailable = false;
+                this._pendingMarkingSnap = null;
+                if (typeof window.XRWebGLBinding === 'function') {
+                    try {
+                        this.xrGLBinding = new window.XRWebGLBinding(session, gl);
+                    } catch (e) {
+                        this.xrGLBinding = null;
+                    }
+                }
                 this._setNightMode(false);
                 this._hideLowLightBanner();
                 this._nightModeUserTouched = false;
@@ -1007,6 +1379,7 @@
                 this.closeModal();
                 overlayEl.style.display = 'flex';
                 this._updateARHud();
+                window.PlanEditor.trackEvent?.('ar_session_start');
 
                 session.requestAnimationFrame((t, frame) => this._onXRFrame(t, frame));
             } catch (err) {
@@ -1083,8 +1456,19 @@
                 const allAreas = this.capture
                     ? this.capture.zones.reduce((acc, z) => acc.concat(z.areas || []), [])
                     : [];
+                const allMarkings = this.capture
+                    ? this.capture.zones.reduce((acc, z) => acc.concat(z.markings || []), [])
+                    : [];
                 const currentAreaRender = (this.capture && this.capture.currentAreaPts && this.capture.currentAreaPts.length > 0)
                     ? { type: this.capture.currentAreaType || 'debris', points: this.capture.currentAreaPts }
+                    : null;
+                const currentMarkingRender = (this.capture && this.capture.currentMarkingStart)
+                    ? {
+                        type: this.capture.currentMarkingType || 'solid_line',
+                        widthM: (WALLONIA_MARKINGS[this.capture.currentMarkingType] || WALLONIA_MARKINGS.solid_line).widthM,
+                        start: this.capture.currentMarkingStart,
+                        snapDir: this.capture.currentMarkingStart.snapDir || null
+                    }
                     : null;
                 const isGridActive = Boolean(
                     this.capture &&
@@ -1092,11 +1476,25 @@
                     activeZone &&
                     activeZone.anchors.length === 2 &&
                     this.capture.currentVehiclePts.length === 0 &&
-                    (!this.capture.currentAreaPts || this.capture.currentAreaPts.length === 0)
+                    (!this.capture.currentAreaPts || this.capture.currentAreaPts.length === 0) &&
+                    !this.capture.currentMarkingStart
                 );
                 const activeGridBox = isGridActive ? this._computeRemoteGridWorldBox() : null;
                 for (let vi = 0; vi < pose.views.length; vi++) {
                     const view = pose.views[vi];
+                    if (vi === 0 && view.camera && this.xrGLBinding) {
+                        this.cameraAccessAvailable = true;
+                        if (this._pendingMarkingSnap) {
+                            const req = this._pendingMarkingSnap;
+                            this._pendingMarkingSnap = null;
+                            const snapRes = this._runCameraSnapOnView(view, req.hitPose, req.expectYellow);
+                            req.resolve(snapRes);
+                        }
+                    } else if (vi === 0 && this._pendingMarkingSnap) {
+                        const req = this._pendingMarkingSnap;
+                        this._pendingMarkingSnap = null;
+                        req.resolve(null);
+                    }
                     const vp = baseLayer.getViewport(view);
                     gl.viewport(vp.x, vp.y, vp.width, vp.height);
                     this.renderer.render(
@@ -1110,7 +1508,9 @@
                         allLandmarks,
                         activeGridBox,
                         allAreas,
-                        currentAreaRender
+                        currentAreaRender,
+                        allMarkings,
+                        currentMarkingRender
                     );
                     if (vi === 0 && activeGridBox) {
                         this._updateGridOverlayPositions(activeGridBox, view.projectionMatrix, view.transform.inverse.matrix);
@@ -1125,6 +1525,145 @@
             }
         }
 
+        // Capture une ROI 224×224 autour du réticule depuis la caméra WebXR et applique seuillage + Hough (Snap-to-line)
+        _runCameraSnapOnView(view, hitPose, expectYellow = false) {
+            const gl = this.gl;
+            if (!gl || !this.xrGLBinding || !view || !view.camera || !hitPose) return null;
+            try {
+                const camTex = this.xrGLBinding.getCameraImage(view.camera);
+                if (!camTex) return null;
+
+                const roiSize = 224;
+                if (!this._camBlitProg) {
+                    const vs = gl.createShader(gl.VERTEX_SHADER);
+                    gl.shaderSource(vs, `
+                        attribute vec2 aPos;
+                        varying vec2 vUv;
+                        uniform vec4 uUvRect;
+                        void main() {
+                            vec2 n = aPos * 0.5 + 0.5;
+                            vUv = mix(uUvRect.xy, uUvRect.zw, n);
+                            gl_Position = vec4(aPos, 0.0, 1.0);
+                        }
+                    `);
+                    gl.compileShader(vs);
+                    const fs = gl.createShader(gl.FRAGMENT_SHADER);
+                    gl.shaderSource(fs, `
+                        precision mediump float;
+                        varying vec2 vUv;
+                        uniform sampler2D uTex;
+                        void main() { gl_FragColor = texture2D(uTex, vUv); }
+                    `);
+                    gl.compileShader(fs);
+                    const prog = gl.createProgram();
+                    gl.attachShader(prog, vs);
+                    gl.attachShader(prog, fs);
+                    gl.linkProgram(prog);
+                    this._camBlitProg = prog;
+                    this._camBlitBuf = gl.createBuffer();
+                    gl.bindBuffer(gl.ARRAY_BUFFER, this._camBlitBuf);
+                    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+
+                    this._camReadTex = gl.createTexture();
+                    gl.bindTexture(gl.TEXTURE_2D, this._camReadTex);
+                    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, roiSize, roiSize, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+                    this._camReadFbo = gl.createFramebuffer();
+                    gl.bindFramebuffer(gl.FRAMEBUFFER, this._camReadFbo);
+                    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this._camReadTex, 0);
+                }
+
+                // Fenêtre ROI centrée (40 % du centre de l'écran autour du réticule)
+                const roiFrac = 0.42;
+                const uvMin = 0.5 - roiFrac / 2;
+                const uvMax = 0.5 + roiFrac / 2;
+
+                const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+                const prevVp = gl.getParameter(gl.VIEWPORT);
+                gl.bindFramebuffer(gl.FRAMEBUFFER, this._camReadFbo);
+                gl.viewport(0, 0, roiSize, roiSize);
+                gl.useProgram(this._camBlitProg);
+                gl.activeTexture(gl.TEXTURE0);
+                gl.bindTexture(gl.TEXTURE_2D, camTex);
+                gl.uniform1i(gl.getUniformLocation(this._camBlitProg, 'uTex'), 0);
+                gl.uniform4f(gl.getUniformLocation(this._camBlitProg, 'uUvRect'), uvMin, uvMin, uvMax, uvMax);
+                gl.bindBuffer(gl.ARRAY_BUFFER, this._camBlitBuf);
+                const loc = gl.getAttribLocation(this._camBlitProg, 'aPos');
+                gl.enableVertexAttribArray(loc);
+                gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+                const pixels = new Uint8Array(roiSize * roiSize * 4);
+                gl.readPixels(0, 0, roiSize, roiSize, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+
+                // Restaurer le framebuffer WebXR immédiatement
+                gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
+                gl.viewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
+
+                const cvRes = detectRoadLineFromRGBA(pixels, roiSize, roiSize, { expectYellow });
+                if (!cvRes || !cvRes.detected) return null;
+
+                // Rétroprojection des points 2D détectés dans la ROI vers le plan sol 3D y = hitPose.y
+                const vpMat = mulMat4(view.projectionMatrix, view.transform.inverse.matrix);
+                const invVP = invertMat4(vpMat);
+                if (!invVP) return null;
+
+                const roiToNdc = (rx, ry) => ({
+                    nx: (uvMin + (rx / roiSize) * roiFrac) * 2 - 1,
+                    ny: (uvMin + (ry / roiSize) * roiFrac) * 2 - 1
+                });
+                const nSnap = roiToNdc(cvRes.snapX, cvRes.snapY);
+                const nP1 = roiToNdc(cvRes.p1.x, cvRes.p1.y);
+                const nP2 = roiToNdc(cvRes.p2.x, cvRes.p2.y);
+
+                const wSnap = unprojectNdcToGround(nSnap.nx, nSnap.ny, invVP, hitPose.y);
+                const wP1 = unprojectNdcToGround(nP1.nx, nP1.ny, invVP, hitPose.y);
+                const wP2 = unprojectNdcToGround(nP2.nx, nP2.ny, invVP, hitPose.y);
+                if (!wSnap || !wP1 || !wP2) return null;
+                // Garde-fou : ne pas aimanter au-delà de 1,5 m du point visé par l'utilisateur
+                if (distanceXZ(wSnap, hitPose) > 1.5) return null;
+
+                const dx = wP2.x - wP1.x;
+                const dz = wP2.z - wP1.z;
+                const dLen = Math.hypot(dx, dz);
+                if (dLen < 0.05) return null;
+
+                return {
+                    snappedPt: wSnap,
+                    snapDir: { ux: dx / dLen, uz: dz / dLen },
+                    confidence: cvRes.confidence
+                };
+            } catch (e) {
+                console.warn('🛣️ [AR Snap-to-line] Repli manuel:', e);
+                return null;
+            }
+        }
+
+        _requestCameraSnap(hitPose, expectYellow) {
+            if (!this.xrSession || !this.xrGLBinding || !this.cameraAccessAvailable) {
+                return Promise.resolve(null);
+            }
+            return new Promise((resolve) => {
+                let done = false;
+                const finish = (val) => {
+                    if (done) return;
+                    done = true;
+                    resolve(val);
+                };
+                this._pendingMarkingSnap = { hitPose, expectYellow, resolve: finish };
+                setTimeout(() => {
+                    if (!done) {
+                        this._pendingMarkingSnap = null;
+                        finish(null);
+                    }
+                }, 180);
+            });
+        }
+
         _setARCaptureMode(mode) {
             if (!this.capture) return;
             if (this.capture.currentVehiclePts.length > 0) {
@@ -1135,7 +1674,11 @@
                 this._flashARMessage('Fermez ou annulez la zone au sol en cours avant de changer de mode.');
                 return;
             }
-            this.capture.captureMode = (mode === 'landmark' || mode === 'grid' || mode === 'area') ? mode : 'vehicle';
+            if (this.capture.currentMarkingStart) {
+                this._flashARMessage('Terminez ou annulez le marquage routier en cours avant de changer de mode.');
+                return;
+            }
+            this.capture.captureMode = (mode === 'landmark' || mode === 'grid' || mode === 'area' || mode === 'marking') ? mode : 'vehicle';
             if (this.capture.captureMode === 'grid' && !this.capture.gridBox) {
                 this._initOrRecenterGridBox(false);
             }
@@ -1636,6 +2179,11 @@
             return this.capture.zones.reduce((sum, z) => sum + ((z.areas && z.areas.length) || 0), 0);
         }
 
+        _getTotalCapturedMarkings() {
+            if (!this.capture || !this.capture.zones) return 0;
+            return this.capture.zones.reduce((sum, z) => sum + ((z.markings && z.markings.length) || 0), 0);
+        }
+
         _getActiveCaptureZone() {
             if (!this.capture || !this.capture.zones || this.capture.zones.length === 0) return null;
             return this.capture.zones[this.capture.zones.length - 1];
@@ -1668,10 +2216,14 @@
                 this._flashARMessage('Fermez ou annulez la zone au sol en cours avant de changer de zone.');
                 return;
             }
+            if (this.capture.currentMarkingStart) {
+                this._flashARMessage('Terminez ou annulez le marquage en cours avant de changer de zone.');
+                return;
+            }
             const nextZoneId = this.capture.zones.length + 1;
             const rA = this.capture.nextAnchorNumber;
             const rB = rA + 1;
-            this.capture.zones.push({ id: nextZoneId, anchors: [], vehicles: [], landmarks: [], areas: [] });
+            this.capture.zones.push({ id: nextZoneId, anchors: [], vehicles: [], landmarks: [], areas: [], markings: [] });
             this.capture.driftBlocked = false;
             const labelInput = document.getElementById('ar-hud-anchor-input');
             if (labelInput) labelInput.value = '';
@@ -1748,19 +2300,40 @@
                 if (this.capture) this.capture.driftBlocked = blockedByDrift;
                 placeBtn.disabled = blockedByDrift;
                 const isAreaActive = Boolean(this.capture && this.capture.captureMode === 'area' && zone && zone.anchors.length === 2);
+                const isMarkingActive = Boolean(this.capture && this.capture.captureMode === 'marking' && zone && zone.anchors.length === 2);
                 const areaPtCount = (this.capture && this.capture.currentAreaPts) ? this.capture.currentAreaPts.length : 0;
                 if (blockedByDrift) {
                     placeBtn.textContent = `⚠️ Trop loin (> ${MAX_DRIFT_RADIUS_M} m) — Démarrez la Zone ${this.capture.zones.length + 1}`;
                 } else if (isAreaActive) {
                     placeBtn.textContent = `⬠ Poser sommet ${areaPtCount + 1}`;
+                } else if (isMarkingActive) {
+                    placeBtn.textContent = this.capture.currentMarkingStart
+                        ? '🧲 Point 2 (Valider marquage)'
+                        : '🧲 Point 1 (Aimanter peinture)';
                 } else {
                     placeBtn.textContent = '📍 Poser le point';
+                }
+
+                const snapBadge = document.getElementById('ar-marking-snap-badge');
+                if (snapBadge && isMarkingActive) {
+                    if (this.capture.currentMarkingStart && this.capture.currentMarkingStart.snapped) {
+                        snapBadge.className = 'ar-marking-snap-badge locked';
+                        snapBadge.textContent = '🧲 Aimanté sur la peinture ✓';
+                    } else if (this.cameraAccessAvailable) {
+                        snapBadge.className = 'ar-marking-snap-badge';
+                        snapBadge.textContent = '🧲 Snap-to-line caméra prêt';
+                    } else {
+                        snapBadge.className = 'ar-marking-snap-badge';
+                        snapBadge.textContent = '📐 Pointage 2 points au sol';
+                    }
                 }
 
                 if (distEl && this.capture && zone) {
                     let refPt = null;
                     if (zone.anchors.length === 1) {
                         refPt = zone.anchors[0];
+                    } else if (isMarkingActive && this.capture.currentMarkingStart) {
+                        refPt = this.capture.currentMarkingStart;
                     } else if (isAreaActive && areaPtCount >= 1) {
                         refPt = this.capture.currentAreaPts[areaPtCount - 1];
                     } else if (this.capture.currentVehiclePts.length === 1) {
@@ -1799,7 +2372,7 @@
             }
         }
 
-        _captureCurrentHitPoint() {
+        async _captureCurrentHitPoint() {
             if (!this.capture) return;
             const zone = this._getActiveCaptureZone();
             if (!zone) return;
@@ -1883,6 +2456,71 @@
                     poiInput.blur();
                 }
                 this._flashARMessage(`✓ Repère posé : ${finalLabel}`);
+                this._updateARHud();
+                return;
+            }
+
+            // Étape 2-marking : Marquage routier Wallonie avec Snap-to-line (seuillage + Hough)
+            if (this.capture.captureMode === 'marking') {
+                const mType = this.capture.currentMarkingType || 'solid_line';
+                const mDef = WALLONIA_MARKINGS[mType] || WALLONIA_MARKINGS.solid_line;
+                const snapRes = await this._requestCameraSnap(pt, mDef.yellow);
+                const finalPt = (snapRes && snapRes.snappedPt) ? snapRes.snappedPt : pt;
+
+                if (!this.capture.currentMarkingStart) {
+                    this.capture.currentMarkingStart = {
+                        x: finalPt.x,
+                        y: finalPt.y,
+                        z: finalPt.z,
+                        snapDir: snapRes ? snapRes.snapDir : null,
+                        snapped: Boolean(snapRes)
+                    };
+                    if (snapRes) {
+                        this._flashARMessage(`🧲 Point 1 aimanté sur la peinture (${mDef.label}) — visez la fin du marquage`);
+                    } else {
+                        this._flashARMessage(`Point 1 posé (${mDef.label}) — visez le point 2`);
+                    }
+                    this._updateARHud();
+                    return;
+                }
+
+                // Point 2 : projeter sur l'axe aimanté si l'utilisateur suit la ligne détectée (< 18° d'écart)
+                const startPt = this.capture.currentMarkingStart;
+                let endPt = finalPt;
+                if (distanceXZ(startPt, endPt) < 0.30) {
+                    this._flashARMessage('Point 2 trop proche du point 1 (min. 0,30 m).');
+                    return;
+                }
+                if (startPt.snapDir) {
+                    const dx = endPt.x - startPt.x;
+                    const dz = endPt.z - startPt.z;
+                    const len = Math.hypot(dx, dz) || 1;
+                    const projAlong = dx * startPt.snapDir.ux + dz * startPt.snapDir.uz;
+                    const cosAng = Math.abs(projAlong / len);
+                    if (cosAng >= Math.cos((18 * Math.PI) / 180)) {
+                        endPt = {
+                            x: startPt.x + startPt.snapDir.ux * projAlong,
+                            y: endPt.y,
+                            z: startPt.z + startPt.snapDir.uz * projAlong
+                        };
+                    }
+                }
+
+                const mkNum = this.capture.nextMarkingNumber++;
+                if (!Array.isArray(zone.markings)) zone.markings = [];
+                zone.markings.push({
+                    id: `M${mkNum}`,
+                    type: mType,
+                    label: mDef.label,
+                    widthM: mDef.widthM,
+                    snapped: Boolean(startPt.snapped || snapRes),
+                    start: { x: round4(startPt.x), y: round4(startPt.y || 0), z: round4(startPt.z) },
+                    end: { x: round4(endPt.x), y: round4(endPt.y || 0), z: round4(endPt.z) }
+                });
+                this.capture.history.push({ type: 'marking', zoneId: zone.id });
+                this.capture.currentMarkingStart = null;
+                const dLen = distanceXZ(startPt, endPt);
+                this._flashARMessage(`✓ ${mDef.label} enregistré (${formatM(dLen)}${startPt.snapped ? ' • 🧲 aimanté' : ''})`);
                 this._updateARHud();
                 return;
             }
@@ -1982,13 +2620,18 @@
             const zone = this._getActiveCaptureZone();
             if (!zone) return;
 
-            if (this.capture.currentAreaPts && this.capture.currentAreaPts.length > 0) {
+            if (this.capture.currentMarkingStart) {
+                this.capture.currentMarkingStart = null;
+            } else if (this.capture.currentAreaPts && this.capture.currentAreaPts.length > 0) {
                 this.capture.currentAreaPts.pop();
             } else if (this.capture.currentVehiclePts.length > 0) {
                 this.capture.currentVehiclePts.pop();
             } else if (this.capture.history.length > 0 && this.capture.history[this.capture.history.length - 1].zoneId === zone.id) {
                 const lastAction = this.capture.history.pop();
-                if (lastAction.type === 'area' && Array.isArray(zone.areas) && zone.areas.length > 0) {
+                if (lastAction.type === 'marking' && Array.isArray(zone.markings) && zone.markings.length > 0) {
+                    zone.markings.pop();
+                    this.capture.nextMarkingNumber = Math.max(1, this.capture.nextMarkingNumber - 1);
+                } else if (lastAction.type === 'area' && Array.isArray(zone.areas) && zone.areas.length > 0) {
                     zone.areas.pop();
                     this.capture.nextAreaNumber = Math.max(1, this.capture.nextAreaNumber - 1);
                 } else if (lastAction.type === 'landmark' && Array.isArray(zone.landmarks) && zone.landmarks.length > 0) {
@@ -2055,8 +2698,10 @@
             const btnModeGrid = document.getElementById('ar-hud-mode-grid');
             const btnModeLm = document.getElementById('ar-hud-mode-landmark');
             const btnModeArea = document.getElementById('ar-hud-mode-area');
+            const btnModeMarking = document.getElementById('ar-hud-mode-marking');
             const poiBox = document.getElementById('ar-hud-poi-box');
             const areaBox = document.getElementById('ar-hud-area-box');
+            const markingBox = document.getElementById('ar-hud-marking-box');
             const gridOverlay = document.getElementById('ar-grid-overlay');
             const btnGridRecenter = document.getElementById('ar-grid-recenter-btn');
             const btnGridOrient = document.getElementById('ar-grid-orient-btn');
@@ -2065,10 +2710,12 @@
             const aCount = zone.anchors.length;
             const vPts = this.capture.currentVehiclePts;
             const areaPts = this.capture.currentAreaPts || [];
+            const hasMarkingInProgress = Boolean(this.capture.currentMarkingStart);
             const isLandmarkMode = this.capture.captureMode === 'landmark';
             const isGridMode = this.capture.captureMode === 'grid';
             const isAreaMode = this.capture.captureMode === 'area';
-            const showGridUI = (aCount === 2 && vPts.length === 0 && areaPts.length === 0 && isGridMode);
+            const isMarkingMode = this.capture.captureMode === 'marking';
+            const showGridUI = (aCount === 2 && vPts.length === 0 && areaPts.length === 0 && !hasMarkingInProgress && isGridMode);
             const nextLetter = String.fromCharCode(this.capture.nextLetterCode);
             const nextAnchorNum = this.capture.nextAnchorNumber;
 
@@ -2081,17 +2728,21 @@
                     : `Nom du Repère R${nextAnchorNum} (ex. Poteau, Coin façade…)`;
             }
             if (modeSwitch) {
-                modeSwitch.style.display = (aCount === 2 && vPts.length === 0 && areaPts.length === 0) ? 'flex' : 'none';
+                modeSwitch.style.display = (aCount === 2 && vPts.length === 0 && areaPts.length === 0 && !hasMarkingInProgress) ? 'flex' : 'none';
             }
-            if (btnModeVeh) btnModeVeh.classList.toggle('active', !isLandmarkMode && !isGridMode && !isAreaMode);
+            if (btnModeVeh) btnModeVeh.classList.toggle('active', !isLandmarkMode && !isGridMode && !isAreaMode && !isMarkingMode);
             if (btnModeGrid) btnModeGrid.classList.toggle('active', isGridMode);
             if (btnModeLm) btnModeLm.classList.toggle('active', isLandmarkMode);
             if (btnModeArea) btnModeArea.classList.toggle('active', isAreaMode);
+            if (btnModeMarking) btnModeMarking.classList.toggle('active', isMarkingMode);
             if (poiBox) {
                 poiBox.style.display = (aCount === 2 && vPts.length === 0 && isLandmarkMode) ? 'flex' : 'none';
             }
             if (areaBox) {
                 areaBox.style.display = (aCount === 2 && vPts.length === 0 && isAreaMode) ? 'flex' : 'none';
+            }
+            if (markingBox) {
+                markingBox.style.display = (aCount === 2 && vPts.length === 0 && isMarkingMode) ? 'flex' : 'none';
             }
             if (gridOverlay) {
                 gridOverlay.style.display = showGridUI ? 'block' : 'none';
@@ -2118,6 +2769,18 @@
             } else if (isGridMode && vPts.length === 0) {
                 if (stepEl) stepEl.textContent = `Zone ${zone.id} • Véhicule ${nextLetter} — Box 3D`;
                 if (subEl) subEl.textContent = 'Glissez ✥ pour déplacer la box, glissez ou tapez une pastille (↻, L, l, H, P) pour ajuster finement.';
+            } else if (isMarkingMode && vPts.length === 0) {
+                const mDef = WALLONIA_MARKINGS[this.capture.currentMarkingType] || WALLONIA_MARKINGS.solid_line;
+                if (stepEl) {
+                    stepEl.textContent = hasMarkingInProgress
+                        ? `Zone ${zone.id} • ${mDef.label} (2/2 : Fin)`
+                        : `Zone ${zone.id} • ${mDef.label} (1/2 : Début)`;
+                }
+                if (subEl) {
+                    subEl.textContent = hasMarkingInProgress
+                        ? 'Avancez jusqu\'à l\'extrémité du marquage et appuyez sur « Point 2 ».'
+                        : 'Pointez la peinture au sol : la détection (seuillage + Hough) aimante automatiquement le tracé.';
+                }
             } else if (isAreaMode && vPts.length === 0) {
                 const typeTxt = this.capture.currentAreaType === 'hydrocarbure' ? 'Hydrocarbure' : 'Zone de débris';
                 if (stepEl) stepEl.textContent = `Zone ${zone.id} • ${typeTxt} (${areaPts.length} sommet${areaPts.length > 1 ? 's' : ''})`;
@@ -2153,10 +2816,12 @@
             const totalVehicles = this._getTotalCapturedVehicles();
             const totalLandmarks = this._getTotalCapturedLandmarks();
             const totalAreas = this._getTotalCapturedAreas();
+            const totalMarkings = this._getTotalCapturedMarkings();
             const hasValidZone = this.capture.zones.some(z => z.anchors.length === 2 && (
                 z.vehicles.length >= 1 ||
                 (z.landmarks && z.landmarks.length >= 1) ||
-                (z.areas && z.areas.length >= 1)
+                (z.areas && z.areas.length >= 1) ||
+                (z.markings && z.markings.length >= 1)
             ));
             if (btnFinish) {
                 btnFinish.disabled = !hasValidZone;
@@ -2167,7 +2832,8 @@
                     : '';
                 const lmTxt = totalLandmarks > 0 ? ` • Repères : ${totalLandmarks}` : '';
                 const areaTxt = totalAreas > 0 ? ` • Zones sol : ${totalAreas}` : '';
-                summaryEl.textContent = `Zone ${zone.id} • Ancrages : ${aCount}/2${anchorDistTxt} • Véhicules : ${totalVehicles}${lmTxt}${areaTxt}`;
+                const mkTxt = totalMarkings > 0 ? ` • Marquages : ${totalMarkings}` : '';
+                summaryEl.textContent = `Zone ${zone.id} • Ancrages : ${aCount}/2${anchorDistTxt} • Véhicules : ${totalVehicles}${lmTxt}${areaTxt}${mkTxt}`;
             }
         }
 
@@ -2177,7 +2843,8 @@
                     .filter(z => z.anchors.length === 2 && (
                         z.vehicles.length >= 1 ||
                         (z.landmarks && z.landmarks.length >= 1) ||
-                        (z.areas && z.areas.length >= 1)
+                        (z.areas && z.areas.length >= 1) ||
+                        (z.markings && z.markings.length >= 1)
                     ))
                     .map((z, idx) => {
                         const a1 = z.anchors[0];
@@ -2212,7 +2879,19 @@
                                 label: ar.label || (ar.type === 'hydrocarbure' ? 'Hydrocarbure' : 'Zone de débris'),
                                 areaM2: round3(ar.areaM2 || polygonAreaXZ(ar.points || [])),
                                 points: (ar.points || []).map(p => ({ x: round4(p.x), z: round4(p.z) }))
-                            }))
+                            })),
+                            markings: (z.markings || []).map((mk, mIdx) => {
+                                const def = WALLONIA_MARKINGS[mk.type] || WALLONIA_MARKINGS.solid_line;
+                                return {
+                                    id: mk.id || `M${mIdx + 1}`,
+                                    type: WALLONIA_MARKINGS[mk.type] ? mk.type : 'solid_line',
+                                    label: mk.label || def.label,
+                                    widthM: Number(mk.widthM) || def.widthM,
+                                    snapped: Boolean(mk.snapped),
+                                    start: { x: round4(mk.start.x), z: round4(mk.start.z) },
+                                    end: { x: round4(mk.end.x), z: round4(mk.end.z) }
+                                };
+                            })
                         };
                     });
 
@@ -2230,7 +2909,8 @@
                         anchorDistanceM: first.anchorDistanceM,
                         vehicles: validZones.reduce((acc, z) => acc.concat(z.vehicles), []),
                         landmarks: validZones.reduce((acc, z) => acc.concat(z.landmarks || []), []),
-                        areas: validZones.reduce((acc, z) => acc.concat(z.areas || []), [])
+                        areas: validZones.reduce((acc, z) => acc.concat(z.areas || []), []),
+                        markings: validZones.reduce((acc, z) => acc.concat(z.markings || []), [])
                     };
                 }
             }
@@ -2258,6 +2938,13 @@
             this.xrHitTestSource = null;
             this.xrRefSpace = null;
             this.xrSession = null;
+            this.xrGLBinding = null;
+            this.cameraAccessAvailable = false;
+            this._pendingMarkingSnap = null;
+            this._camReadFbo = null;
+            this._camReadTex = null;
+            this._camBlitProg = null;
+            this._camBlitBuf = null;
             this.lastHitPose = null;
             this._setNightMode(false);
             this._hideLowLightBanner();
@@ -2378,20 +3065,41 @@
                         });
                     }
                 }
-                if (vehicles.length === 0 && landmarks.length === 0 && areas.length === 0) return null;
+                const markings = [];
+                if (Array.isArray(zRaw.markings)) {
+                    for (let i = 0; i < zRaw.markings.length; i++) {
+                        const mk = zRaw.markings[i];
+                        if (!mk || !mk.start || !mk.end) continue;
+                        if (!Number.isFinite(Number(mk.start.x)) || !Number.isFinite(Number(mk.start.z)) ||
+                            !Number.isFinite(Number(mk.end.x)) || !Number.isFinite(Number(mk.end.z))) continue;
+                        const mType = WALLONIA_MARKINGS[mk.type] ? mk.type : 'solid_line';
+                        const def = WALLONIA_MARKINGS[mType];
+                        markings.push({
+                            id: mk.id || `M${i + 1}`,
+                            type: mType,
+                            label: String(mk.label || def.label),
+                            widthM: Number(mk.widthM) || def.widthM,
+                            snapped: Boolean(mk.snapped),
+                            start: { x: Number(mk.start.x), z: Number(mk.start.z) },
+                            end: { x: Number(mk.end.x), z: Number(mk.end.z) }
+                        });
+                    }
+                }
+                if (vehicles.length === 0 && landmarks.length === 0 && areas.length === 0 && markings.length === 0) return null;
                 return {
                     id: idx + 1,
                     anchors,
                     anchorDistanceM: round3(distanceXZ(anchors[0], anchors[1])),
                     vehicles,
                     landmarks,
-                    areas
+                    areas,
+                    markings
                 };
             };
 
             const rawZones = Array.isArray(data.zones) && data.zones.length > 0
                 ? data.zones
-                : [{ id: 1, anchors: data.anchors, vehicles: data.vehicles, landmarks: data.landmarks, areas: data.areas }];
+                : [{ id: 1, anchors: data.anchors, vehicles: data.vehicles, landmarks: data.landmarks, areas: data.areas, markings: data.markings }];
 
             const zones = rawZones.map((z, i) => normalizeZone(z, i)).filter(Boolean);
             if (zones.length === 0) return null;
@@ -2408,7 +3116,8 @@
                 anchorDistanceM: first.anchorDistanceM,
                 vehicles: zones.reduce((acc, z) => acc.concat(z.vehicles), []),
                 landmarks: zones.reduce((acc, z) => acc.concat(z.landmarks || []), []),
-                areas: zones.reduce((acc, z) => acc.concat(z.areas || []), [])
+                areas: zones.reduce((acc, z) => acc.concat(z.areas || []), []),
+                markings: zones.reduce((acc, z) => acc.concat(z.markings || []), [])
             };
         }
 
@@ -2469,6 +3178,7 @@
             const totalVeh = zones.reduce((sum, z) => sum + z.vehicles.length, 0);
             const totalLm = zones.reduce((sum, z) => sum + ((z.landmarks && z.landmarks.length) || 0), 0);
             const totalAreas = zones.reduce((sum, z) => sum + ((z.areas && z.areas.length) || 0), 0);
+            const totalMarkings = zones.reduce((sum, z) => sum + ((z.markings && z.markings.length) || 0), 0);
             const dateStr = s.createdAt ? new Date(s.createdAt).toLocaleString('fr-FR') : '';
             const gpsStr = (s.gps && Number.isFinite(s.gps.lat))
                 ? ` • GPS : ${s.gps.lat.toFixed(5)}, ${s.gps.lon.toFixed(5)} (±${s.gps.accuracyM || '?'} m)`
@@ -2476,9 +3186,10 @@
 
             const lmMetaTxt = totalLm > 0 ? ` • ${totalLm} repère(s)` : '';
             const areaMetaTxt = totalAreas > 0 ? ` • ${totalAreas} zone(s) au sol` : '';
+            const mkMetaTxt = totalMarkings > 0 ? ` • ${totalMarkings} marquage(s)` : '';
             const zoneCountTxt = zones.length > 1
-                ? `<strong>${zones.length} zones d'ancrage</strong> • ${totalVeh} véhicule(s)${lmMetaTxt}${areaMetaTxt}`
-                : `Base R1 ↔ R2 : <strong>${formatM(zones[0].anchorDistanceM)}</strong> • ${totalVeh} véhicule(s)${lmMetaTxt}${areaMetaTxt}`;
+                ? `<strong>${zones.length} zones d'ancrage</strong> • ${totalVeh} véhicule(s)${lmMetaTxt}${areaMetaTxt}${mkMetaTxt}`
+                : `Base R1 ↔ R2 : <strong>${formatM(zones[0].anchorDistanceM)}</strong> • ${totalVeh} véhicule(s)${lmMetaTxt}${areaMetaTxt}${mkMetaTxt}`;
             metaEl.innerHTML = `<strong>Relevé prêt</strong> (${dateStr})<br>${zoneCountTxt}${gpsStr}`;
 
             const anchorsListEl = document.getElementById('ar-survey-anchors-list');
@@ -2594,6 +3305,19 @@
                     row.appendChild(sel);
                     row.appendChild(inp);
                     row.appendChild(surf);
+                    targetContainer.appendChild(row);
+                });
+
+                (z.markings || []).forEach((mk) => {
+                    const row = document.createElement('div');
+                    row.className = 'ar-area-summary-row';
+                    if (zones.length > 1) row.style.marginTop = '5px';
+                    const lenM = distanceXZ(mk.start, mk.end);
+                    const def = WALLONIA_MARKINGS[mk.type] || WALLONIA_MARKINGS.solid_line;
+                    row.innerHTML = `
+                        <span class="ar-marking-summary-badge">🛣️ ${escapeHtml(mk.label || def.label)}${mk.snapped ? ' 🧲' : ''}</span>
+                        <span class="ar-area-surface">${formatM(lenM)}</span>
+                    `;
                     targetContainer.appendChild(row);
                 });
 
@@ -2968,6 +3692,21 @@
                         canvas.add(poly, arTxt);
                         added.push(poly, arTxt);
                     }
+                    for (const mk of (zone.markings || [])) {
+                        if (!mk.start || !mk.end) continue;
+                        const p1 = transform.mapPoint(mk.start);
+                        const p2 = transform.mapPoint(mk.end);
+                        const isYellow = mk.type === 'yellow_dashed';
+                        const previewLine = new fabric.Line([p1.x, p1.y, p2.x, p2.y], {
+                            stroke: isYellow ? '#eab308' : '#0284c7',
+                            strokeWidth: mk.type === 'crosswalk' ? 6 : 2.5,
+                            strokeDashArray: (mk.type === 'dashed_line' || mk.type === 'yellow_dashed' || mk.type === 'cycle_lane') ? [6, 4] : null,
+                            selectable: false,
+                            evented: false
+                        });
+                        canvas.add(previewLine);
+                        added.push(previewLine);
+                    }
                 }
             }
 
@@ -3097,7 +3836,14 @@
                 }
             }
 
-            if (placedLandmarks > 0 || placedAreas > 0) {
+            let placedMarkings = 0;
+            for (const mk of (zone.markings || [])) {
+                if (this._addRoadMarkingToPlan(drawingLayer, mk, transform)) {
+                    placedMarkings++;
+                }
+            }
+
+            if (placedLandmarks > 0 || placedAreas > 0 || placedMarkings > 0) {
                 if (placedLandmarks > 0) {
                     const toggleCoords = document.getElementById('toggle-landmark-coords-checkbox');
                     if (toggleCoords) toggleCoords.checked = false;
@@ -3113,7 +3859,13 @@
                 }
             }
 
-            console.log(`✅ [AR] Zone ${this.alignState.zoneIdx + 1} : ${placedCount} véhicule(s), ${placedLandmarks} repère(s) et ${placedAreas} zone(s) au sol placé(s) sur le plan.`);
+            console.log(`✅ [AR] Zone ${this.alignState.zoneIdx + 1} : ${placedCount} véhicule(s), ${placedLandmarks} repère(s), ${placedAreas} zone(s) et ${placedMarkings} marquage(s) placé(s) sur le plan.`);
+            window.PlanEditor.trackEvent?.('ar_survey_applied', {
+                vehicles: placedCount,
+                landmarks: placedLandmarks,
+                areas: placedAreas,
+                markings: placedMarkings
+            });
 
             if (hasNextZone) {
                 this.alignState.zoneIdx += 1;
@@ -3296,6 +4048,119 @@
             return true;
         }
 
+        // Exporte un marquage routier wallon capturé en AR en objet vectoriel Fabric.js propre sur le calque Dessin
+        _addRoadMarkingToPlan(drawingLayer, mk, transform) {
+            if (!drawingLayer || !drawingLayer.fabricCanvas || !mk || !mk.start || !mk.end) return false;
+            const canvas = drawingLayer.fabricCanvas;
+            const p1 = transform.mapPoint(mk.start);
+            const p2 = transform.mapPoint(mk.end);
+            const dx = p2.x - p1.x;
+            const dy = p2.y - p1.y;
+            const lenPx = Math.hypot(dx, dy);
+            if (lenPx < 2) return false;
+
+            const ux = dx / lenPx, uy = dy / lenPx;
+            const nx = -uy, ny = ux;
+            const pxPerM = transform.pxPerM || 20;
+            const strokeColor = mk.type === 'yellow_dashed' ? '#d97706' : '#111111';
+
+            if (mk.type === 'solid_line' || mk.type === 'dashed_line' || mk.type === 'yellow_dashed' || mk.type === 'stop_line') {
+                const isStop = mk.type === 'stop_line';
+                const isDashed = mk.type === 'dashed_line' || mk.type === 'yellow_dashed';
+                const line = new fabric.Line([p1.x, p1.y, p2.x, p2.y], {
+                    stroke: strokeColor,
+                    strokeWidth: isStop ? Math.max(4, 0.40 * pxPerM) : 2.2,
+                    strokeDashArray: isDashed ? [Math.max(6, 0.7 * pxPerM), Math.max(5, 0.6 * pxPerM)] : null,
+                    selectable: true,
+                    evented: true,
+                    isARRoadMarking: true,
+                    arMarkingType: mk.type
+                });
+                canvas.add(line);
+                canvas.renderAll();
+                return true;
+            }
+
+            const elements = [];
+            if (mk.type === 'double_solid' || mk.type === 'mixed_line') {
+                const off = Math.max(2.5, 0.12 * pxPerM);
+                elements.push(new fabric.Line([p1.x + nx * off, p1.y + ny * off, p2.x + nx * off, p2.y + ny * off], {
+                    stroke: strokeColor, strokeWidth: 2
+                }));
+                elements.push(new fabric.Line([p1.x - nx * off, p1.y - ny * off, p2.x - nx * off, p2.y - ny * off], {
+                    stroke: strokeColor,
+                    strokeWidth: 2,
+                    strokeDashArray: mk.type === 'mixed_line' ? [Math.max(6, 0.7 * pxPerM), Math.max(5, 0.6 * pxPerM)] : null
+                }));
+            } else if (mk.type === 'cycle_lane') {
+                const hw = Math.max(8, ((mk.widthM || 1.5) * pxPerM) / 2);
+                const dash = [Math.max(5, 0.6 * pxPerM), Math.max(4, 0.5 * pxPerM)];
+                elements.push(new fabric.Line([p1.x + nx * hw, p1.y + ny * hw, p2.x + nx * hw, p2.y + ny * hw], {
+                    stroke: strokeColor, strokeWidth: 1.8, strokeDashArray: dash
+                }));
+                elements.push(new fabric.Line([p1.x - nx * hw, p1.y - ny * hw, p2.x - nx * hw, p2.y - ny * hw], {
+                    stroke: strokeColor, strokeWidth: 1.8, strokeDashArray: dash
+                }));
+            } else if (mk.type === 'crosswalk') {
+                const hw = Math.max(12, ((mk.widthM || 2.5) * pxPerM) / 2);
+                const barW = Math.max(4, 0.45 * pxPerM);
+                const step = Math.max(8, 0.90 * pxPerM);
+                for (let d = step / 2; d < lenPx; d += step) {
+                    const cx = p1.x + ux * d;
+                    const cy = p1.y + uy * d;
+                    elements.push(new fabric.Line([cx - nx * hw, cy - ny * hw, cx + nx * hw, cy + ny * hw], {
+                        stroke: '#111111',
+                        strokeWidth: barW
+                    }));
+                }
+            } else if (mk.type === 'yield_line') {
+                const base = Math.max(5, 0.40 * pxPerM);
+                const tipH = Math.max(6, 0.50 * pxPerM);
+                const step = Math.max(8, 0.65 * pxPerM);
+                for (let d = step / 2; d < lenPx - base / 2; d += step) {
+                    const mx = p1.x + ux * d;
+                    const my = p1.y + uy * d;
+                    const triPts = [
+                        { x: mx - ux * (base / 2), y: my - uy * (base / 2) },
+                        { x: mx + ux * (base / 2), y: my + uy * (base / 2) },
+                        { x: mx + nx * tipH, y: my + ny * tipH }
+                    ];
+                    elements.push(new fabric.Polygon(triPts, {
+                        fill: '#ffffff',
+                        stroke: '#111111',
+                        strokeWidth: 1.5
+                    }));
+                }
+            } else if (mk.type === 'hatched_zone') {
+                const hw = Math.max(8, ((mk.widthM || 1.2) * pxPerM) / 2);
+                elements.push(new fabric.Line([p1.x + nx * hw, p1.y + ny * hw, p2.x + nx * hw, p2.y + ny * hw], {
+                    stroke: '#111111', strokeWidth: 1.6
+                }));
+                elements.push(new fabric.Line([p1.x - nx * hw, p1.y - ny * hw, p2.x - nx * hw, p2.y - ny * hw], {
+                    stroke: '#111111', strokeWidth: 1.6
+                }));
+                const step = Math.max(6, 0.65 * pxPerM);
+                for (let d = 0; d < lenPx - step * 0.4; d += step) {
+                    const d2 = Math.min(lenPx, d + step * 0.85);
+                    elements.push(new fabric.Line([
+                        p1.x + ux * d - nx * hw, p1.y + uy * d - ny * hw,
+                        p1.x + ux * d2 + nx * hw, p1.y + uy * d2 + ny * hw
+                    ], { stroke: '#111111', strokeWidth: 1.2 }));
+                }
+            }
+
+            if (elements.length === 0) return false;
+            const grp = new fabric.Group(elements, {
+                selectable: true,
+                evented: true,
+                isARRoadMarking: true,
+                arMarkingType: mk.type
+            });
+            canvas.add(grp);
+            canvas.renderAll();
+            return true;
+        }
+
         cancelPlanAlignment() {
             if (this.alignState) {
                 const { canvas, prevCursor, prevSelection, onMouseDown, onMouseMove, onMouseUp } = this.alignState;
@@ -3322,5 +4187,12 @@
         isPointInPolygon2D,
         computeVehicleFromARPoints,
         computeARToPlanTransform
+    };
+    window.PlanEditor.ARRoadSnap = {
+        WALLONIA_MARKINGS,
+        detectRoadLineFromRGBA,
+        mulMat4,
+        invertMat4,
+        unprojectNdcToGround
     };
 })();

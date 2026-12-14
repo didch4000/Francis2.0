@@ -80,11 +80,11 @@
     // pas importé, le parcours reste dans le module Walonmap.
     const RESTRICTED_BTNS = [
         'btn-draw', 'btn-curve', 'btn-circle', 'btn-add-arrow', 'btn-add-text',
-        'btn-add-signs', 'btn-add-car', 'btn-add-landmark', 'btn-crossing',
-        'btn-skid-mark', 'btn-fill', 'btn-eraser', 'btn-measure', 'btn-scale',
-        'btn-manual-calibration', 'btn-baseline', 'btn-export-pdf',
-        'btn-export-png', 'btn-import-drone', 'btn-project-drone-vehicle',
-        'btn-close-webview'
+        'btn-add-signs', 'btn-add-car', 'btn-ar-survey', 'btn-add-landmark',
+        'btn-crossing', 'btn-yield', 'btn-skid-mark', 'btn-fill', 'btn-eraser',
+        'btn-measure', 'btn-scale', 'btn-manual-calibration', 'btn-baseline',
+        'btn-open-streetview', 'btn-export-pdf', 'btn-export-png',
+        'btn-import-drone', 'btn-project-drone-vehicle', 'btn-close-webview'
     ];
 
     // Contrôles interactifs de la visionneuse Walonmap susceptibles d'être
@@ -172,7 +172,7 @@
         },
         {
             id: 'ortho', list: 'baseline', titre: "Choix de l'orthophoto",
-            texte: "Choisissez l'année de l'orthophoto (<strong>Vue du ciel</strong>, classée de la plus récente à la plus ancienne) qui accompagnera votre plan.<br>Si des <strong>arbres ou du feuillage</strong> masquent les marquages routiers sur la vue la plus récente, testez une autre année ou une campagne de printemps et cliquez sur <strong>👁️ Aperçu ortho</strong> pour vérifier la visibilité de la chaussée avant d'importer.",
+            texte: "Choisissez l'année de l'orthophoto (<strong>Vue du ciel</strong>, classée de la plus récente à la plus ancienne) qui accompagnera votre plan.<br><strong>Pourquoi changer d'année ?</strong> Sur la prise de vue la plus récente, des <strong>arbres en feuilles</strong>, des <strong>ombres portées</strong>, un <strong>chantier</strong> ou des <strong>véhicules stationnés</strong> peuvent masquer les marquages routiers. Sélectionnez une campagne plus ancienne (ou de printemps) puis cliquez sur <strong>👁️ Aperçu ortho</strong> pour vérifier en direct la visibilité de la chaussée avant d'importer.",
             target: '#webview-preview-ortho-select', blocking: false, optionnelle: true,
             halo: ['#webview-preview-ortho-select', '#btn-webview-preview-toggle-ortho'],
             webviewAllowed: ['#webview-preview-ortho-select', '#btn-webview-preview-toggle-ortho'],
@@ -214,12 +214,24 @@
             boutons: [{ label: 'Compris', action: 'advance' }]
         },
         {
-            id: 'lb', list: 'croquis', titre: 'Votre plan est prêt !',
-            cibleTexte: "Pour des mesures exactes (véhicules, distances), tracez la ligne de base : 2 clics sur une référence connue du plan. Sinon, passez.",
-            target: '#btn-baseline', blocking: false, optionnelle: true,
+            id: 'streetview', list: 'croquis', titre: 'Google Street View intégré',
+            texte: "Une fois la vue importée depuis Walonmap, ce bouton ouvre un <strong>encart Google Street View</strong> directement dans l'éditeur à l'adresse de l'accident. Très pratique pour vérifier les panneaux de signalisation, les marquages au sol ou les zones masquées par des arbres sans quitter votre plan.",
+            target: '#btn-open-streetview', blocking: false, optionnelle: true, halo: true,
+            boutons: [{ label: 'Compris', action: 'advance' }]
+        },
+        {
+            id: 'ar-terrain', list: 'croquis', titre: 'Relevé terrain en Réalité Augmentée',
+            texte: "Si vous avez relevé des coordonnées de véhicules et / ou de repères sur le terrain à l'aide de la version mobile de ce site, vous pouvez importer le fichier sauvegardé ici.",
+            target: '#btn-ar-survey', blocking: false, optionnelle: true, halo: true,
+            boutons: [{ label: 'Compris', action: 'advance' }]
+        },
+        {
+            id: 'lb', list: 'croquis', titre: 'Tracer la ligne de base',
+            texte: "Aucune ligne de base n'a été importée depuis Walonmap. Cliquez sur l'outil <strong>Ligne de base (LB)</strong> ci-dessus pour la tracer sur votre plan : elle vous permettra ensuite d'ajouter et de positionner précisément les véhicules.",
+            target: '#btn-baseline', blocking: false, optionnelle: true, halo: true,
             boutons: [{ label: 'Plus tard', action: 'advance' }],
             advanceOn: '#btn-baseline',
-            onEntree: 'choisir-texte-lb'
+            onEntree: 'ignorer-si-lb'
         },
         {
             id: 'croquis', list: 'croquis', titre: 'Dessinez le croquis',
@@ -347,7 +359,7 @@
             // étape de la visionneuse ne se conserve que si elle est ouverte)
             let stepId = resumeStepId || 'carte';
             const hasDrawing = this.state.layers.some(l => l.name === this.state.DRAWING_LAYER_NAME);
-            const webviewPhase = ['lieu', 'fond', 'importer', 'baseline', 'echelle', 'format', 'cadrer', 'importer2', 'traitement'];
+            const webviewPhase = ['lieu', 'fond', 'importer', 'baseline', 'echelle', 'format', 'ortho', 'cadrer', 'importer2', 'traitement'];
             const webviewVisible = document.getElementById('webview-container').style.display !== 'none';
             if (this.state.workflowState === 'ready_for_drawing' || hasDrawing) {
                 stepId = 'croquis';
@@ -539,23 +551,15 @@ body.guided #btn-webview-import.fg-step-locked:hover {
 
             // Restriction : grisage des outils hors parcours pendant toute la
             // préparation ainsi que pendant les bulles explicatives des calques (« Compris »)
-            const phase = ['carte', 'lieu', 'fond', 'importer', 'baseline', 'echelle', 'format', 'cadrer', 'traitement', 'calques', 'vue-du-ciel', 'calque-dessin'];
+            const phase = ['carte', 'lieu', 'fond', 'importer', 'baseline', 'echelle', 'format', 'ortho', 'cadrer', 'traitement', 'calques', 'vue-du-ciel', 'calque-dessin', 'streetview', 'ar-terrain'];
             this.applyRestriction(phase.includes(id));
             this.applyStepControlLocks(step);
 
-            // Texte adapté (étape "lb" : selon la présence d'une ligne déjà tracée)
-            let texte = step.texte;
-            if (step.onEntree === 'choisir-texte-lb') {
-                const has = this.editorHasBaseline();
-                texte = has
-                    ? "Votre ligne de base est posée : le point 0 est à son extrémité gauche, les mesures se font vers la droite."
-                    : step.cibleTexte;
-                if (has) {
-                    // rien à faire : passer directement au dessin après toast
-                    this.toast('✔ Plan importé avec sa ligne de base');
-                    this.setStep('croquis');
-                    return;
-                }
+            // Étape « lb » : affichée uniquement si aucune ligne de base n'a été importée
+            const texte = step.texte;
+            if (step.onEntree === 'ignorer-si-lb' && this.editorHasBaseline()) {
+                this.setStep('croquis');
+                return;
             }
 
             if (id === 'traitement' || step.sansBulle) {
