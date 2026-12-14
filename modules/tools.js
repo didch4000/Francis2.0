@@ -3394,10 +3394,51 @@ debugCursor() {
                 car.setCoords();
             }
 
+            // Vérifier que le véhicule reste dans les limites du plan
+            if (explicitPlacement) {
+                const cx = Number(explicitPlacement.centerX);
+                const cy = Number(explicitPlacement.centerY);
+                if (!Number.isFinite(cx) || !Number.isFinite(cy) || cx < 0 || cx > canvas.width || cy < 0 || cy > canvas.height) {
+                    alert("Impossible d'ajouter le véhicule : la position demandée se situe hors des limites du plan.");
+                    return null;
+                }
+            }
+
+            if (useExplicitCoords) {
+                const targetCornerX = zeroPoint.left + (Number(cornerCoords.abscissa) * pixelsPerMeter);
+                const targetCornerY = baseline.top - (Number(cornerCoords.ordinate) * pixelsPerMeter);
+                if (targetCornerX < 0 || targetCornerX > canvas.width || targetCornerY < 0 || targetCornerY > canvas.height) {
+                    alert("Impossible d'ajouter le véhicule : les coordonnées saisies se situent hors des limites du plan.");
+                    return null;
+                }
+            }
+
             console.log('🚗 Ajout du véhicule au canvas...');
             canvas.add(car);
             if (useExplicitCoords) {
                 this.positionVehicleByCorner(car, cornerCoords, baseline, zeroPoint, pixelsPerMeter);
+                car.setCoords();
+                const br = car.getBoundingRect(true, true);
+                if (br.left < -1 || br.top < -1 || (br.left + br.width) > canvas.width + 1 || (br.top + br.height) > canvas.height + 1) {
+                    canvas.remove(car);
+                    canvas.requestRenderAll();
+                    alert("Impossible d'ajouter le véhicule : il dépasse les limites du plan à ces coordonnées.");
+                    return null;
+                }
+            } else if (!explicitPlacement) {
+                // Placement automatique : s'assurer que le véhicule reste entièrement dans le plan
+                car.setCoords();
+                const br = car.getBoundingRect(true, true);
+                let shiftX = 0;
+                let shiftY = 0;
+                if (br.left < 4) shiftX = 4 - br.left;
+                else if (br.left + br.width > canvas.width - 4) shiftX = (canvas.width - 4) - (br.left + br.width);
+                if (br.top < 4) shiftY = 4 - br.top;
+                else if (br.top + br.height > canvas.height - 4) shiftY = (canvas.height - 4) - (br.top + br.height);
+                if (shiftX !== 0 || shiftY !== 0) {
+                    car.set({ left: car.left + shiftX, top: car.top + shiftY });
+                    car.setCoords();
+                }
             }
             if (explicitPlacement && targetLayer && this.state.activeLayerId !== targetLayer.id) {
                 this.layerManager.setActiveLayer(targetLayer.id);

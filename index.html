@@ -8,7 +8,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
     <!-- Ajout de la bibliothèque jsPDF -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=20261214-3">
+    <link rel="stylesheet" href="style.css?v=20261214-4">
     <!-- Statistiques anonymes sans cookies (Umami Cloud — production didch4000.github.io uniquement) -->
     <script defer src="https://cloud.umami.is/script.js" data-website-id="d752cee3-1964-4d2b-a9f8-65ff2edcdc20" data-domains="didch4000.github.io"></script>
 </head>
@@ -1133,9 +1133,6 @@
             <div class="ar-hud-header-row">
                 <span id="ar-hud-tracking" class="ar-hud-pill searching">Initialisation AR…</span>
                 <div class="ar-hud-header-actions">
-                    <button type="button" id="ar-hud-night-btn" class="ar-hud-mini-btn night" title="Activer / désactiver le mode contraste nuit">🌙</button>
-                    <button type="button" id="ar-grid-recenter-btn" class="ar-hud-mini-btn recenter" style="display: none;" title="Replacer la box devant la caméra">🎯 Devant moi</button>
-                    <button type="button" id="ar-grid-orient-btn" class="ar-hud-mini-btn orient" style="display: none;" title="Basculer l'orientation Paysage / Portrait">📱↻</button>
                     <button type="button" id="ar-hud-exit-btn" class="ar-hud-close">✕ Quitter</button>
                 </div>
             </div>
@@ -1233,6 +1230,11 @@
         <div id="ar-hud-toast" class="ar-hud-toast" style="display: none;"></div>
 
         <div class="ar-hud-bottom">
+            <div class="ar-hud-quick-row">
+                <button type="button" id="ar-grid-recenter-btn" class="ar-hud-mini-btn recenter" style="display: none;" title="Recentrer la box 3D au milieu de l'écran">🎯 Recentrer</button>
+                <button type="button" id="ar-grid-orient-btn" class="ar-hud-mini-btn orient" style="display: none;" title="Basculer l'orientation Paysage / Portrait">📱↻ Paysage</button>
+                <button type="button" id="ar-hud-night-btn" class="ar-hud-mini-btn night" title="Activer / désactiver le mode contraste nuit">🌙 Nuit</button>
+            </div>
             <div class="ar-hud-btn-row">
                 <button type="button" id="ar-hud-undo-btn" class="ar-hud-btn secondary">↩ Annuler</button>
                 <button type="button" id="ar-hud-autowidth-btn" class="ar-hud-btn secondary" style="display: none;">Largeur 1,80 m</button>
@@ -1341,19 +1343,19 @@
     <script src="modules/state.js?v=20261213-1"></script>
     <script src="modules/layers.js?v=20261211-1"></script>
     <script src="modules/shape-selection.js?v=20261130-2"></script>
-    <script src="modules/canvas.js?v=20261211-2"></script>
-    <script src="modules/tools.js?v=20261213-2"></script>
+    <script src="modules/canvas.js?v=20261214-2"></script>
+    <script src="modules/tools.js?v=20261214-2"></script>
     <script src="modules/project.js?v=20261213-1"></script>
     <script src="modules/ui.js?v=20261212-8"></script>
     <script src="modules/export.js?v=20261213-6"></script>
     <script src="modules/walonmap.js?v=20261214-3"></script>
-    <script src="modules/events.js?v=20261213-2"></script>
+    <script src="modules/events.js?v=20261214-2"></script>
 	<script src="modules/projections.js?v=20261213-3"></script>
     <script src="modules/layer-transform.js?v=20260916-3"></script>
     <!-- 2bis. Mode guidé (primo-utilisateurs) -->
-    <script src="modules/guide.js?v=20261214-4"></script>
+    <script src="modules/guide.js?v=20261214-6"></script>
     <!-- 2bis-ar. Relevé véhicules en Réalité Augmentée (WebXR Android, expérimental) -->
-    <script src="modules/ar-survey.js?v=20261214-1"></script>
+    <script src="modules/ar-survey.js?v=20261214-4"></script>
     <!-- 3. Enfin l'initialisation -->
     <script src="app.js?v=20261210-1"></script>
 </body>

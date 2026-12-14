@@ -1428,10 +1428,16 @@
             // Rendu WebGL du réticule et des points posés
             const pose = frame.getViewerPose(this.xrRefSpace);
             if (pose) {
-                const m = pose.transform.matrix;
-                const fLen = Math.hypot(-m[8], -m[10]) || 1;
-                const fwdX = -m[8] / fLen;
-                const fwdZ = -m[10] / fLen;
+                const m = (pose.views && pose.views[0] && pose.views[0].transform)
+                    ? pose.views[0].transform.matrix
+                    : pose.transform.matrix;
+                const rLen = Math.hypot(-m[8], -m[9], -m[10]) || 1;
+                const rayX = -m[8] / rLen;
+                const rayY = -m[9] / rLen;
+                const rayZ = -m[10] / rLen;
+                const fLen = Math.hypot(rayX, rayZ) || 1;
+                const fwdX = rayX / fLen;
+                const fwdZ = rayZ / fLen;
                 // Vecteur droite strictement orthogonal dans le plan horizontal XZ (fiable en portrait ET en paysage)
                 const rightX = -fwdZ;
                 const rightZ = fwdX;
@@ -1439,6 +1445,9 @@
                     x: m[12],
                     y: m[13],
                     z: m[14],
+                    rayX,
+                    rayY,
+                    rayZ,
                     fwdX,
                     fwdZ,
                     rightX,
@@ -2108,24 +2117,50 @@
         _initOrRecenterGridBox(resetOffsets = true) {
             if (!this.capture) return;
             const zone = this._getActiveCaptureZone();
-            const vp = this.lastViewerPose || { x: 0, y: 1.5, z: 0, fwdX: 0, fwdZ: -1, rightX: 1, rightZ: 0 };
+            const vp = this.lastViewerPose || {
+                x: 0, y: 1.5, z: 0,
+                rayX: 0, rayY: -0.15, rayZ: -0.988,
+                fwdX: 0, fwdZ: -1, rightX: 1, rightZ: 0
+            };
             const roadY = (zone && zone.anchors && zone.anchors.length > 0)
                 ? zone.anchors[0].y
                 : (vp.y - 1.45);
 
             const prev = this.capture.gridBox;
-            let distM = prev ? prev.distM : 8.0;
-            let elevM = resetOffsets ? 0 : (prev ? prev.elevM : 0);
-            let latM = resetOffsets ? 0 : (prev ? prev.latM : 0);
+            const lengthM = prev ? prev.lengthM : 4.50;
+            const widthM = prev ? prev.widthM : 1.80;
+            const heightM = prev ? prev.heightM : 1.45;
             const rotDeg = prev ? prev.rotDeg : 0;
 
-            // Si le réticule touche un point au sol devant l'utilisateur, utiliser sa distance initiale
+            let distM = prev ? prev.distM : 8.0;
+            let elevM = 0;
+            let latM = 0;
+
             if (!prev && this.lastHitPose) {
+                // Première ouverture : si le réticule touche un point au sol devant l'utilisateur
                 const dHit = distanceXZ(vp, this.lastHitPose);
                 if (dHit >= 2.0 && dHit <= 30.0) {
                     distM = Math.round(dHit * 10) / 10;
-                    elevM = Math.max(-10, Math.min(5, Math.round((this.lastHitPose.y - roadY) * 10) / 10));
+                    elevM = Math.max(-12, Math.min(8, Math.round((this.lastHitPose.y - roadY) * 10) / 10));
                 }
+            } else if (resetOffsets) {
+                // Bouton « Recentrer » : replacer le centre visuel de la box 3D exactement
+                // au milieu de l'écran le long du rayon optique 3D de la caméra (portrait & paysage)
+                const rayDist = Math.max(2.0, Math.min(35.0, distM));
+                const rX = Number.isFinite(vp.rayX) ? vp.rayX : vp.fwdX;
+                const rY = Number.isFinite(vp.rayY) ? vp.rayY : 0;
+                const rZ = Number.isFinite(vp.rayZ) ? vp.rayZ : vp.fwdZ;
+                const horizNorm = Math.hypot(rX, rZ);
+                if (horizNorm > 0.15) {
+                    distM = Math.max(2.0, Math.min(35.0, Math.round((rayDist * horizNorm) * 10) / 10));
+                }
+                const targetMidY = vp.y + rY * rayDist;
+                const targetBaseY = targetMidY - heightM / 2;
+                elevM = Math.max(-12, Math.min(8, Math.round((targetBaseY - roadY) * 100) / 100));
+                latM = 0;
+            } else if (prev) {
+                elevM = prev.elevM;
+                latM = prev.latM;
             }
 
             // Dimensions standard d'une berline par défaut : 4,50 m × 1,80 m × 1,45 m
@@ -2141,13 +2176,16 @@
                 elevM,
                 latM,
                 rotDeg,
-                lengthM: prev ? prev.lengthM : 4.50,
-                widthM: prev ? prev.widthM : 1.80,
-                heightM: prev ? prev.heightM : 1.45
+                lengthM,
+                widthM,
+                heightM
             };
 
             this._selectGridParam(this.gridActiveParam || 'distM');
             this._syncGridFineBarUI(true);
+            if (resetOffsets && prev) {
+                this._flashARMessage('🎯 Box 3D recentrée au milieu de l\'écran', 1400);
+            }
         }
 
         _computeRemoteGridWorldBox() {
@@ -2615,55 +2653,74 @@
             this._flashARMessage(`✓ Véhicule ${letter} enregistré en Zone ${zone.id} (${formatM(geom.lengthM)} × ${formatM(geom.widthM)})`);
         }
 
+        _removeLastHistoryOfType(zoneId, type) {
+            if (!this.capture || !Array.isArray(this.capture.history)) return;
+            for (let i = this.capture.history.length - 1; i >= 0; i--) {
+                if (this.capture.history[i].zoneId === zoneId && this.capture.history[i].type === type) {
+                    this.capture.history.splice(i, 1);
+                    return;
+                }
+            }
+        }
+
         _undoLastARPoint() {
             if (!this.capture) return;
             const zone = this._getActiveCaptureZone();
             if (!zone) return;
 
-            if (this.capture.currentMarkingStart) {
-                this.capture.currentMarkingStart = null;
-            } else if (this.capture.currentAreaPts && this.capture.currentAreaPts.length > 0) {
-                this.capture.currentAreaPts.pop();
-            } else if (this.capture.currentVehiclePts.length > 0) {
-                this.capture.currentVehiclePts.pop();
-            } else if (this.capture.history.length > 0 && this.capture.history[this.capture.history.length - 1].zoneId === zone.id) {
-                const lastAction = this.capture.history.pop();
-                if (lastAction.type === 'marking' && Array.isArray(zone.markings) && zone.markings.length > 0) {
+            // Phase ancrages (< 2 repères posés)
+            if (zone.anchors.length < 2) {
+                if (zone.anchors.length === 1) {
+                    const removed = zone.anchors.pop();
+                    this.capture.nextAnchorNumber = Math.max(1, this.capture.nextAnchorNumber - 1);
+                    const labelInput = document.getElementById('ar-hud-anchor-input');
+                    if (labelInput && removed && removed.label && !/^Repère \d+$/.test(removed.label)) {
+                        labelInput.value = removed.label;
+                    }
+                } else if (this.capture.zones.length > 1) {
+                    this.capture.zones.pop();
+                }
+                this._updateARHud();
+                return;
+            }
+
+            // Phase relevé (2 ancrages verrouillés) : annuler UNIQUEMENT dans l'outil actif
+            const mode = this.capture.captureMode || 'vehicle';
+            if (mode === 'marking') {
+                if (this.capture.currentMarkingStart) {
+                    this.capture.currentMarkingStart = null;
+                } else if (Array.isArray(zone.markings) && zone.markings.length > 0) {
                     zone.markings.pop();
                     this.capture.nextMarkingNumber = Math.max(1, this.capture.nextMarkingNumber - 1);
-                } else if (lastAction.type === 'area' && Array.isArray(zone.areas) && zone.areas.length > 0) {
+                    this._removeLastHistoryOfType(zone.id, 'marking');
+                }
+            } else if (mode === 'area') {
+                if (this.capture.currentAreaPts && this.capture.currentAreaPts.length > 0) {
+                    this.capture.currentAreaPts.pop();
+                } else if (Array.isArray(zone.areas) && zone.areas.length > 0) {
                     zone.areas.pop();
                     this.capture.nextAreaNumber = Math.max(1, this.capture.nextAreaNumber - 1);
-                } else if (lastAction.type === 'landmark' && Array.isArray(zone.landmarks) && zone.landmarks.length > 0) {
+                    this._removeLastHistoryOfType(zone.id, 'area');
+                }
+            } else if (mode === 'landmark') {
+                if (Array.isArray(zone.landmarks) && zone.landmarks.length > 0) {
                     const removed = zone.landmarks.pop();
                     this.capture.nextLandmarkNumber = Math.max(1, this.capture.nextLandmarkNumber - 1);
+                    this._removeLastHistoryOfType(zone.id, 'landmark');
                     const poiInput = document.getElementById('ar-hud-poi-input');
                     if (poiInput && removed && removed.label && !/^Point \d+$/.test(removed.label)) {
                         poiInput.value = removed.label;
                     }
-                } else if (lastAction.type === 'vehicle' && zone.vehicles.length > 0) {
+                }
+            } else {
+                // Modes véhicule ('vehicle' 3 pts ou 'grid' Box 3D)
+                if (this.capture.currentVehiclePts.length > 0) {
+                    this.capture.currentVehiclePts.pop();
+                } else if (zone.vehicles.length > 0) {
                     zone.vehicles.pop();
                     this.capture.nextLetterCode = Math.max(65, this.capture.nextLetterCode - 1);
+                    this._removeLastHistoryOfType(zone.id, 'vehicle');
                 }
-            } else if (zone.vehicles.length > 0) {
-                zone.vehicles.pop();
-                this.capture.nextLetterCode = Math.max(65, this.capture.nextLetterCode - 1);
-            } else if (Array.isArray(zone.areas) && zone.areas.length > 0) {
-                zone.areas.pop();
-                this.capture.nextAreaNumber = Math.max(1, this.capture.nextAreaNumber - 1);
-            } else if (Array.isArray(zone.landmarks) && zone.landmarks.length > 0) {
-                zone.landmarks.pop();
-                this.capture.nextLandmarkNumber = Math.max(1, this.capture.nextLandmarkNumber - 1);
-            } else if (zone.anchors.length > 0) {
-                const removed = zone.anchors.pop();
-                this.capture.nextAnchorNumber = Math.max(1, this.capture.nextAnchorNumber - 1);
-                const labelInput = document.getElementById('ar-hud-anchor-input');
-                if (labelInput && removed && removed.label && !/^Repère \d+$/.test(removed.label)) {
-                    labelInput.value = removed.label;
-                }
-            } else if (this.capture.zones.length > 1) {
-                // Revenir à la zone précédente si la nouvelle zone est encore vide
-                this.capture.zones.pop();
             }
             this._updateARHud();
         }
@@ -2690,6 +2747,7 @@
             const btnAutoW = document.getElementById('ar-hud-autowidth-btn');
             const btnCloseArea = document.getElementById('ar-hud-closearea-btn');
             const btnNewZone = document.getElementById('ar-hud-newzone-btn');
+            const btnUndo = document.getElementById('ar-hud-undo-btn');
             const btnFinish = document.getElementById('ar-hud-finish-btn');
             const anchorBox = document.getElementById('ar-hud-anchor-name-box');
             const anchorInput = document.getElementById('ar-hud-anchor-input');
@@ -2823,6 +2881,21 @@
                 (z.areas && z.areas.length >= 1) ||
                 (z.markings && z.markings.length >= 1)
             ));
+            if (btnUndo) {
+                let canUndo = false;
+                if (aCount < 2) {
+                    canUndo = aCount === 1 || (aCount === 0 && this.capture.zones.length > 1);
+                } else if (isMarkingMode) {
+                    canUndo = hasMarkingInProgress || (Array.isArray(zone.markings) && zone.markings.length > 0);
+                } else if (isAreaMode) {
+                    canUndo = areaPts.length > 0 || (Array.isArray(zone.areas) && zone.areas.length > 0);
+                } else if (isLandmarkMode) {
+                    canUndo = Array.isArray(zone.landmarks) && zone.landmarks.length > 0;
+                } else {
+                    canUndo = vPts.length > 0 || (Array.isArray(zone.vehicles) && zone.vehicles.length > 0);
+                }
+                btnUndo.disabled = !canUndo;
+            }
             if (btnFinish) {
                 btnFinish.disabled = !hasValidZone;
             }

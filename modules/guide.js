@@ -267,6 +267,7 @@
             this.state = state;
             this.mode = 'free';            // 'free' | 'guided'
             this.stepId = null;
+            this.lastStepId = null;
             this.toolsDone = {};           // { draw: true, ... }
             this.exportHintShown = false;
             this.ui = {};                  // éléments DOM injectés
@@ -354,22 +355,40 @@
             this.injectGuidedUI();
             this.bindGuidedListeners();
             this.applyRestriction(true);
-            // Reprise : selon l'état réel de l'app (un rechargement vide
-            // ramène au début ; un plan déjà importé saute au dessin ; une
-            // étape de la visionneuse ne se conserve que si elle est ouverte)
-            let stepId = resumeStepId || 'carte';
+            // Reprise : conserve la dernière étape affichée (resumeStepId ou lastStepId)
+            // tant qu'elle reste cohérente avec l'état courant de l'application
+            let stepId = resumeStepId || this.lastStepId || 'carte';
             const hasDrawing = this.state.layers.some(l => l.name === this.state.DRAWING_LAYER_NAME);
-            const webviewPhase = ['lieu', 'fond', 'importer', 'baseline', 'echelle', 'format', 'ortho', 'cadrer', 'importer2', 'traitement'];
-            const webviewVisible = document.getElementById('webview-container').style.display !== 'none';
+            const webviewPhase = ['lieu', 'fond', 'importer', 'baseline'];
+            const previewPhase = ['echelle', 'format', 'ortho', 'cadrer', 'importer2', 'traitement'];
+            const editorPhase = ['calques', 'vue-du-ciel', 'calque-dessin', 'streetview', 'ar-terrain', 'lb', 'croquis', 'sauvegarde', 'export'];
+            const webviewEl = document.getElementById('webview-container');
+            const previewEl = document.getElementById('webview-preview');
+            const webviewVisible = !!(webviewEl && webviewEl.style.display !== 'none');
+            const previewVisible = !!(webviewVisible && previewEl && previewEl.style.display !== 'none');
+
             if (this.state.workflowState === 'ready_for_drawing' || hasDrawing) {
-                stepId = 'croquis';
-            } else if (stepId !== 'carte' && (webviewPhase.includes(stepId) ? !webviewVisible : true)) {
+                if (!editorPhase.includes(stepId)) {
+                    stepId = 'croquis';
+                }
+            } else if (previewPhase.includes(stepId)) {
+                if (!previewVisible) {
+                    stepId = webviewVisible ? 'importer' : 'carte';
+                }
+            } else if (webviewPhase.includes(stepId)) {
+                if (!webviewVisible) {
+                    stepId = 'carte';
+                }
+            } else if (stepId !== 'carte') {
                 stepId = 'carte';
             }
             this.setStep(stepId);
         }
 
         stopGuided(toFree) {
+            if (this.stepId) {
+                this.lastStepId = this.stepId;
+            }
             this.mode = 'free';
             document.body.classList.remove('guided');
             this.applyRestriction(false);
@@ -389,7 +408,7 @@
         persist() {
             try {
                 localStorage.setItem(STORAGE_KEY, JSON.stringify({
-                    mode: this.mode, stepId: this.stepId, toolsDone: this.toolsDone
+                    mode: this.mode, stepId: this.stepId, lastStepId: this.lastStepId, toolsDone: this.toolsDone
                 }));
             } catch (e) { /* stockage indisponible */ }
         }
@@ -482,25 +501,43 @@ body.guided #btn-webview-import.fg-step-locked:hover {
             const menu = document.createElement('div');
             menu.id = 'fg-help-menu';
             menu.innerHTML = `
-                <button type="button" id="fg-menu-replay">🎓 Revoir le parcours guidé</button>
+                <button type="button" id="fg-menu-resume">🎓 Reprendre le mode guidé</button>
+                <button type="button" id="fg-menu-replay">🔄 Recommencer le guide du début</button>
                 <button type="button" id="fg-menu-free">✏️ Passer en mode libre</button>`;
             document.body.appendChild(help);
             document.body.appendChild(menu);
             help.addEventListener('click', (e) => {
                 e.stopPropagation();
                 menu.style.display = menu.style.display === 'flex' ? 'none' : 'flex';
-                menu.querySelector('#fg-menu-free').style.display =
-                    this.mode === 'guided' ? '' : 'none';
+                const btnResume = menu.querySelector('#fg-menu-resume');
+                const btnFree = menu.querySelector('#fg-menu-free');
+                if (this.mode === 'guided') {
+                    btnResume.style.display = 'none';
+                    btnFree.style.display = '';
+                } else {
+                    btnFree.style.display = 'none';
+                    btnResume.style.display = '';
+                    btnResume.textContent = this.lastStepId
+                        ? '🎓 Reprendre le mode guidé'
+                        : '🎓 Activer le mode guidé';
+                }
             });
             document.addEventListener('click', (e) => {
                 if (!e.target.closest('#fg-help-menu, #fg-help-btn')) menu.style.display = 'none';
+            });
+            menu.querySelector('#fg-menu-resume').addEventListener('click', () => {
+                menu.style.display = 'none';
+                const targetStep = this.lastStepId || 'carte';
+                this.startGuided(targetStep);
+                this.toast(this.lastStepId ? 'Mode guidé repris 🎓' : 'Mode guidé activé 🎓');
             });
             menu.querySelector('#fg-menu-replay').addEventListener('click', () => {
                 menu.style.display = 'none';
                 this.toolsDone = {};
                 this.exportHintShown = false;
+                this.lastStepId = null;
                 this.startGuided('carte');
-                this.toast('Parcours guidé relancé 🎓');
+                this.toast('Parcours guidé relancé depuis le début 🎓');
             });
             menu.querySelector('#fg-menu-free').addEventListener('click', () => {
                 menu.style.display = 'none';
@@ -538,6 +575,7 @@ body.guided #btn-webview-import.fg-step-locked:hover {
             const step = STEPS.find(s => s.id === id);
             if (!step) return;
             this.stepId = id;
+            this.lastStepId = id;
             this.persist();
             this.clearHalo();
 
@@ -756,8 +794,10 @@ body.guided #btn-webview-import.fg-step-locked:hover {
             document.addEventListener('workflow-state-changed', (e) => {
                 const step = this.currentStep();
                 if (this.mode !== 'guided' || !step) return;
-                if (step.id === 'traitement' && e.detail.state === 'ready_for_drawing') {
-                    setTimeout(() => { if (this.stepId === 'traitement') this.next(); }, 600);
+                if (e.detail.state === 'ready_for_drawing' &&
+                    ['baseline', 'echelle', 'format', 'ortho', 'cadrer', 'traitement'].includes(step.id)) {
+                    const prevId = step.id;
+                    setTimeout(() => { if (this.stepId === prevId) this.setStep('calques'); }, 600);
                 }
             });
         }
@@ -873,13 +913,11 @@ body.guided #btn-webview-import.fg-step-locked:hover {
             }, true);
         }
 
-        // Grisage des outils pendant la préparation du fond
-        applyRestriction(on) {
-            document.body.classList.toggle('guided-restrict', !!on);
-            RESTRICTED_BTNS.forEach(id => {
-                const el = document.getElementById(id);
-                if (el) el.classList.toggle('fg-restreint', !!on);
-            });
+        // Aucun grisage supplémentaire en mode guidé : les boutons et outils
+        // suivent exactement le même état actif/grisé qu'en mode libre
+        applyRestriction() {
+            document.body.classList.remove('guided-restrict');
+            document.querySelectorAll('.fg-restreint').forEach(el => el.classList.remove('fg-restreint'));
         }
 
         _getStepLockMessage(step) {
@@ -889,8 +927,9 @@ body.guided #btn-webview-import.fg-step-locked:hover {
                 : "Terminez d'abord l'étape en cours dans le guide";
         }
 
-        // Grise et bloque les boutons/contrôles Walonmap qui ne correspondent pas à l'étape en cours
-        applyStepControlLocks(step) {
+        // Aucun verrouillage/grisage spécifique au guide sur les contrôles Walonmap :
+        // seules les mises en évidence (halo + bulle) guident l'utilisateur
+        applyStepControlLocks() {
             document.querySelectorAll('.fg-step-locked').forEach(el => {
                 el.classList.remove('fg-step-locked');
                 el.removeAttribute('aria-disabled');
@@ -899,29 +938,6 @@ body.guided #btn-webview-import.fg-step-locked:hover {
                     else el.removeAttribute('title');
                     delete el.dataset.fgStepOrigTitle;
                 }
-            });
-
-            if (this.mode !== 'guided' || !step || !Array.isArray(step.webviewAllowed)) {
-                return;
-            }
-
-            const hint = this._getStepLockMessage(step);
-            const allowedSelectors = step.webviewAllowed;
-
-            WEBVIEW_CONTROLS.forEach(sel => {
-                document.querySelectorAll(sel).forEach(el => {
-                    const isAllowed = allowedSelectors.some(allowedSel => {
-                        try { return !!(el.matches && el.matches(allowedSel)); } catch (e) { return false; }
-                    });
-                    if (!isAllowed) {
-                        el.classList.add('fg-step-locked');
-                        el.setAttribute('aria-disabled', 'true');
-                        if (el.dataset && el.dataset.fgStepOrigTitle === undefined) {
-                            el.dataset.fgStepOrigTitle = el.getAttribute('title') || '';
-                        }
-                        el.setAttribute('title', hint);
-                    }
-                });
             });
         }
 

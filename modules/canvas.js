@@ -893,12 +893,25 @@
             }
         }
 
+      isPointInsideCanvas(canvas, pt) {
+    return !!(canvas && pt && pt.x >= 0 && pt.x <= canvas.width && pt.y >= 0 && pt.y <= canvas.height);
+}
+
+      clampPointToCanvas(canvas, pt) {
+    if (!canvas || !pt) return pt;
+    return {
+        x: Math.max(0, Math.min(canvas.width, pt.x)),
+        y: Math.max(0, Math.min(canvas.height, pt.y))
+    };
+}
+
       handleMouseDown(canvas, o, saveCurrentState) {
     const pointer = this.getCorrectedPointer(canvas, o.e);
     
     console.log(`🖱️ [DEBUG] Mouse down - Mode: ${this.state.currentMode}, Target:`, o.target?.type || 'none');
     
     if (this.state.currentMode === 'add-text') {
+        if (!this.isPointInsideCanvas(canvas, pointer)) return;
         console.log('DEBUG: Appel de createTextZone');
         this.createTextZone(canvas, pointer, saveCurrentState);
         o.e.stopPropagation(); // Empêcher autres gestionnaires d'événements
@@ -906,6 +919,7 @@
     }
 
     if (this.state.currentMode === 'fill') {
+        if (!this.isPointInsideCanvas(canvas, pointer)) return;
         document.dispatchEvent(new CustomEvent('handle-fill', { detail: { pointer, target: o.target } }));
         return;
     }
@@ -953,12 +967,16 @@
     } else {
         this._scaleStartClient = null;
     }
+    if (this.state.currentMode !== 'scale' && !this.isPointInsideCanvas(targetCanvas, targetPointer)) {
+        return;
+    }
     this.startDrawing(targetCanvas, targetPointer);
 }
 
 
         handleMouseMove(canvas, o) {
-            const pointer = this.getCorrectedPointer(canvas, o.e);
+            const rawPtr = this.getCorrectedPointer(canvas, o.e);
+            const pointer = this.state.currentMode === 'scale' ? rawPtr : this.clampPointToCanvas(canvas, rawPtr);
             this.updateGuideShape(pointer);
             canvas.renderAll();
         }
@@ -966,7 +984,8 @@
         handleMouseUp(canvas, o, saveCurrentState) {
             this.state.isDrawing = false;
             this.state.drawingCanvas = null; // Nettoyer la référence au canvas de dessin
-            const endPoint = this.getCorrectedPointer(canvas, o.e);
+            const rawEnd = this.getCorrectedPointer(canvas, o.e);
+            const endPoint = this.state.currentMode === 'scale' ? rawEnd : this.clampPointToCanvas(canvas, rawEnd);
             
             if (this.state.guideShape) canvas.remove(this.state.guideShape);
             if (this.state.guideMeasureText) canvas.remove(this.state.guideMeasureText);
@@ -1933,6 +1952,26 @@ setupSelectionEvents(canvas) {
                         left: newZeroLeft,
                         top: obj.top
                     });
+                }
+            }
+
+            // Empêcher de déplacer un objet (véhicule, panneau, texte, flèche, etc.) hors des limites du plan
+            if (!obj.isControlPoint && !obj.isProjectionElement && !obj.isZeroPoint && canvas && canvas.width > 0 && canvas.height > 0) {
+                obj.setCoords();
+                const br = obj.getBoundingRect(true, true);
+                let dx = 0;
+                let dy = 0;
+                if (br.width <= canvas.width) {
+                    if (br.left < 0) dx = -br.left;
+                    else if (br.left + br.width > canvas.width) dx = canvas.width - (br.left + br.width);
+                }
+                if (br.height <= canvas.height) {
+                    if (br.top < 0) dy = -br.top;
+                    else if (br.top + br.height > canvas.height) dy = canvas.height - (br.top + br.height);
+                }
+                if (dx !== 0 || dy !== 0) {
+                    obj.set({ left: obj.left + dx, top: obj.top + dy });
+                    obj.setCoords();
                 }
             }
             

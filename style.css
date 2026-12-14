@@ -3068,7 +3068,7 @@ body.fullscreen-active .layers-panel.hidden {
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    padding: 14px 14px calc(18px + env(safe-area-inset-bottom, 0px)) 14px;
+    padding: calc(34px + env(safe-area-inset-top, 0px)) 14px calc(18px + env(safe-area-inset-bottom, 0px)) 14px;
     pointer-events: none;
     font-family: system-ui, -apple-system, sans-serif;
 }
@@ -3168,7 +3168,22 @@ body.fullscreen-active .layers-panel.hidden {
 .ar-hud-bottom {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
+}
+
+.ar-hud-quick-row {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.ar-hud-quick-row .ar-hud-mini-btn {
+    min-height: 36px;
+    padding: 7px 13px;
+    font-size: 13px;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
 }
 
 .ar-hud-btn-row {

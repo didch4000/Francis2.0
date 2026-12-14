@@ -3654,13 +3654,14 @@ handleLoadingStateChange(isLoading) {
                     };
                 }
 
+                let addedCar = null;
                 try {
-                    this.toolsManager.addCarToCanvas(widthM, lengthM, letter, color, thickness, dashed, cornerCoords);
+                    addedCar = this.toolsManager.addCarToCanvas(widthM, lengthM, letter, color, thickness, dashed, cornerCoords);
                 } catch (error) {
                     console.error('❌ Erreur lors de l\'ajout du véhicule:', error);
                 } finally {
                     handleSubmit._isExecuting = false;
-                    cleanup();
+                    if (addedCar) cleanup();
                 }
             };
 
@@ -3763,8 +3764,9 @@ handleLoadingStateChange(isLoading) {
                     return;
                 }
 
-                this.addLandmark(abscissa, ordinate, landmarkName);
-                cleanup();
+                if (this.addLandmark(abscissa, ordinate, landmarkName) !== false) {
+                    cleanup();
+                }
             };
 
             // Gestionnaires via onclick pour éviter les doublons
@@ -4122,6 +4124,11 @@ handleLoadingStateChange(isLoading) {
             const pixelsPerMeter = this.state.scaleInfo.ratio * 100;
             const landmarkX = zeroPoint.left + (abscissa * pixelsPerMeter);
             const landmarkY = baseline.top - (ordinate * pixelsPerMeter);
+
+            if (landmarkX < 0 || landmarkX > canvas.width || landmarkY < 0 || landmarkY > canvas.height) {
+                alert("Impossible d'ajouter le point de repère : ces coordonnées se situent hors des limites du plan.");
+                return false;
+            }
             
             const colorPicker = document.getElementById('color-picker');
             const toggleLandmarksCheckbox = document.getElementById('toggle-landmarks-checkbox');
@@ -4187,6 +4194,7 @@ handleLoadingStateChange(isLoading) {
             
             // Basculer sur l'outil sélection après ajout du repère
             this.toolsManager.setMode('select');
+            return true;
         }
 
         updateAllProjections(eventDetail = null) {
