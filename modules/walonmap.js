@@ -134,7 +134,13 @@
 
     // Superpositions transparentes affichables par-dessus le fond
     const OVERLAYS = {
-        picc: { label: 'PICC', url: `${ARCGIS}/TOPOGRAPHIE/PICC_VDIFF/MapServer/export` }
+        picc: { label: 'PICC', url: `${ARCGIS}/TOPOGRAPHIE/PICC_VDIFF/MapServer/export` },
+        bornes: {
+            label: 'Bornes km',
+            url: `${ARCGIS}/MOBILITE/RES_ROUTIER_REGIONAL/MapServer/export`,
+            layers: 'show:0,1,2',
+            maxScale: 260
+        }
     };
 
     // Services rendus NATIVEMENT en Lambert 2008 (EPSG:3812) : on les demande
@@ -624,6 +630,12 @@
                 this.updatePiccMenuDisabled();
                 this.render();
             });
+            const bornesCb = document.getElementById('webview-layer-bornes');
+            if (bornesCb) {
+                bornesCb.addEventListener('change', (e) => {
+                    this.toggleOverlay('bornes', e.target.checked);
+                });
+            }
             document.getElementById('btn-webview-picc-menu').addEventListener('click', () => {
                 const menu = document.getElementById('webview-picc-menu');
                 menu.style.display = menu.style.display === 'none' ? 'flex' : 'none';
@@ -1108,11 +1120,13 @@
             const params = new URLSearchParams({
                 bbox: `${xmin},${ymin},${xmax},${ymax}`,
                 bboxSR: '31370',
+                imageSR: '31370',
                 size: `${outW},${outH}`,
                 format: layerDef.format || 'png32',
                 f: 'image'
             });
             if (!layerDef.opaque) params.set('transparent', 'true');
+            if (layerDef.layers) params.set('layers', layerDef.layers);
             return `${layerDef.url}?${params.toString()}`;
         }
 
@@ -2295,10 +2309,10 @@
                     ymax: pv.center.y + (pv.frameH * mPerPx) / 2
                 }
             };
-            // Réserve de panoramique : l'image couvre 2x le cadre (comme la
-            // fullBbox de la visionneuse)
-            const inflW = pv.frameW * (1 + 2 * PREVIEW_INFLATE);
-            const inflH = pv.frameH * (1 + 2 * PREVIEW_INFLATE);
+            // Réserve de panoramique : l'image couvre TOUJOURS 2x la largeur ET 2x la hauteur
+            // du cadre quelle que soit la rotation (y compris ligne de base verticale à 90°)
+            const inflW = Math.max(2, Math.round(pv.frameW * (1 + 2 * PREVIEW_INFLATE)));
+            const inflH = Math.max(2, Math.round(pv.frameH * (1 + 2 * PREVIEW_INFLATE)));
             const inflatedRect = {
                 widthPx: inflW,
                 heightPx: inflH,
@@ -2309,7 +2323,7 @@
                     ymax: pv.center.y + (inflH * mPerPx) / 2
                 }
             };
-            const source = this.fillSourceRect(inflatedRect, pv.rotation, true);
+            const source = this.fillSourceRect(inflatedRect, pv.rotation, false);
             // Taille servie plafonnée à 4096 px comme les rendus de la
             // visionneuse (aperçu seul : l'import refait un rendu exact).
             // Plafonnement PROPORTIONNEL (même facteur largeur/hauteur) :
@@ -2331,9 +2345,10 @@
                 }
                 : basemap;
             const wantPicc = this.piccLeaves && this.piccLeaves.size > 0;
+            const wantBornes = this.activeOverlays.has('bornes');
 
             try {
-                const [fondUrl, piccUrl] = await Promise.all([
+                const [fondUrl, piccUrl, bornesUrl] = await Promise.all([
                     activePreviewBase.def.wmts
                         ? this.renderIgnLayer(source.bbox, source.fetchedW, source.fetchedH)
                         : this.fetchExportImage(activePreviewBase, source.bbox, source.fetchedW, source.fetchedH),
@@ -2344,35 +2359,41 @@
                                 console.warn('🌍 [WALONMAP] PICC indisponible pour la preview:', e);
                                 return null;
                             })
+                        : Promise.resolve(null),
+                    wantBornes
+                        ? this.fetchExportImage({ id: 'ovl:bornes', def: OVERLAYS.bornes },
+                            source.bbox, source.fetchedW, source.fetchedH)
+                            .catch(e => {
+                                console.warn('🌍 [WALONMAP] Bornes km indisponibles pour la preview:', e);
+                                return null;
+                            })
                         : Promise.resolve(null)
                 ]);
                 if (!this.previewAlive(pv, seq)) return;
 
-                // Canvas d'affichage tourné (dimensions = AABB du rect gonflé) ;
-                // le cadre correspond à sa zone centrale. Placement nominal de
-                // l'image source (ses dimensions servies peuvent être brides).
-                const drawRotated = async (url) => {
-                    const { canvas, ctx } = this.rotatedExportCanvas(inflatedRect, pv.rotation);
+                // Canvas d'affichage tourné aux dimensions exactes inflW × inflH :
+                // couvre toujours 100 % de la largeur et de la hauteur du cadre + réserve
+                // de panoramique, même pour une ligne de base verticale (rotation ≈ 90°).
+                const drawRotated = async (url, extraOverlayUrl = null) => {
+                    const { canvas, ctx } = this.frameRotatedCanvas(inflatedRect, pv.rotation);
                     ctx.drawImage(await this.loadImg(url), source.offsetX, source.offsetY, source.width, source.height);
+                    if (extraOverlayUrl) {
+                        ctx.drawImage(await this.loadImg(extraOverlayUrl), source.offsetX, source.offsetY, source.width, source.height);
+                    }
                     return canvas;
                 };
-                const fondCanvas = await drawRotated(fondUrl);
+                const fondCanvas = await drawRotated(fondUrl, bornesUrl);
                 if (!this.previewAlive(pv, seq)) return;
                 const piccCanvas = piccUrl ? await drawRotated(piccUrl) : null;
                 if (!this.previewAlive(pv, seq)) return;
 
-                // Ligne de base tracée : coordonnées px DANS le canvas
-                // d'affichage tourné (AABB du rect gonflé), conservées pour les
-                // harnais de test — SANS affichage : depuis la v3.10 la preview
-                // montre le fond seul (la ligne n'apparaît qu'une fois
-                // importée, dessinée par l'éditeur sur le calque dessin).
+                // Ligne de base tracée : coordonnées px DANS le canvas d'affichage (inflW × inflH)
                 pv.baselinePx = null;
                 if (this.tracedBaseline) {
-                    const geo = this.rotationGeometry(inflatedRect, pv.rotation);
                     pv.baselinePx = {
-                        w: geo.outW, h: geo.outH,
-                        p1: this.worldToCanvasPx(this.tracedBaseline.a, inflatedRect, pv.rotation, mPerPx, geo.outW, geo.outH),
-                        p2: this.worldToCanvasPx(this.tracedBaseline.b, inflatedRect, pv.rotation, mPerPx, geo.outW, geo.outH)
+                        w: inflW, h: inflH,
+                        p1: this.worldToCanvasPx(this.tracedBaseline.a, inflatedRect, pv.rotation, mPerPx, inflW, inflH),
+                        p2: this.worldToCanvasPx(this.tracedBaseline.b, inflatedRect, pv.rotation, mPerPx, inflW, inflH)
                     };
                 }
 
@@ -2594,14 +2615,11 @@
             const pv = this.preview;
             const { frameRect, mPerPx } = pv.display;
             const cos = Math.cos(pv.rotation), sin = Math.sin(pv.rotation);
-            const inflW = pv.frameW * (1 + 2 * PREVIEW_INFLATE);
-            const inflH = pv.frameH * (1 + 2 * PREVIEW_INFLATE);
-            // Canvas d'affichage (AABB du rect gonflé tourné, cf. rotatedExportCanvas)
-            // — dimensions ARRONDIES comme rotationGeometry les calcule : le
-            // canvas réel affiché a ces dimensions entières, le centre du cadre
-            // doit s'y rapporter au pixel près
-            const canvasW = Math.round(inflW * Math.abs(cos) + inflH * Math.abs(sin));
-            const canvasH = Math.round(inflW * Math.abs(sin) + inflH * Math.abs(cos));
+            const inflW = Math.max(2, Math.round(pv.frameW * (1 + 2 * PREVIEW_INFLATE)));
+            const inflH = Math.max(2, Math.round(pv.frameH * (1 + 2 * PREVIEW_INFLATE)));
+            // Canvas d'affichage aux dimensions exactes inflW × inflH (cf. frameRotatedCanvas)
+            const canvasW = inflW;
+            const canvasH = inflH;
             // Centre du cadre en px canvas : centre du canvas décalé du glisser
             const du = canvasW / 2 - pv.offset.x / pv.displayScale;
             const dv = canvasH / 2 - pv.offset.y / pv.displayScale;
@@ -2928,15 +2946,66 @@
                 source.fetchedW = Math.max(2, Math.floor(source.widthPx * capF));
                 source.fetchedH = Math.max(2, Math.floor(source.heightPx * capF));
 
-                const basemap = this.getActiveLayers().find(l => l.isBasemap);
-                const fondUrl = basemap.def.wmts
-                    ? await this.renderIgnLayer(source.bbox, source.fetchedW, source.fetchedH)
-                    : await this.fetchExportImage(basemap, source.bbox, source.fetchedW, source.fetchedH);
+                const orthoSelectEl = document.getElementById('webview-preview-ortho-select');
+                const chosenOrthoService = (orthoSelectEl && orthoSelectEl.value)
+                    || pv.orthoService
+                    || DEFAULT_ORTHO_SERVICE;
+                pv.orthoService = chosenOrthoService;
+                const chosenOrthoLayer = {
+                    id: 'base:ortho-chosen',
+                    def: {
+                        url: `${ARCGIS}/${chosenOrthoService}/MapServer/export`,
+                        opaque: true,
+                        format: 'jpg'
+                    }
+                };
+
+                const rawBasemap = this.getActiveLayers().find(l => l.isBasemap);
+                const basemap = (this.activeBasemap === 'ortho') ? chosenOrthoLayer : rawBasemap;
+
+                // Lancer en parallèle le fond, l'orthophoto choisie (Vue du ciel), le PICC et les bornes
+                const wantPicc = this.piccLeaves && this.piccLeaves.size > 0;
+                const wantBornes = this.activeOverlays.has('bornes');
+                const wantSeparateOrtho = this.activeBasemap !== 'ortho';
+
+                const [fondUrl, orthoUrl, piccUrl, bornesUrl] = await Promise.all([
+                    basemap.def.wmts
+                        ? this.renderIgnLayer(source.bbox, source.fetchedW, source.fetchedH)
+                        : this.fetchExportImage(basemap, source.bbox, source.fetchedW, source.fetchedH),
+                    wantSeparateOrtho
+                        ? this.fetchExportImage(chosenOrthoLayer, source.bbox, source.fetchedW, source.fetchedH)
+                            .catch(e => {
+                                console.warn('🌍 [WALONMAP] Orthophoto choisie non chargée:', e);
+                                return null;
+                            })
+                        : Promise.resolve(null),
+                    wantPicc
+                        ? this.fetchReprojectedLb08({ id: 'ovl:picc', def: OVERLAYS.picc }, source.bbox, source.fetchedW, source.fetchedH)
+                            .catch(e => {
+                                console.warn('🌍 [WALONMAP] Calque PICC non chargé:', e);
+                                return null;
+                            })
+                        : Promise.resolve(null),
+                    wantBornes
+                        ? this.fetchExportImage({ id: 'ovl:bornes', def: OVERLAYS.bornes }, source.bbox, source.fetchedW, source.fetchedH)
+                            .catch(e => {
+                                console.warn('🌍 [WALONMAP] Bornes km non chargées pour l\'import:', e);
+                                return null;
+                            })
+                        : Promise.resolve(null)
+                ]);
                 if (!this.previewAlive(pv, seq)) return;
+
                 const fondImg = await this.loadImg(fondUrl);
                 if (!this.previewAlive(pv, seq)) return;
                 const fond = this.frameRotatedCanvas(frameRect, rotation);
                 fond.ctx.drawImage(fondImg, source.offsetX, source.offsetY, source.width, source.height);
+
+                if (bornesUrl) {
+                    const bornesImg = await this.loadImg(bornesUrl);
+                    if (!this.previewAlive(pv, seq)) return;
+                    fond.ctx.drawImage(bornesImg, source.offsetX, source.offsetY, source.width, source.height);
+                }
 
                 // bbox = rect droit du cadre : sa largeur monde divisée par la
                 // largeur px de l'image redonne exactement l'échelle choisie —
@@ -2948,11 +3017,21 @@
                     bbox: frameRect.bbox,
                     rotationRad: rotation || 0,
                     basemap: this.activeBasemap,
-                    orthoService: pv.orthoService || DEFAULT_ORTHO_SERVICE,
+                    orthoService: chosenOrthoService,
                     finalScaleDenominator: pv.scaleDenominator,
                     printFormat: getPrintFormatConfig(pv.printFormat, pv.planRatio || DEFAULT_PLAN_RATIO),
                     skipWorkflow: true
                 };
+
+                // Calque « Vue du ciel » : EXACTEMENT la même géométrie/rotation/dimensions
+                // (frameW × frameH) que le fond et le PICC, déjà pré-rendu dans la preview
+                if (orthoUrl) {
+                    const orthoImg = await this.loadImg(orthoUrl);
+                    if (!this.previewAlive(pv, seq)) return;
+                    const orthoCanvasObj = this.frameRotatedCanvas(frameRect, rotation);
+                    orthoCanvasObj.ctx.drawImage(orthoImg, source.offsetX, source.offsetY, source.width, source.height);
+                    payload.orthoDataUrl = orthoCanvasObj.canvas.toDataURL('image/jpeg', 0.92);
+                }
 
                 // Ligne de base tracée dans la visionneuse : coordonnées px
                 // DANS l'image exportée, pour reproduction côté éditeur
@@ -2965,39 +3044,12 @@
 
                 // Calque PICC sur fond transparent (thèmes sélectionnés ;
                 // sélection vide -> pas de calque), tourné comme le fond.
-                // Échec (réseau) -> calque simplement omis.
-                if (this.piccLeaves && this.piccLeaves.size > 0) {
-                    try {
-                        const piccUrl = await this.fetchReprojectedLb08(
-                            { id: 'ovl:picc', def: OVERLAYS.picc }, source.bbox, source.fetchedW, source.fetchedH);
-                        if (!this.previewAlive(pv, seq)) return;
-                        const piccImg = await this.loadImg(piccUrl);
-                        if (!this.previewAlive(pv, seq)) return;
-                        const picc = this.frameRotatedCanvas(frameRect, rotation);
-                        picc.ctx.drawImage(piccImg, source.offsetX, source.offsetY, source.width, source.height);
-                        payload.piccDataUrl = picc.canvas.toDataURL('image/png');
-                    } catch (e) {
-                        console.warn('🌍 [WALONMAP] Calque PICC non chargé:', e);
-                    }
-                }
-
-                if (rotation) {
-                    // L'orthophoto est demandée par l'éditeur sur la bbox source
-                    // (droite, élargie par la rotation) puis reçoit la même
-                    // transformation (orthoTransform) : les calques restent
-                    // superposables, sans partie transparente. Sans rotation :
-                    // pas de transformation, l'ortho est fetchée directement sur
-                    // la bbox du cadre aux dimensions px du cadre.
-                    payload.orthoSource = {
-                        bbox: source.bbox,
-                        widthPx: source.fetchedW,
-                        heightPx: source.fetchedH
-                    };
-                    payload.orthoTransform = (img) => {
-                        const t = this.frameRotatedCanvas(frameRect, rotation);
-                        t.ctx.drawImage(img, source.offsetX, source.offsetY, source.width, source.height);
-                        return t.canvas.toDataURL('image/png');
-                    };
+                if (piccUrl) {
+                    const piccImg = await this.loadImg(piccUrl);
+                    if (!this.previewAlive(pv, seq)) return;
+                    const picc = this.frameRotatedCanvas(frameRect, rotation);
+                    picc.ctx.drawImage(piccImg, source.offsetX, source.offsetY, source.width, source.height);
+                    payload.piccDataUrl = picc.canvas.toDataURL('image/png');
                 }
 
                 this.closePreview();

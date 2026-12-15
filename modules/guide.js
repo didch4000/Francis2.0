@@ -236,7 +236,8 @@
         {
             id: 'croquis', list: 'croquis', titre: 'Dessinez le croquis',
             texte: "Utilisez les outils ci-dessus pour ajouter les marquages routiers et les véhicules sur votre plan. Passez votre souris sur les boutons pour afficher leur fonction.",
-            target: '#main-tools', blocking: false,
+            target: '#main-tools', blocking: false, halo: '#btn-add-car',
+            eviter: '#fg-car-callout',
             boutons: [{ label: 'Compris', action: 'advance' }]
         },
         {
@@ -355,32 +356,26 @@
             this.injectGuidedUI();
             this.bindGuidedListeners();
             this.applyRestriction(true);
-            // Reprise : conserve la dernière étape affichée (resumeStepId ou lastStepId)
-            // tant qu'elle reste cohérente avec l'état courant de l'application
-            let stepId = resumeStepId || this.lastStepId || 'carte';
+            // Reprise au début du module actif :
+            // - Aperçu Walonmap ouvert -> début de l'aperçu ('echelle')
+            // - Carte Walonmap ouverte -> début du module Walonmap ('lieu')
+            // - Plan déjà importé dans l'éditeur -> présentation des calques ('calques')
+            // - Aucun plan importé -> tout début ('carte')
             const hasDrawing = this.state.layers.some(l => l.name === this.state.DRAWING_LAYER_NAME);
-            const webviewPhase = ['lieu', 'fond', 'importer', 'baseline'];
-            const previewPhase = ['echelle', 'format', 'ortho', 'cadrer', 'importer2', 'traitement'];
-            const editorPhase = ['calques', 'vue-du-ciel', 'calque-dessin', 'streetview', 'ar-terrain', 'lb', 'croquis', 'sauvegarde', 'export'];
             const webviewEl = document.getElementById('webview-container');
             const previewEl = document.getElementById('webview-preview');
             const webviewVisible = !!(webviewEl && webviewEl.style.display !== 'none');
             const previewVisible = !!(webviewVisible && previewEl && previewEl.style.display !== 'none');
 
-            if (this.state.workflowState === 'ready_for_drawing' || hasDrawing) {
-                if (!editorPhase.includes(stepId)) {
-                    stepId = 'croquis';
-                }
-            } else if (previewPhase.includes(stepId)) {
-                if (!previewVisible) {
-                    stepId = webviewVisible ? 'importer' : 'carte';
-                }
-            } else if (webviewPhase.includes(stepId)) {
-                if (!webviewVisible) {
-                    stepId = 'carte';
-                }
-            } else if (stepId !== 'carte') {
-                stepId = 'carte';
+            let stepId = 'carte';
+            if (previewVisible) {
+                stepId = 'echelle';
+            } else if (webviewVisible) {
+                stepId = 'lieu';
+            } else if (this.state.workflowState === 'ready_for_drawing' || hasDrawing) {
+                stepId = 'calques';
+            } else if (resumeStepId && STEPS.some(s => s.id === resumeStepId)) {
+                stepId = resumeStepId;
             }
             this.setStep(stepId);
         }
@@ -395,7 +390,7 @@
             this.applyStepControlLocks(null);
             this.clearHalo();
             if (this.repositionTimer) { clearInterval(this.repositionTimer); this.repositionTimer = null; }
-            ['fg-bubble', 'fg-checklist'].forEach(id => {
+            ['fg-bubble', 'fg-checklist', 'fg-car-callout'].forEach(id => {
                 const el = document.getElementById(id);
                 if (el) el.remove();
             });
@@ -447,6 +442,46 @@
 .guide-halo { animation: fg-halo 1.4s ease-in-out infinite !important; }
 @keyframes fg-halo { 0%,100% { box-shadow: 0 0 0 0 rgba(0,172,255,.75); }
     50% { box-shadow: 0 0 0 12px rgba(0,172,255,0); } }
+.guide-blink-car {
+    animation: fg-car-blink 0.85s ease-in-out infinite !important;
+    position: relative;
+    z-index: 12050;
+}
+@keyframes fg-car-blink {
+    0%, 100% { box-shadow: 0 0 0 2px #f59e0b, 0 0 12px rgba(245, 158, 11, 0.9); filter: brightness(1.25); }
+    50% { box-shadow: 0 0 0 8px rgba(245, 158, 11, 0.15), 0 0 2px rgba(245, 158, 11, 0.3); filter: brightness(0.95); }
+}
+#fg-car-callout {
+    position: fixed;
+    z-index: 12150;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    pointer-events: none;
+    animation: fg-arrow-bounce 0.9s ease-in-out infinite;
+}
+#fg-car-callout .fg-car-arrow {
+    font-size: 22px;
+    line-height: 1;
+    color: #f59e0b;
+    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
+}
+#fg-car-callout .fg-car-label {
+    margin-top: 2px;
+    background: #f59e0b;
+    color: #111827;
+    font-weight: 700;
+    font-size: 13px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    white-space: nowrap;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+    border: 1px solid #fde68a;
+}
+@keyframes fg-arrow-bounce {
+    0%, 100% { transform: translate(-50%, 0); }
+    50% { transform: translate(-50%, 6px); }
+}
 #fg-toast { position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%);
     z-index: 12200; background: rgba(30,30,30,.95); color: #fff; border: 1px solid #007acc;
     border-radius: 10px; padding: 10px 18px; font-size: 14px; display: none; max-width: 80vw;
@@ -527,8 +562,7 @@ body.guided #btn-webview-import.fg-step-locked:hover {
             });
             menu.querySelector('#fg-menu-resume').addEventListener('click', () => {
                 menu.style.display = 'none';
-                const targetStep = this.lastStepId || 'carte';
-                this.startGuided(targetStep);
+                this.startGuided(null);
                 this.toast(this.lastStepId ? 'Mode guidé repris 🎓' : 'Mode guidé activé 🎓');
             });
             menu.querySelector('#fg-menu-replay').addEventListener('click', () => {
@@ -609,6 +643,11 @@ body.guided #btn-webview-import.fg-step-locked:hover {
             }
 
             if (step.halo) this.setHalo(step.halo === true ? step.target : step.halo);
+            if (id === 'croquis') {
+                this.showCarCallout();
+            } else {
+                this.hideCarCallout();
+            }
 
             // Complétion par prédicat (ex. preview ouverte)
             if (step.wait) this.pollWait(step);
@@ -657,6 +696,7 @@ body.guided #btn-webview-import.fg-step-locked:hover {
             this.placeBubble(step);
             if (!this.repositionTimer) {
                 this.repositionTimer = setInterval(() => {
+                    this.updateCarCalloutPos();
                     this.placeBubble(this.currentStep());
                     this.placeChecklist();
                 }, 500);
@@ -736,6 +776,43 @@ body.guided #btn-webview-import.fg-step-locked:hover {
 
         clearHalo() {
             document.querySelectorAll('.guide-halo').forEach(el => el.classList.remove('guide-halo'));
+            document.querySelectorAll('.guide-blink-car').forEach(el => el.classList.remove('guide-blink-car'));
+        }
+
+        showCarCallout() {
+            const btn = document.getElementById('btn-add-car');
+            if (!btn || btn.offsetHeight === 0) return;
+            btn.classList.add('guide-blink-car');
+            let el = document.getElementById('fg-car-callout');
+            if (!el) {
+                el = document.createElement('div');
+                el.id = 'fg-car-callout';
+                el.innerHTML = '<div class="fg-car-arrow">▲</div><div class="fg-car-label">C\'est ici pour ajouter un véhicule !</div>';
+                document.body.appendChild(el);
+            }
+            el.style.display = 'flex';
+            this.updateCarCalloutPos();
+        }
+
+        updateCarCalloutPos() {
+            const el = document.getElementById('fg-car-callout');
+            if (!el || el.style.display === 'none') return;
+            const btn = document.getElementById('btn-add-car');
+            if (!btn || btn.offsetHeight === 0) {
+                el.style.display = 'none';
+                return;
+            }
+            const r = btn.getBoundingClientRect();
+            const cx = Math.max(120, Math.min(window.innerWidth - 120, r.left + r.width / 2));
+            el.style.left = cx + 'px';
+            el.style.top = (r.bottom + 6) + 'px';
+        }
+
+        hideCarCallout() {
+            const el = document.getElementById('fg-car-callout');
+            if (el) el.style.display = 'none';
+            const btn = document.getElementById('btn-add-car');
+            if (btn) btn.classList.remove('guide-blink-car');
         }
 
         runAction(action) {

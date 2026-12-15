@@ -354,22 +354,24 @@
             const ARCGIS = 'https://geoservices.wallonie.be/arcgis/rest/services';
             const orthoRect = payload.orthoSource || payload;
             const orthoService = payload.orthoService || 'IMAGERIE/ORTHO_2026_PRINTEMPS';
-            const orthoPromise = payload.basemap === 'ortho' ? null :
-                fetch(`${ARCGIS}/${orthoService}/MapServer/export?bbox=${orthoRect.bbox.xmin},${orthoRect.bbox.ymin},${orthoRect.bbox.xmax},${orthoRect.bbox.ymax}&bboxSR=31370&size=${orthoRect.widthPx},${orthoRect.heightPx}&format=jpg&f=image`)
-                    .then(r => {
-                        if (!r.ok) throw new Error('HTTP ' + r.status);
-                        return r.blob();
-                    })
-                    .then(blob => new Promise((res, rej) => {
-                        const fr = new FileReader();
-                        fr.onload = () => res(fr.result);
-                        fr.onerror = rej;
-                        fr.readAsDataURL(blob);
-                    }))
-                    .catch(e => {
-                        console.warn('🌍 [WALONMAP] Orthophoto non chargée:', e);
-                        return null;
-                    });
+            const orthoPromise = payload.orthoDataUrl
+                ? Promise.resolve(payload.orthoDataUrl)
+                : (payload.basemap === 'ortho' ? null :
+                    fetch(`${ARCGIS}/${orthoService}/MapServer/export?bbox=${orthoRect.bbox.xmin},${orthoRect.bbox.ymin},${orthoRect.bbox.xmax},${orthoRect.bbox.ymax}&bboxSR=31370&imageSR=31370&size=${Math.min(4096, Math.round(orthoRect.widthPx))},${Math.min(4096, Math.round(orthoRect.heightPx))}&format=jpg&f=image`)
+                        .then(r => {
+                            if (!r.ok) throw new Error('HTTP ' + r.status);
+                            return r.blob();
+                        })
+                        .then(blob => new Promise((res, rej) => {
+                            const fr = new FileReader();
+                            fr.onload = () => res(fr.result);
+                            fr.onerror = rej;
+                            fr.readAsDataURL(blob);
+                        }))
+                        .catch(e => {
+                            console.warn('🌍 [WALONMAP] Orthophoto non chargée:', e);
+                            return null;
+                        }));
 
             // Fond en dataURL persistant (l'objectURL du rendu ne survit pas à
             // une réouverture de projet)
