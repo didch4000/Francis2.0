@@ -2,13 +2,20 @@
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#1e293b">
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" type="image/jpeg" href="logo.jpg">
+    <link rel="apple-touch-icon" href="logo.jpg">
     <title>Francis 2.0</title>
     <!-- Ajout de la bibliothèque Fabric.js -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
     <!-- Ajout de la bibliothèque jsPDF -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=20261214-4">
+    <link rel="stylesheet" href="style.css?v=20261216-7">
     <!-- Statistiques anonymes sans cookies (Umami Cloud — production didch4000.github.io uniquement) -->
     <script defer src="https://cloud.umami.is/script.js" data-website-id="d752cee3-1964-4d2b-a9f8-65ff2edcdc20" data-domains="didch4000.github.io"></script>
 </head>
@@ -20,6 +27,7 @@
                 <span class="mobile-brand">Francis AR</span>
             </div>
             <div class="mobile-topbar-right">
+                <button type="button" id="mobile-btn-fullscreen" class="mobile-top-icon" title="Plein écran">⛶</button>
                 <button type="button" id="mobile-btn-switch-mode" class="mobile-top-icon tablet-only-switch" title="Passer à l'éditeur complet (version PC)">💻</button>
                 <button type="button" id="mobile-btn-save" class="mobile-top-icon" title="Sauvegarder le projet" disabled>💾</button>
                 <button type="button" id="mobile-btn-load" class="mobile-top-icon" title="Charger un projet">📁</button>
@@ -244,7 +252,7 @@
         </header>
 
         <!-- Zone de dessin principale -->
-        <main id="canvas-container">
+        <main id="canvas-container" class="empty-canvas-logo">
             <div id="scroll-content">
                 <div id="zoom-wrapper">
                 </div>
@@ -453,7 +461,7 @@
                 <span class="mobile-nav-ico">📱</span>
                 <span class="mobile-nav-lbl">Relevé AR</span>
             </button>
-            <button type="button" id="mobile-nav-layers" class="mobile-nav-btn">
+            <button type="button" id="mobile-nav-layers" class="mobile-nav-btn" disabled>
                 <span class="mobile-nav-ico">🗂️</span>
                 <span class="mobile-nav-lbl">Calques</span>
             </button>
@@ -464,10 +472,67 @@
     <div id="signs-modal" class="modal">
         <div class="modal-content">
             <header class="modal-header">
-                <h2>Choisissez un panneau de signalisation</h2>
+                <h2 id="signs-modal-title">Choisissez un panneau de signalisation</h2>
                 <span class="close-button">×</span>
             </header>
+            <div id="signs-secondary-bar" class="signs-secondary-bar">
+                <button type="button" id="btn-open-direction-sign-builder" class="signs-direction-launch-btn">
+                    <svg class="dir-sign-mini-ico" viewBox="0 0 110 34" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                        <path d="M8,2 L88,2 Q91,2 93.5,4 L106,15 Q108,17 106,19 L93.5,30 Q91,32 88,32 L8,32 Q2,32 2,26 L2,8 Q2,2 8,2 Z" fill="#005B8D"/>
+                        <path d="M9,4.2 L87,4.2 Q89.5,4.2 91.5,6 L102.5,15.5 Q104,17 102.5,18.5 L91.5,28 Q89.5,29.8 87,29.8 L9,29.8 Q4.2,29.8 4.2,25 L4.2,9 Q4.2,4.2 9,4.2 Z" fill="#FFFFFF"/>
+                        <path d="M10,6.5 L85,6.5 Q87.2,6.5 89,8 L97,15.5 Q98.5,17 97,18.5 L89,26 Q87.2,27.5 85,27.5 L10,27.5 Q6.5,27.5 6.5,24 L6.5,10 Q6.5,6.5 10,6.5 Z" fill="#005B8D"/>
+                        <text x="48" y="21.5" text-anchor="middle" fill="#FFFFFF" font-family="Arial Narrow, Arial, sans-serif" font-weight="700" font-size="13">Direction</text>
+                    </svg>
+                    <span>Créer un panneau de direction (F31)</span>
+                </button>
+                <a href="https://securotheque.wallonie.be/equipements/signalisation-c/verticale/signaux" target="_blank" rel="noopener noreferrer" id="btn-download-more-signs" class="signs-download-more-btn" title="Trouvez le panneau voulu et effectuez un clic bouton droit pour l'enregistrer sur votre ordinateur. Cliquez sur le bouton + ci dessous pour l'ajouter au plan.">
+                    <span>🌐 Télécharger plus de panneaux</span>
+                </a>
+            </div>
             <main id="signs-grid" class="modal-body"></main>
+            <div id="direction-sign-builder" class="direction-sign-builder" style="display: none;">
+                <div class="dir-sign-top-row">
+                    <button type="button" id="btn-back-to-signs-grid" class="dir-sign-back-btn">← Retour aux panneaux</button>
+                    <span class="dir-sign-subtitle">Panneau de direction belge (F31 / F29 / F33 / F35)</span>
+                </div>
+                <div class="dir-sign-preview-box">
+                    <canvas id="dir-sign-preview-canvas" width="600" height="160"></canvas>
+                </div>
+                <div class="dir-sign-form">
+                    <div class="dir-sign-field-row">
+                        <div class="dir-sign-field" style="flex: 2;">
+                            <label for="dir-sign-text">Localité / Destination</label>
+                            <input type="text" id="dir-sign-text" value="Nivelles" maxlength="36" placeholder="Ex. Nivelles, Liège, Centre...">
+                        </div>
+                        <div class="dir-sign-field" style="flex: 0.9;">
+                            <label for="dir-sign-distance">Distance (km)</label>
+                            <input type="text" id="dir-sign-distance" value="12" maxlength="6" placeholder="Ex. 12">
+                        </div>
+                    </div>
+                    <div class="dir-sign-field-row">
+                        <div class="dir-sign-field">
+                            <label>Orientation de la flèche</label>
+                            <div class="dir-sign-dir-group">
+                                <button type="button" class="dir-sign-dir-btn" data-dir="left">← Gauche</button>
+                                <button type="button" class="dir-sign-dir-btn active" data-dir="right">Droite →</button>
+                            </div>
+                        </div>
+                        <div class="dir-sign-field">
+                            <label>Code couleur belge</label>
+                            <div class="dir-sign-color-group">
+                                <button type="button" class="dir-sign-color-btn active" data-theme="blue" title="Bleu — Route ordinaire (F31)" style="background:#005B8D;color:#fff;">Bleu</button>
+                                <button type="button" class="dir-sign-color-btn" data-theme="white" title="Blanc — Destination locale / quartier" style="background:#ffffff;color:#111;border:1px solid #999;">Blanc</button>
+                                <button type="button" class="dir-sign-color-btn" data-theme="green" title="Vert — Autoroute" style="background:#007A3D;color:#fff;">Vert</button>
+                                <button type="button" class="dir-sign-color-btn" data-theme="orange" title="Orange — Déviation" style="background:#F28C00;color:#111;">Orange</button>
+                                <button type="button" class="dir-sign-color-btn" data-theme="brown" title="Brun — Touristique" style="background:#6B3E26;color:#fff;">Brun</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="dir-sign-actions">
+                        <button type="button" id="btn-add-direction-sign" class="dir-sign-submit-btn">✓ Ajouter ce panneau sur le plan</button>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -789,11 +854,25 @@
     <div id="legend-modal" class="modal">
         <div class="modal-content" style="max-width: 600px; height: auto;">
             <header class="modal-header">
-                <h2>Légende du document PDF</h2>
+                <h2>Exporter en PDF</h2>
                 <span class="close-button" id="close-legend-modal">×</span>
             </header>
             <main class="modal-body">
+                <div class="pdf-title-section" style="margin-bottom: 10px;">
+                    <label for="pdf-title-input" style="display: block; font-weight: 600; margin-bottom: 4px;">Titre du document PDF :</label>
+                    <input type="text" id="pdf-title-input" value="Croquis approximatif accident survenu le ...... à...." style="width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: 5px; border: 1px solid #555; background: #1e293b; color: #fff; font-size: 13.5px;">
+                </div>
                 <div id="pdf-print-options">
+                    <div id="pdf-scale-position-row" class="pdf-print-options-row" style="margin-bottom: 6px;">
+                        <label for="pdf-scale-position-select">Barre d'échelle :</label>
+                        <select id="pdf-scale-position-select">
+                            <option value="bottom-left" selected>Bas à gauche</option>
+                            <option value="bottom-right">Bas à droite</option>
+                            <option value="top-left">Haut à gauche</option>
+                            <option value="top-right">Haut à droite</option>
+                            <option value="none">Sans échelle</option>
+                        </select>
+                    </div>
                     <div class="pdf-print-options-row">
                         <label for="pdf-format-select">Format papier :</label>
                         <select id="pdf-format-select">
@@ -842,7 +921,7 @@
                     <div id="pdf-scale-info-banner"></div>
                 </div>
                 <p>Veuillez vérifier et modifier la légende si nécessaire.</p>
-                <textarea id="legend-textarea" rows="10" style="width: 100%; box-sizing: border-box;"></textarea>
+                <textarea id="legend-textarea" rows="7" style="width: 100%; box-sizing: border-box;"></textarea>
                 <button id="submit-legend-btn">Valider et Exporter en PDF</button>
             </main>
         </div>
@@ -1347,18 +1426,18 @@
     <script src="modules/layers.js?v=20261211-1"></script>
     <script src="modules/shape-selection.js?v=20261130-2"></script>
     <script src="modules/canvas.js?v=20261214-2"></script>
-    <script src="modules/tools.js?v=20261214-2"></script>
+    <script src="modules/tools.js?v=20261216-1"></script>
     <script src="modules/project.js?v=20261213-1"></script>
-    <script src="modules/ui.js?v=20261212-8"></script>
+    <script src="modules/ui.js?v=20261216-4"></script>
     <script src="modules/export.js?v=20261213-6"></script>
-    <script src="modules/walonmap.js?v=20261215-8"></script>
-    <script src="modules/events.js?v=20261215-1"></script>
+    <script src="modules/walonmap.js?v=20261216-1"></script>
+    <script src="modules/events.js?v=20261216-4"></script>
 	<script src="modules/projections.js?v=20261213-3"></script>
     <script src="modules/layer-transform.js?v=20260916-3"></script>
     <!-- 2bis. Mode guidé (primo-utilisateurs) -->
     <script src="modules/guide.js?v=20261215-2"></script>
     <!-- 2bis-ar. Relevé véhicules en Réalité Augmentée (WebXR Android, expérimental) -->
-    <script src="modules/ar-survey.js?v=20261214-4"></script>
+    <script src="modules/ar-survey.js?v=20261216-2"></script>
     <!-- 3. Enfin l'initialisation -->
     <script src="app.js?v=20261210-1"></script>
 </body>

@@ -851,11 +851,213 @@
 
         showSignsModal() {
             this.hideSignsHoverPreview();
+            this.setupDirectionSignBuilder();
+            this._toggleDirectionSignBuilder(false);
             document.getElementById('signs-modal').style.display = 'block';
         }
 
         hideSignsModal() {
+            this._toggleDirectionSignBuilder(false);
             document.getElementById('signs-modal').style.display = 'none';
+        }
+
+        _toggleDirectionSignBuilder(show) {
+            const grid = document.getElementById('signs-grid');
+            const bar = document.getElementById('signs-secondary-bar');
+            const builder = document.getElementById('direction-sign-builder');
+            const title = document.getElementById('signs-modal-title');
+            if (grid) grid.style.display = show ? 'none' : 'grid';
+            if (bar) bar.style.display = show ? 'none' : 'flex';
+            if (builder) builder.style.display = show ? 'flex' : 'none';
+            if (title) title.textContent = show ? 'Créer un panneau de direction' : 'Choisissez un panneau de signalisation';
+            if (show) this._updateDirectionSignPreview();
+        }
+
+        setupDirectionSignBuilder() {
+            if (this._dirSignBuilderInit) return;
+            const btnOpen = document.getElementById('btn-open-direction-sign-builder');
+            const btnBack = document.getElementById('btn-back-to-signs-grid');
+            const btnAdd = document.getElementById('btn-add-direction-sign');
+            const inputText = document.getElementById('dir-sign-text');
+            const inputDist = document.getElementById('dir-sign-distance');
+            if (!btnOpen || !inputText) return;
+            this._dirSignBuilderInit = true;
+            this._dirSignState = { direction: 'right', theme: 'blue' };
+
+            btnOpen.addEventListener('click', () => {
+                this._toggleDirectionSignBuilder(true);
+                inputText.focus();
+                inputText.select();
+            });
+            if (btnBack) btnBack.addEventListener('click', () => this._toggleDirectionSignBuilder(false));
+            inputText.addEventListener('input', () => this._updateDirectionSignPreview());
+            if (inputDist) inputDist.addEventListener('input', () => this._updateDirectionSignPreview());
+
+            document.querySelectorAll('.dir-sign-dir-btn').forEach((b) => {
+                b.addEventListener('click', () => {
+                    this._dirSignState.direction = b.dataset.dir === 'left' ? 'left' : 'right';
+                    document.querySelectorAll('.dir-sign-dir-btn').forEach((x) => x.classList.toggle('active', x === b));
+                    this._updateDirectionSignPreview();
+                });
+            });
+
+            document.querySelectorAll('.dir-sign-color-btn').forEach((b) => {
+                b.addEventListener('click', () => {
+                    this._dirSignState.theme = b.dataset.theme || 'blue';
+                    document.querySelectorAll('.dir-sign-color-btn').forEach((x) => x.classList.toggle('active', x === b));
+                    this._updateDirectionSignPreview();
+                });
+            });
+
+            if (btnAdd) {
+                btnAdd.addEventListener('click', () => {
+                    const text = (inputText.value || '').trim() || 'Direction';
+                    const distance = inputDist ? (inputDist.value || '').trim() : '';
+                    const hiRes = this.renderDirectionSignCanvas({
+                        text,
+                        distance,
+                        direction: this._dirSignState.direction,
+                        theme: this._dirSignState.theme,
+                        scale: 4
+                    });
+                    const dataUrl = hiRes.toDataURL('image/png');
+                    const logicalW = hiRes.width / 4;
+                    const targetWidth = Math.max(120, Math.min(240, Math.round(logicalW * 0.42)));
+                    this.toolsManager.addSignToCanvas(dataUrl, 'Direction ' + text, { targetWidth });
+                    this.hideSignsModal();
+                });
+            }
+        }
+
+        _updateDirectionSignPreview() {
+            const previewCanvas = document.getElementById('dir-sign-preview-canvas');
+            const inputText = document.getElementById('dir-sign-text');
+            const inputDist = document.getElementById('dir-sign-distance');
+            if (!previewCanvas || !inputText) return;
+            const rendered = this.renderDirectionSignCanvas({
+                text: (inputText.value || '').trim() || 'Nivelles',
+                distance: inputDist ? (inputDist.value || '').trim() : '',
+                direction: (this._dirSignState && this._dirSignState.direction) || 'right',
+                theme: (this._dirSignState && this._dirSignState.theme) || 'blue',
+                scale: 2
+            });
+            previewCanvas.width = rendered.width;
+            previewCanvas.height = rendered.height;
+            const ctx = previewCanvas.getContext('2d');
+            ctx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+            ctx.drawImage(rendered, 0, 0);
+        }
+
+        // Génère un panneau de direction belge F31 fidèle (double liseré, pointe fléchée arrondie, police condensée SNV)
+        renderDirectionSignCanvas({ text = 'Nivelles', distance = '', direction = 'right', theme = 'blue', scale = 3 } = {}) {
+            const THEMES = {
+                blue:   { outer: '#005B8D', mid: '#FFFFFF', bg: '#005B8D', text: '#FFFFFF' },
+                white:  { outer: '#111111', mid: '#FFFFFF', bg: '#FFFFFF', text: '#111111', innerStroke: '#111111' },
+                green:  { outer: '#007A3D', mid: '#FFFFFF', bg: '#007A3D', text: '#FFFFFF' },
+                orange: { outer: '#111111', mid: '#F28C00', bg: '#F28C00', text: '#111111', innerStroke: '#111111' },
+                brown:  { outer: '#6B3E26', mid: '#FFFFFF', bg: '#6B3E26', text: '#FFFFFF' }
+            };
+            const pal = THEMES[theme] || THEMES.blue;
+            const H = 92;
+            const pad = 4;
+            const outerH = H - pad * 2;
+            const tipW = 46;
+            const font = '700 50px "Bahnschrift SemiCondensed", "DIN Condensed", "Arial Narrow", "Roboto Condensed", Arial, sans-serif';
+
+            const measureCanvas = document.createElement('canvas');
+            const mCtx = measureCanvas.getContext('2d');
+            mCtx.font = font;
+            const textW = mCtx.measureText(text).width;
+            const distW = distance ? mCtx.measureText(distance).width : 0;
+            const gapTextDist = distance ? 34 : 0;
+            const contentW = textW + gapTextDist + distW;
+            const bodyW = Math.max(210, Math.ceil(contentW + 40));
+            const outerW = bodyW + tipW;
+            const W = outerW + pad * 2;
+
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(W * scale);
+            canvas.height = Math.round(H * scale);
+            const ctx = canvas.getContext('2d');
+            ctx.scale(scale, scale);
+
+            // Trace une forme de panneau fléché à coins arrondis (pointe vers la droite en coordonnées locales)
+            const traceArrowRight = (x, y, w, h, arrowLen, rBack, rShoulder, rTip) => {
+                const xRight = x + w;
+                const xShoulder = xRight - arrowLen;
+                const yMid = y + h / 2;
+                const yBot = y + h;
+                ctx.beginPath();
+                ctx.moveTo(x + rBack, y);
+                ctx.lineTo(xShoulder - rShoulder, y);
+                ctx.quadraticCurveTo(xShoulder + 1, y, xShoulder + rShoulder * 0.75, y + rShoulder * 0.55);
+                ctx.lineTo(xRight - rTip, yMid - rTip * 0.65);
+                ctx.quadraticCurveTo(xRight + rTip * 0.35, yMid, xRight - rTip, yMid + rTip * 0.65);
+                ctx.lineTo(xShoulder + rShoulder * 0.75, yBot - rShoulder * 0.55);
+                ctx.quadraticCurveTo(xShoulder + 1, yBot, xShoulder - rShoulder, yBot);
+                ctx.lineTo(x + rBack, yBot);
+                ctx.quadraticCurveTo(x, yBot, x, yBot - rBack);
+                ctx.lineTo(x, y + rBack);
+                ctx.quadraticCurveTo(x, y, x + rBack, y);
+                ctx.closePath();
+            };
+
+            ctx.save();
+            if (direction === 'left') {
+                ctx.translate(W, 0);
+                ctx.scale(-1, 1);
+            }
+
+            // 1. Liseré extérieur
+            traceArrowRight(pad, pad, outerW, outerH, tipW, 12, 10, 4.5);
+            ctx.fillStyle = pal.outer;
+            ctx.fill();
+
+            // 2. Bordure intermédiaire blanche (ou couleur fond)
+            const d1 = 3.2;
+            traceArrowRight(pad + d1, pad + d1, outerW - d1 - 5.2, outerH - d1 * 2, tipW - 3.5, 9.5, 8.5, 3.6);
+            ctx.fillStyle = pal.mid;
+            ctx.fill();
+
+            // 3. Fond intérieur (avec retrait plus prononcé à la pointe pour reproduire le chevron blanc F31)
+            const d2 = 8.0;
+            traceArrowRight(pad + d2, pad + d2, outerW - d2 - 17.5, outerH - d2 * 2, tipW - 14.5, 6.5, 7, 3);
+            ctx.fillStyle = pal.bg;
+            ctx.fill();
+            if (pal.innerStroke) {
+                ctx.lineWidth = 2.6;
+                ctx.strokeStyle = pal.innerStroke;
+                ctx.stroke();
+            }
+            ctx.restore();
+
+            // 4. Typographie SNV belge (sans-serif condensée grasse)
+            ctx.font = font;
+            ctx.fillStyle = pal.text;
+            ctx.textBaseline = 'middle';
+            const textY = H / 2 + 2.5;
+
+            if (direction === 'right') {
+                const leftMargin = pad + 20;
+                const rightLimit = pad + bodyW - 10;
+                ctx.textAlign = 'left';
+                ctx.fillText(text, leftMargin, textY);
+                if (distance) {
+                    ctx.textAlign = 'right';
+                    ctx.fillText(distance, rightLimit, textY);
+                }
+            } else {
+                const leftLimit = pad + tipW + 10;
+                const rightMargin = W - pad - 20;
+                if (distance) {
+                    ctx.textAlign = 'left';
+                    ctx.fillText(distance, leftLimit, textY);
+                }
+                ctx.textAlign = 'right';
+                ctx.fillText(text, rightMargin, textY);
+            }
+
+            return canvas;
         }
 
         setupSignsHoverPreview() {
@@ -2021,6 +2223,7 @@
             };
 
             const toggleLayersDrawer = () => {
+                if (navLayers && navLayers.disabled) return;
                 const alreadyOpen = layersPanel.classList.contains('mobile-open');
                 closeLayersDrawer();
                 if (!alreadyOpen) {
@@ -2045,19 +2248,146 @@
             if (navMap) navMap.addEventListener('click', () => triggerReal('btn-toggle-webview'));
             if (navAr) navAr.addEventListener('click', () => triggerReal('btn-ar-survey'));
 
-            // Synchroniser l'état disabled du bouton Sauvegarder mobile avec l'original
+            // Synchroniser l'état disabled des boutons mobiles (Sauvegarder + Calques tant qu'aucun plan n'est chargé)
             const realSave = document.getElementById('btn-save-project');
-            const syncSaveBtn = () => {
+            const syncMobileBtns = () => {
+                const hasPlan = Boolean(this.state && Array.isArray(this.state.layers) && this.state.layers.length > 0);
+                const canvasContainer = document.getElementById('canvas-container');
+                if (canvasContainer) canvasContainer.classList.toggle('empty-canvas-logo', !hasPlan);
                 if (btnSave && realSave) btnSave.disabled = realSave.disabled;
+                if (navLayers) {
+                    navLayers.disabled = !hasPlan;
+                    if (!hasPlan) closeLayersDrawer();
+                }
             };
-            document.addEventListener('update-ui-tools-state', syncSaveBtn);
-            document.addEventListener('update-project-tools-state', syncSaveBtn);
-            document.addEventListener('layers-updated', syncSaveBtn);
+            document.addEventListener('update-ui-tools-state', syncMobileBtns);
+            document.addEventListener('update-project-tools-state', syncMobileBtns);
+            document.addEventListener('layers-updated', syncMobileBtns);
             if (realSave && typeof MutationObserver !== 'undefined') {
-                const observer = new MutationObserver(syncSaveBtn);
+                const observer = new MutationObserver(syncMobileBtns);
                 observer.observe(realSave, { attributes: true, attributeFilter: ['disabled'] });
             }
-            syncSaveBtn();
+            syncMobileBtns();
+
+            // 2. Forcer le démarrage en plein écran sur mobile (natif + dès le 1er geste si bloqué par le navigateur)
+            this.setupMobileAutoFullscreen(deviceType);
+        }
+
+        setupMobileAutoFullscreen(deviceType) {
+            if (this._mobileAutoFullscreenInitialized) return;
+            this._mobileAutoFullscreenInitialized = true;
+
+            const isFullscreenActive = () => Boolean(
+                document.fullscreenElement ||
+                document.webkitFullscreenElement ||
+                document.mozFullScreenElement ||
+                document.msFullscreenElement ||
+                (window.matchMedia && window.matchMedia('(display-mode: fullscreen)').matches) ||
+                (window.navigator && window.navigator.standalone === true)
+            );
+
+            const requestNativeFullscreen = () => {
+                if (isFullscreenActive()) return Promise.resolve(true);
+                const el = document.documentElement;
+                const fn = el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen || el.msRequestFullscreen;
+                if (!fn) return Promise.resolve(false);
+                try {
+                    const res = fn.call(el, { navigationUI: 'hide' });
+                    if (res && typeof res.then === 'function') {
+                        return res.then(() => true).catch(() => {
+                            // Fallback sans options si le navigateur refuse navigationUI
+                            try {
+                                const res2 = fn.call(el);
+                                if (res2 && typeof res2.then === 'function') {
+                                    return res2.then(() => true).catch(() => false);
+                                }
+                                return true;
+                            } catch (_) {
+                                return false;
+                            }
+                        });
+                    }
+                    return Promise.resolve(true);
+                } catch (_) {
+                    return Promise.resolve(false);
+                }
+            };
+
+            const exitNativeFullscreen = () => {
+                const fn = document.exitFullscreen || document.webkitExitFullscreen || document.mozCancelFullScreen || document.msExitFullscreen;
+                if (!fn) return Promise.resolve();
+                try {
+                    const res = fn.call(document);
+                    return (res && typeof res.then === 'function') ? res.catch(() => {}) : Promise.resolve();
+                } catch (_) {
+                    return Promise.resolve();
+                }
+            };
+
+            const btnMobileFs = document.getElementById('mobile-btn-fullscreen');
+            const syncFsBtn = () => {
+                if (!btnMobileFs) return;
+                const active = isFullscreenActive();
+                btnMobileFs.textContent = active ? '🗗' : '⛶';
+                btnMobileFs.title = active ? 'Quitter le plein écran' : 'Passer en plein écran';
+            };
+
+            if (btnMobileFs) {
+                btnMobileFs.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (isFullscreenActive()) {
+                        exitNativeFullscreen().finally(syncFsBtn);
+                    } else {
+                        requestNativeFullscreen().finally(syncFsBtn);
+                    }
+                });
+            }
+
+            ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach((evt) => {
+                document.addEventListener(evt, syncFsBtn);
+            });
+            syncFsBtn();
+
+            // Ne forcer le plein écran automatique que sur smartphone ou mode mobile
+            const shouldForceFullscreen = () => (
+                deviceType === 'phone' || document.body.classList.contains('ui-mode-mobile')
+            );
+
+            if (!shouldForceFullscreen() || isFullscreenActive()) return;
+
+            // Tentative immédiate au démarrage (fonctionne en PWA / WebView autorisée)
+            requestNativeFullscreen().then((ok) => {
+                syncFsBtn();
+                if (ok) return;
+
+                // Sinon, les navigateurs mobiles exigent un geste utilisateur :
+                // on active le plein écran automatiquement dès le tout premier toucher/clic.
+                const onFirstGesture = (ev) => {
+                    if (!shouldForceFullscreen() || isFullscreenActive()) {
+                        cleanup();
+                        return;
+                    }
+                    // Ne pas interférer si l'utilisateur clique directement sur le bouton plein écran
+                    if (btnMobileFs && ev && ev.target && btnMobileFs.contains(ev.target)) {
+                        cleanup();
+                        return;
+                    }
+                    requestNativeFullscreen().then((entered) => {
+                        syncFsBtn();
+                        if (entered) cleanup();
+                    });
+                };
+
+                const cleanup = () => {
+                    window.removeEventListener('pointerdown', onFirstGesture, true);
+                    window.removeEventListener('touchstart', onFirstGesture, true);
+                    window.removeEventListener('click', onFirstGesture, true);
+                };
+
+                window.addEventListener('pointerdown', onFirstGesture, { capture: true, passive: true });
+                window.addEventListener('touchstart', onFirstGesture, { capture: true, passive: true });
+                window.addEventListener('click', onFirstGesture, { capture: true, passive: true });
+            });
         }
     }
 

@@ -3180,12 +3180,13 @@ debugCursor() {
         }
 
         // Outils d'ajout d'objets
-        addSignToCanvas(dataUrl, signName) {
+        addSignToCanvas(dataUrl, signName, options = {}) {
             const canvas = this.state.getActiveCanvas();
             if (!canvas) { 
                 alert("Veuillez d'abord sélectionner un calque."); 
                 return; 
             }
+            const targetWidth = (options && Number(options.targetWidth) > 0) ? Number(options.targetWidth) : 80;
 
             const isSvg = typeof dataUrl === 'string' && (/^data:image\/svg\+xml/i.test(dataUrl) || /\.svg(\?|$)/i.test(dataUrl));
             if (!isSvg) {
@@ -3194,7 +3195,7 @@ debugCursor() {
                         alert(`Erreur lors du chargement de l'icône : ${signName}.`);
                         return;
                     }
-                    img.scaleToWidth(80);
+                    img.scaleToWidth(targetWidth);
                     img.set({
                         left: canvas.getCenter().left,
                         top: canvas.getCenter().top,

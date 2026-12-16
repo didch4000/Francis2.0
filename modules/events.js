@@ -116,11 +116,8 @@
 
             document.getElementById('btn-export-pdf').addEventListener('click', () => {
                 this.exportManager.confirmAerialLayerBeforeExport('PDF', ({ excludeAerial }) => {
-                    this.uiManager.showScalePositionModal((position) => {
-                        this.exportManager.pendingScalePosition = position;
-                        this.exportManager.pendingExcludeAerial = excludeAerial;
-                        this.exportManager.promptForPDFExport();
-                    });
+                    this.exportManager.pendingExcludeAerial = excludeAerial;
+                    this.exportManager.promptForPDFExport();
                 });
             });
 
@@ -1085,6 +1082,7 @@
             const canvasContainer = document.getElementById('canvas-container');
             
             canvasContainer.addEventListener('mousedown', (e) => {
+                if (e.target && e.target.closest && e.target.closest('.ar-align-banner, #guide-message, #streetview-panel, button, input, label, select')) return;
                 this.handlePointerDown(e);
             });
 
@@ -1109,6 +1107,9 @@
             });
 
             canvasContainer.addEventListener('touchstart', (e) => {
+                if (e.target && e.target.closest && e.target.closest('.ar-align-banner, #guide-message, #streetview-panel, button, input, label, select')) {
+                    return;
+                }
                 if (e.touches && e.touches.length === 2) {
                     e.preventDefault();
                     const t0 = e.touches[0];
@@ -3802,6 +3803,10 @@ handleLoadingStateChange(isLoading) {
         setupLegendModalSubmit(title) {
             const submitLegendBtn = document.getElementById('submit-legend-btn');
             const legendTextarea = document.getElementById('legend-textarea');
+            const pdfTitleInput = document.getElementById('pdf-title-input');
+            const scalePosRow = document.getElementById('pdf-scale-position-row');
+            const scalePosSelect = document.getElementById('pdf-scale-position-select');
+            if (pdfTitleInput) pdfTitleInput.value = title || "Croquis approximatif accident survenu le ...... à....";
             const formatSelect = document.getElementById('pdf-format-select');
             const exactCheckbox = document.getElementById('pdf-exact-scale-checkbox');
             const overlapCheckbox = document.getElementById('pdf-overlap-checkbox');
@@ -3814,6 +3819,8 @@ handleLoadingStateChange(isLoading) {
             const legendAnnexCheckbox = document.getElementById('pdf-legend-annex-checkbox');
 
             const isCalibrated = !!(this.state.scaleInfo && this.state.scaleInfo.ratio > 0);
+            if (scalePosRow) scalePosRow.style.display = isCalibrated ? 'flex' : 'none';
+            if (scalePosSelect) scalePosSelect.value = isCalibrated ? (this.exportManager.pendingScalePosition || 'bottom-left') : 'none';
             const importedFormatId = (this.state.printFormat && this.state.printFormat.id) || null;
             this.exportManager.pendingCollisionZoomRect = null;
             this.exportManager.pendingCollisionZoomScale = null;
@@ -3961,6 +3968,35 @@ handleLoadingStateChange(isLoading) {
                 zoomPickBtn.onclick = () => launchZoomSelection(false);
             }
 
+            const syncZoomAvailability = () => {
+                if (!zoomCheckbox) return;
+                const currentFmt = formatSelect ? formatSelect.value : 'a4-1';
+                const spec = getCurrentZoomSpec();
+                const planDenom = spec ? spec.planDenom : null;
+                const forbidZoom = (currentFmt === 'a4-1' && planDenom === 200);
+                const zoomLabel = zoomCheckbox.closest('label');
+                if (forbidZoom) {
+                    zoomCheckbox.checked = false;
+                    zoomCheckbox.disabled = true;
+                    if (zoomControls) zoomControls.style.display = 'none';
+                    this.exportManager.pendingCollisionZoomRect = null;
+                    this.exportManager.pendingCollisionZoomScale = null;
+                    this.exportManager.pendingCollisionZoomExtraPage = false;
+                    if (zoomLabel) {
+                        zoomLabel.style.opacity = '0.5';
+                        zoomLabel.style.cursor = 'not-allowed';
+                        zoomLabel.title = "Le zoom n'est pas disponible sur 1× A4 à l'échelle 1:200.";
+                    }
+                } else {
+                    zoomCheckbox.disabled = false;
+                    if (zoomLabel) {
+                        zoomLabel.style.opacity = '';
+                        zoomLabel.style.cursor = '';
+                        zoomLabel.title = '';
+                    }
+                }
+            };
+
             const refreshBanner = () => {
                 if (this.exportManager && typeof this.exportManager.updatePdfOptionsBanner === 'function') {
                     this.exportManager.updatePdfOptionsBanner(
@@ -3969,6 +4005,7 @@ handleLoadingStateChange(isLoading) {
                         overlapCheckbox ? overlapCheckbox.checked : false
                     );
                 }
+                syncZoomAvailability();
                 populateZoomScaleOptions();
                 refreshZoomStatus();
             };
@@ -3993,7 +4030,23 @@ handleLoadingStateChange(isLoading) {
             if (exactCheckbox) {
                 exactCheckbox.disabled = !isCalibrated;
                 exactCheckbox.checked = isCalibrated;
-                exactCheckbox.onchange = () => {
+                exactCheckbox.onchange = async () => {
+                    if (!exactCheckbox.checked) {
+                        const confirmed = (window.PlanEditor && typeof window.PlanEditor.showConfirm === 'function')
+                            ? await window.PlanEditor.showConfirm(
+                                "En décochant « Respecter l'échelle exacte », le plan imprimé ne correspondra plus à l'échelle calibrée.\n\nNe décochez cette option que si vous êtes sûr de vous.",
+                                {
+                                    title: "⚠️ Désactiver l'échelle exacte ?",
+                                    okLabel: "Je suis sûr, décocher",
+                                    cancelLabel: "Conserver l'échelle exacte"
+                                }
+                            )
+                            : window.confirm("Ne décochez « Respecter l'échelle exacte » que si vous êtes sûr de vous. Continuer ?");
+                        if (!confirmed) {
+                            exactCheckbox.checked = true;
+                            return;
+                        }
+                    }
                     syncPdfFormatLock();
                     refreshBanner();
                 };
@@ -4028,11 +4081,13 @@ handleLoadingStateChange(isLoading) {
                         }
                         : null
                 };
+                const finalTitle = pdfTitleInput ? pdfTitleInput.value : title;
+                const finalScalePos = (isCalibrated && scalePosSelect) ? scalePosSelect.value : 'none';
                 this.uiManager.hideLegendModal();
                 this.exportManager.exportToPDF(
-                    title,
+                    finalTitle,
                     legendText,
-                    this.exportManager.pendingScalePosition || 'bottom-left',
+                    finalScalePos,
                     pdfOptions
                 );
 

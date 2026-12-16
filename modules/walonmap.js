@@ -438,7 +438,7 @@
     // - 1:500 et 1:1000 : 1× A4 ou 1× A3 (2×/3× A4 couvriraient jusqu'à 831 m)
     const SCALE_ALLOWED_FORMATS = {
         100:  ['a4-2', 'a4-3', 'a3-1'],
-        200:  ['a4-2', 'a4-3', 'a3-1'],
+        200:  ['a4-1', 'a4-2', 'a4-3', 'a3-1'],
         250:  ['a4-1', 'a4-2', 'a4-3', 'a3-1'],
         500:  ['a4-1', 'a3-1'],
         1000: ['a4-1', 'a3-1']
@@ -2669,6 +2669,33 @@
                     b.title = '';
                 }
             });
+            this.syncPreviewRatioButtons();
+        }
+
+        // Grise le ratio 1/2 – 1/2 en configuration 1× A4 + 1:200 (zoom impossible)
+        syncPreviewRatioButtons() {
+            const pv = this.preview;
+            if (!pv) return;
+            const forbidHalfRatio = (pv.printFormat === 'a4-1' && pv.scaleDenominator === 200);
+            if (forbidHalfRatio && pv.planRatio === '1/2') {
+                pv.planRatio = DEFAULT_PLAN_RATIO;
+                const cfg = getPrintFormatConfig(pv.printFormat, pv.planRatio);
+                pv.frameW = cfg.frameW;
+                pv.frameH = cfg.frameH;
+                try { localStorage.setItem(PREVIEW_RATIO_STORAGE, pv.planRatio); } catch (e) { /* ignore */ }
+            }
+            document.querySelectorAll('.webview-ratio-btn').forEach(b => {
+                const r = b.dataset.planRatio;
+                const isHalf = r === '1/2';
+                const disabled = isHalf && forbidHalfRatio;
+                b.disabled = disabled;
+                b.classList.toggle('active', !disabled && r === (pv.planRatio || DEFAULT_PLAN_RATIO));
+                if (disabled) {
+                    b.title = "Indisponible en 1× A4 à l'échelle 1:200 : aucun zoom ne peut être ajouté dans cette configuration.";
+                } else if (isHalf) {
+                    b.title = "1/2 de la page pour le plan, 1/2 pour la légende et le zoom (ratio idéal pour l'encart zoom collision)";
+                }
+            });
         }
 
         // Choisit l'échelle finale (presets), ajuste le format papier si
@@ -2744,9 +2771,7 @@
             document.querySelectorAll('.webview-format-btn').forEach(b => {
                 b.classList.toggle('active', b.dataset.printFormat === formatCfg.id);
             });
-            document.querySelectorAll('.webview-ratio-btn').forEach(b => {
-                b.classList.toggle('active', b.dataset.planRatio === pv.planRatio);
-            });
+            this.syncPreviewRatioButtons();
             try { localStorage.setItem(PREVIEW_FORMAT_STORAGE, formatCfg.id); } catch (e) { /* ignore */ }
             this.updatePreviewPageGuides();
             this.applyPreviewLayout();
@@ -2758,6 +2783,7 @@
             const pv = this.preview;
             const normalized = (planRatio === '3/4' || planRatio === '1/2') ? planRatio : '2/3';
             if (!pv || pv.busy || (pv.planRatio || DEFAULT_PLAN_RATIO) === normalized) return;
+            if (normalized === '1/2' && pv.printFormat === 'a4-1' && pv.scaleDenominator === 200) return;
             const formatCfg = getPrintFormatConfig(pv.printFormat, normalized);
             if (this.tracedBaseline && !pv.userDragged) {
                 const baselineCenter = this.computeBaselineFramedCenter(pv.rotation, pv.scaleDenominator, formatCfg.frameH);

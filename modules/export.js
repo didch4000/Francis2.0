@@ -1927,12 +1927,7 @@
         }
 
         async promptForPDFExport() {
-            const title = await window.PlanEditor.showPrompt(
-                "Veuillez entrer un titre pour le document PDF :",
-                "Croquis approximatif accident survenu le ...... à....",
-                { title: "Titre du document PDF", okLabel: "Continuer" }
-            );
-            if (title === null) return;
+            const title = "Croquis approximatif accident survenu le ...... à....";
 
             const defaultLegend = `Légende:
 Ligne de base : Ligne imaginaire parallèle à .......

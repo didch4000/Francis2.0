@@ -1203,6 +1203,11 @@
             this._setupGridAnchoredControls();
 
             // Boutons de la barre flottante de calage 2 points sur le plan
+            const alignBanner = document.getElementById('ar-align-banner');
+            if (alignBanner) {
+                alignBanner.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+                alignBanner.addEventListener('mousedown', (e) => e.stopPropagation());
+            }
             const btnAlignCancel = document.getElementById('ar-align-cancel-btn');
             const btnAlignReset = document.getElementById('ar-align-reset-btn');
             const btnAlignApply = document.getElementById('ar-align-apply-btn');
@@ -2985,6 +2990,7 @@
                         areas: validZones.reduce((acc, z) => acc.concat(z.areas || []), []),
                         markings: validZones.reduce((acc, z) => acc.concat(z.markings || []), [])
                     };
+                    this._promptSaveAfterFinish = true;
                 }
             }
 
@@ -3043,6 +3049,54 @@
             }
 
             this.openModal();
+
+            if (this._promptSaveAfterFinish && this.currentSurvey) {
+                this._promptSaveAfterFinish = false;
+                setTimeout(() => this._showPostFinishSavePrompt(), 180);
+            }
+        }
+
+        _showPostFinishSavePrompt() {
+            if (!this.currentSurvey) return;
+            const existing = document.getElementById('ar-post-finish-save-modal');
+            if (existing) existing.remove();
+
+            const s = this.currentSurvey;
+            const parts = [];
+            if (s.vehicles && s.vehicles.length) parts.push(s.vehicles.length + ' véhicule' + (s.vehicles.length > 1 ? 's' : ''));
+            if (s.landmarks && s.landmarks.length) parts.push(s.landmarks.length + ' repère' + (s.landmarks.length > 1 ? 's' : ''));
+            if (s.areas && s.areas.length) parts.push(s.areas.length + ' zone' + (s.areas.length > 1 ? 's' : ''));
+            if (s.markings && s.markings.length) parts.push(s.markings.length + ' marquage' + (s.markings.length > 1 ? 's' : ''));
+            const summaryTxt = parts.length ? parts.join(' • ') : 'Relevé prêt';
+
+            const overlay = document.createElement('div');
+            overlay.id = 'ar-post-finish-save-modal';
+            overlay.style.cssText = 'position:fixed;inset:0;z-index:20050;background:rgba(15,23,42,0.72);display:flex;align-items:center;justify-content:center;padding:16px;';
+
+            const canShare = (typeof navigator !== 'undefined' && typeof navigator.share === 'function');
+            const card = document.createElement('div');
+            card.style.cssText = 'background:#1e293b;color:#f8fafc;border:1px solid rgba(148,163,184,0.3);border-radius:14px;max-width:380px;width:100%;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,0.5);text-align:center;';
+            card.innerHTML =
+                '<div style="font-size:28px;margin-bottom:6px;">💾</div>' +
+                '<h3 style="margin:0 0 8px 0;font-size:17px;color:#fff;">Sauvegarder le relevé AR ?</h3>' +
+                '<p style="margin:0 0 6px 0;font-size:13px;color:#38bdf8;font-weight:600;">' + summaryTxt + '</p>' +
+                '<p style="margin:0 0 18px 0;font-size:13px;color:#cbd5e1;line-height:1.45;">Voulez-vous enregistrer ce relevé terrain (.json) sur votre appareil pour le conserver ou l\'importer sur PC ?</p>' +
+                '<div style="display:flex;flex-direction:column;gap:8px;">' +
+                    '<button type="button" id="ar-post-save-download" class="ar-btn primary" style="width:100%;padding:11px 14px;font-size:14px;">💾 Sauvegarder le fichier (.json)</button>' +
+                    (canShare ? '<button type="button" id="ar-post-save-share" class="ar-btn secondary" style="width:100%;padding:10px 14px;font-size:14px;">📤 Partager le relevé</button>' : '') +
+                    '<button type="button" id="ar-post-save-later" class="ar-btn cancel" style="width:100%;padding:9px 14px;font-size:13px;">Plus tard</button>' +
+                '</div>';
+            overlay.appendChild(card);
+            document.body.appendChild(overlay);
+
+            const close = () => overlay.remove();
+            const btnDl = card.querySelector('#ar-post-save-download');
+            const btnShare = card.querySelector('#ar-post-save-share');
+            const btnLater = card.querySelector('#ar-post-save-later');
+            if (btnDl) btnDl.addEventListener('click', () => { this.downloadCurrentSurvey(); close(); });
+            if (btnShare) btnShare.addEventListener('click', () => { this.shareCurrentSurvey(); close(); });
+            if (btnLater) btnLater.addEventListener('click', close);
+            overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
         }
 
         // ---------------------------------------------------------------------

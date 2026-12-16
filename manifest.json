@@ -1,0 +1,20 @@
+{
+  "name": "Francis 2.0",
+  "short_name": "Francis AR",
+  "description": "Éditeur de plans d'accident et relevé terrain en Réalité Augmentée",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
+  "background_color": "#0f172a",
+  "theme_color": "#1e293b",
+  "icons": [
+    {
+      "src": "logo.jpg",
+      "sizes": "1024x1024",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}
