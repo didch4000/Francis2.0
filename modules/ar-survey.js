@@ -10,21 +10,403 @@
 
     // Catalogue des marquages routiers standards en Wallonie (Code de la route belge / SPW)
     const WALLONIA_MARKINGS = {
-        solid_line:   { label: 'Ligne continue',      widthM: 0.15, yellow: false },
-        dashed_line:  { label: 'Ligne discontinue',   widthM: 0.15, yellow: false },
-        double_solid: { label: 'Double ligne continue', widthM: 0.35, yellow: false },
-        mixed_line:   { label: 'Ligne mixte',         widthM: 0.35, yellow: false },
-        crosswalk:    { label: 'Passage piéton',      widthM: 2.50, yellow: false },
-        stop_line:    { label: 'Ligne STOP',          widthM: 0.40, yellow: false },
-        yield_line:   { label: 'Céder le passage',    widthM: 0.50, yellow: false },
-        cycle_lane:   { label: 'Piste cyclable',      widthM: 1.50, yellow: false },
-        yellow_dashed:{ label: 'Ligne jaune bordure', widthM: 0.15, yellow: true  },
-        hatched_zone: { label: 'Zone d\'évitement',   widthM: 1.20, yellow: false }
+        solid_line:   { label: 'Ligne continue',        widthM: 0.15, minW: 0.10, maxW: 0.50, stepW: 0.05, defaultChained: true,  yellow: false },
+        dashed_line:  { label: 'Ligne discontinue',     widthM: 0.15, minW: 0.10, maxW: 0.50, stepW: 0.05, defaultChained: true,  yellow: false },
+        double_solid: { label: 'Double ligne continue', widthM: 0.35, minW: 0.20, maxW: 0.80, stepW: 0.05, defaultChained: true,  yellow: false },
+        mixed_line:   { label: 'Ligne mixte',           widthM: 0.35, minW: 0.20, maxW: 0.80, stepW: 0.05, defaultChained: true,  yellow: false },
+        crosswalk:    { label: 'Passage piéton',        widthM: 2.50, minW: 1.50, maxW: 6.00, stepW: 0.10, defaultChained: false, yellow: false },
+        stop_line:    { label: 'Ligne STOP',            widthM: 0.40, minW: 0.20, maxW: 1.00, stepW: 0.05, defaultChained: false, yellow: false },
+        yield_line:   { label: 'Céder le passage',      widthM: 0.50, minW: 0.30, maxW: 1.20, stepW: 0.05, defaultChained: false, yellow: false },
+        cycle_lane:   { label: 'Piste cyclable',        widthM: 1.50, minW: 0.80, maxW: 3.50, stepW: 0.10, defaultChained: false, yellow: false },
+        yellow_dashed:{ label: 'Ligne jaune bordure',   widthM: 0.15, minW: 0.10, maxW: 0.50, stepW: 0.05, defaultChained: true,  yellow: true  },
+        hatched_zone: { label: 'Zone d\'évitement',     widthM: 1.20, minW: 0.40, maxW: 5.00, stepW: 0.10, defaultChained: false, yellow: false }
     };
 
     // -------------------------------------------------------------------------
     // Vision par ordinateur (Snap-to-line) : Seuillage adaptatif + Transformée de Hough
     // -------------------------------------------------------------------------
+
+
+    // -------------------------------------------------------------------------
+    // Auto-scan « Vue du ciel » (BEV) : détection automatique des marquages routiers
+    // Entrée : image RGBA carrée size×size redressée au sol sur [-halfSizeM, +halfSizeM]²
+    // Sortie : { detected: true, start: { sx, sz }, end: { sx, sz }, widthM, lengthM, confidence, elementsCount }
+    // -------------------------------------------------------------------------
+    function detectRoadMarkingFromBEV(rgba, size, halfSizeM, markingType = 'solid_line') {
+        if (!rgba || size < 48 || halfSizeM <= 0.5) return { detected: false };
+        const def = WALLONIA_MARKINGS[markingType] || WALLONIA_MARKINGS.solid_line;
+        const expectYellow = Boolean(def.yellow);
+        const total = size * size;
+        const mPerPx = (2 * halfSizeM) / size;
+        const pxAreaM2 = mPerPx * mPerPx;
+
+        // 1. Luminance + validité alpha + SAT (image intégrale) pour seuillage adaptatif local
+        const lum = new Uint8Array(total);
+        const valid = new Uint8Array(total);
+        const satSum = new Float64Array((size + 1) * (size + 1));
+        const satCnt = new Uint32Array((size + 1) * (size + 1));
+        const stride = size + 1;
+
+        for (let y = 0; y < size; y++) {
+            let rSum = 0;
+            let rCnt = 0;
+            const rowOff = y * size;
+            const sRow = (y + 1) * stride;
+            const pRow = y * stride;
+            for (let x = 0; x < size; x++) {
+                const idx = rowOff + x;
+                const p4 = idx * 4;
+                const a = rgba[p4 + 3];
+                if (a > 128) {
+                    const r = rgba[p4], g = rgba[p4 + 1], b = rgba[p4 + 2];
+                    const l = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+                    lum[idx] = l;
+                    valid[idx] = 1;
+                    rSum += l;
+                    rCnt += 1;
+                }
+                satSum[sRow + x + 1] = satSum[pRow + x + 1] + rSum;
+                satCnt[sRow + x + 1] = satCnt[pRow + x + 1] + rCnt;
+            }
+        }
+
+        // 2. Masque binaire de peinture (résistant aux ombres grâce au contraste local ±0,65 m)
+        const rad = Math.max(8, Math.round(0.65 / mPerPx));
+        const rawMask = new Uint8Array(total);
+        for (let y = 0; y < size; y++) {
+            const y0 = Math.max(0, y - rad);
+            const y1 = Math.min(size - 1, y + rad);
+            const rowOff = y * size;
+            for (let x = 0; x < size; x++) {
+                const idx = rowOff + x;
+                if (!valid[idx]) continue;
+                const x0 = Math.max(0, x - rad);
+                const x1 = Math.min(size - 1, x + rad);
+                const cnt = satCnt[(y1 + 1) * stride + (x1 + 1)]
+                    - satCnt[y0 * stride + (x1 + 1)]
+                    - satCnt[(y1 + 1) * stride + x0]
+                    + satCnt[y0 * stride + x0];
+                if (cnt < 20) continue;
+                const meanL = (satSum[(y1 + 1) * stride + (x1 + 1)]
+                    - satSum[y0 * stride + (x1 + 1)]
+                    - satSum[(y1 + 1) * stride + x0]
+                    + satSum[y0 * stride + x0]) / cnt;
+
+                const p4 = idx * 4;
+                const r = rgba[p4], g = rgba[p4 + 1], b = rgba[p4 + 2];
+                const l = lum[idx];
+                if (expectYellow) {
+                    const yScore = ((r + g) * 0.5) - b;
+                    if (yScore > 28 && r > 120 && g > 100 && l > meanL + 10) rawMask[idx] = 1;
+                } else {
+                    const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+                    if (l > 110 && l > meanL + 22 && chroma < 58) rawMask[idx] = 1;
+                }
+            }
+        }
+
+        // 3. Débruitage rapide (filtre de voisinage 3×3)
+        const mask = new Uint8Array(total);
+        for (let y = 1; y < size - 1; y++) {
+            const rowOff = y * size;
+            for (let x = 1; x < size - 1; x++) {
+                const idx = rowOff + x;
+                if (!rawMask[idx]) continue;
+                const n = rawMask[idx - 1] + rawMask[idx + 1]
+                    + rawMask[idx - size] + rawMask[idx + size]
+                    + rawMask[idx - size - 1] + rawMask[idx - size + 1]
+                    + rawMask[idx + size - 1] + rawMask[idx + size + 1];
+                if (n >= 2) mask[idx] = 1;
+            }
+        }
+
+        // 4. Composantes connexes + géométrie PCA en mètres BEV
+        const visited = new Uint8Array(total);
+        const queue = new Int32Array(total);
+        const comps = [];
+        const minPxCount = Math.max(6, Math.round(0.035 / pxAreaM2));
+
+        for (let i = 0; i < total; i++) {
+            if (!mask[i] || visited[i]) continue;
+            let qHead = 0, qTail = 0;
+            queue[qTail++] = i;
+            visited[i] = 1;
+            const pixIdx = [];
+            while (qHead < qTail) {
+                const cur = queue[qHead++];
+                pixIdx.push(cur);
+                const cx = cur % size;
+                const cy = (cur - cx) / size;
+                const nb = [cur - 1, cur + 1, cur - size, cur + size];
+                if (cx > 0 && mask[nb[0]] && !visited[nb[0]]) { visited[nb[0]] = 1; queue[qTail++] = nb[0]; }
+                if (cx < size - 1 && mask[nb[1]] && !visited[nb[1]]) { visited[nb[1]] = 1; queue[qTail++] = nb[1]; }
+                if (cy > 0 && mask[nb[2]] && !visited[nb[2]]) { visited[nb[2]] = 1; queue[qTail++] = nb[2]; }
+                if (cy < size - 1 && mask[nb[3]] && !visited[nb[3]]) { visited[nb[3]] = 1; queue[qTail++] = nb[3]; }
+            }
+            if (pixIdx.length < minPxCount) continue;
+
+            let sumX = 0, sumZ = 0;
+            const n = pixIdx.length;
+            const ptsX = new Float32Array(n);
+            const ptsZ = new Float32Array(n);
+            for (let k = 0; k < n; k++) {
+                const p = pixIdx[k];
+                const px = p % size;
+                const py = (p - px) / size;
+                const sx = (((px + 0.5) / size) * 2 - 1) * halfSizeM;
+                const sz = (((py + 0.5) / size) * 2 - 1) * halfSizeM;
+                ptsX[k] = sx;
+                ptsZ[k] = sz;
+                sumX += sx;
+                sumZ += sz;
+            }
+            const mx = sumX / n, mz = sumZ / n;
+            let cxx = 0, czz = 0, cxz = 0;
+            for (let k = 0; k < n; k++) {
+                const dx = ptsX[k] - mx;
+                const dz = ptsZ[k] - mz;
+                cxx += dx * dx;
+                czz += dz * dz;
+                cxz += dx * dz;
+            }
+            const theta = 0.5 * Math.atan2(2 * cxz, cxx - czz);
+            const ux = Math.cos(theta), uz = Math.sin(theta);
+            const nx = -uz, nz = ux;
+            let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+            for (let k = 0; k < n; k++) {
+                const dx = ptsX[k] - mx;
+                const dz = ptsZ[k] - mz;
+                const pu = dx * ux + dz * uz;
+                const pv = dx * nx + dz * nz;
+                if (pu < minU) minU = pu;
+                if (pu > maxU) maxU = pu;
+                if (pv < minV) minV = pv;
+                if (pv > maxV) maxV = pv;
+            }
+            const lenM = (maxU - minU) + mPerPx;
+            const widM = (maxV - minV) + mPerPx;
+            const areaM2 = n * pxAreaM2;
+            const fillRatio = areaM2 / Math.max(0.001, lenM * widM);
+            const distCenter = Math.hypot(mx, mz);
+            comps.push({
+                mx, mz, ux, uz, nx, nz, minU, maxU, minV, maxV,
+                lenM, widM, areaM2, fillRatio, distCenter, ptsX, ptsZ, n
+            });
+        }
+        if (comps.length === 0) return { detected: false };
+
+        const clampW = (w) => {
+            const lo = def.minW || 0.10;
+            const hi = def.maxW || 6.0;
+            return Math.round(Math.max(lo, Math.min(hi, w)) * 100) / 100;
+        };
+
+        const fitGroupOnAxis = (group, ax, az) => {
+            const pnx = -az, pnz = ax;
+            let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+            for (const c of group) {
+                for (let k = 0; k < c.n; k++) {
+                    const pu = c.ptsX[k] * ax + c.ptsZ[k] * az;
+                    const pv = c.ptsX[k] * pnx + c.ptsZ[k] * pnz;
+                    if (pu < minU) minU = pu;
+                    if (pu > maxU) maxU = pu;
+                    if (pv < minV) minV = pv;
+                    if (pv > maxV) maxV = pv;
+                }
+            }
+            const midV = (minV + maxV) * 0.5;
+            return {
+                start: { sx: ax * minU + pnx * midV, sz: az * minU + pnz * midV },
+                end:   { sx: ax * maxU + pnx * midV, sz: az * maxU + pnz * midV },
+                lengthM: (maxU - minU) + mPerPx,
+                widthM: (maxV - minV) + mPerPx
+            };
+        };
+
+        const alignCos = (ax, az, bx, bz) => Math.abs(ax * bx + az * bz);
+
+        // --- A. Passage piéton : série de bandes blanches parallèles ---
+        if (markingType === 'crosswalk') {
+            const bars = comps.filter(c =>
+                c.lenM >= 1.25 && c.lenM <= 6.20 &&
+                c.widM >= 0.22 && c.widM <= 0.95 &&
+                c.lenM / Math.max(0.05, c.widM) >= 1.75 &&
+                c.fillRatio >= 0.42
+            );
+            if (bars.length < 2) return { detected: false };
+            const cosTol = Math.cos((18 * Math.PI) / 180);
+            let bestGroup = null;
+            let bestScore = -1;
+            for (let i = 0; i < bars.length; i++) {
+                const seed = bars[i];
+                const grp = [];
+                for (let j = 0; j < bars.length; j++) {
+                    const b = bars[j];
+                    if (alignCos(seed.ux, seed.uz, b.ux, b.uz) < cosTol) continue;
+                    // Les bandes d'un même passage piéton sont alignées latéralement (décalage le long de la bande < 1,2 m)
+                    const alongBar = Math.abs((b.mx - seed.mx) * seed.ux + (b.mz - seed.mz) * seed.uz);
+                    if (alongBar > Math.max(1.2, seed.lenM * 0.45)) continue;
+                    grp.push(b);
+                }
+                if (grp.length < 2) continue;
+                const avgDist = grp.reduce((s, g) => s + g.distCenter, 0) / grp.length;
+                const score = grp.length * 10 - avgDist * 2;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestGroup = grp;
+                }
+            }
+            if (!bestGroup || bestGroup.length < 2) return { detected: false };
+
+            // Direction moyenne des bandes (uBar) -> axe du passage piéton = perpendiculaire (-uBarZ, uBarX)
+            const ref = bestGroup[0];
+            let sumBx = 0, sumBz = 0;
+            const lengths = [];
+            for (const b of bestGroup) {
+                const sign = (b.ux * ref.ux + b.uz * ref.uz) >= 0 ? 1 : -1;
+                sumBx += b.ux * sign * b.areaM2;
+                sumBz += b.uz * sign * b.areaM2;
+                lengths.push(b.lenM);
+            }
+            const bNorm = Math.hypot(sumBx, sumBz) || 1;
+            const barUx = sumBx / bNorm, barUz = sumBz / bNorm;
+            const axisUx = -barUz, axisUz = barUx;
+            const fitted = fitGroupOnAxis(bestGroup, axisUx, axisUz);
+            if (fitted.lengthM < 1.0) return { detected: false };
+            lengths.sort((a, b) => a - b);
+            const medBarLen = lengths[Math.floor(lengths.length / 2)];
+            return {
+                detected: true,
+                start: fitted.start,
+                end: fitted.end,
+                lengthM: round3(fitted.lengthM),
+                widthM: clampW(medBarLen),
+                confidence: Math.min(1, bestGroup.length / 5),
+                elementsCount: bestGroup.length
+            };
+        }
+
+        // --- B. Céder le passage : rangée de triangles alignés ---
+        if (markingType === 'yield_line') {
+            const teeth = comps.filter(c =>
+                c.lenM >= 0.22 && c.lenM <= 1.05 &&
+                c.widM >= 0.18 && c.widM <= 0.90 &&
+                c.distCenter < halfSizeM * 0.85
+            );
+            if (teeth.length < 2) return { detected: false };
+            // PCA sur les centres des dents
+            let mx = 0, mz = 0;
+            for (const t of teeth) { mx += t.mx; mz += t.mz; }
+            mx /= teeth.length; mz /= teeth.length;
+            let cxx = 0, czz = 0, cxz = 0;
+            for (const t of teeth) {
+                const dx = t.mx - mx, dz = t.mz - mz;
+                cxx += dx * dx; czz += dz * dz; cxz += dx * dz;
+            }
+            const ang = 0.5 * Math.atan2(2 * cxz, cxx - czz);
+            const ax = Math.cos(ang), az = Math.sin(ang);
+            const nx = -az, nz = ax;
+            const aligned = teeth.filter(t => Math.abs((t.mx - mx) * nx + (t.mz - mz) * nz) < 0.45);
+            if (aligned.length < 2) return { detected: false };
+            const fitted = fitGroupOnAxis(aligned, ax, az);
+            if (fitted.lengthM < 0.8) return { detected: false };
+            return {
+                detected: true,
+                start: fitted.start,
+                end: fitted.end,
+                lengthM: round3(fitted.lengthM),
+                widthM: clampW(fitted.widthM),
+                confidence: Math.min(1, aligned.length / 4),
+                elementsCount: aligned.length
+            };
+        }
+
+        // --- C. Zone d'évitement (bordures + hachures) ---
+        if (markingType === 'hatched_zone') {
+            const near = comps.filter(c => c.distCenter < halfSizeM * 0.78 && c.areaM2 >= 0.05);
+            if (near.length === 0) return { detected: false };
+            // PCA pondérée de tous les pixels du groupe
+            let sumX = 0, sumZ = 0, totalN = 0;
+            for (const c of near) {
+                for (let k = 0; k < c.n; k++) { sumX += c.ptsX[k]; sumZ += c.ptsZ[k]; totalN++; }
+            }
+            if (totalN < 25) return { detected: false };
+            const mx = sumX / totalN, mz = sumZ / totalN;
+            let cxx = 0, czz = 0, cxz = 0;
+            for (const c of near) {
+                for (let k = 0; k < c.n; k++) {
+                    const dx = c.ptsX[k] - mx, dz = c.ptsZ[k] - mz;
+                    cxx += dx * dx; czz += dz * dz; cxz += dx * dz;
+                }
+            }
+            const ang = 0.5 * Math.atan2(2 * cxz, cxx - czz);
+            const ax = Math.cos(ang), az = Math.sin(ang);
+            const fitted = fitGroupOnAxis(near, ax, az);
+            if (fitted.lengthM < 1.0 || fitted.widthM < 0.35) return { detected: false };
+            return {
+                detected: true,
+                start: fitted.start,
+                end: fitted.end,
+                lengthM: round3(fitted.lengthM),
+                widthM: clampW(fitted.widthM),
+                confidence: Math.min(1, near.length / 4),
+                elementsCount: near.length
+            };
+        }
+
+        // --- D. Lignes (continue, discontinue, double, mixte, STOP, piste cyclable, jaune) ---
+        const maxSegW = (markingType === 'stop_line') ? 1.05 : 0.60;
+        const minSegL = (markingType === 'dashed_line' || markingType === 'yellow_dashed' || markingType === 'cycle_lane') ? 0.35 : 0.55;
+        const lineComps = comps.filter(c =>
+            c.lenM >= minSegL &&
+            c.widM <= maxSegW &&
+            c.lenM / Math.max(0.04, c.widM) >= (markingType === 'stop_line' ? 1.4 : 2.0)
+        );
+        if (lineComps.length === 0) return { detected: false };
+
+        // Sélectionner la graine la plus pertinente (proche du centre + longue)
+        lineComps.sort((a, b) => (a.distCenter * 1.4 - a.lenM * 0.35) - (b.distCenter * 1.4 - b.lenM * 0.35));
+        const seed = lineComps[0];
+        const cosTol = Math.cos((16 * Math.PI) / 180);
+        const lateralTol = markingType === 'cycle_lane'
+            ? 3.60
+            : ((markingType === 'double_solid' || markingType === 'mixed_line') ? 0.85 : 0.35);
+
+        const group = [];
+        for (const c of lineComps) {
+            if (alignCos(seed.ux, seed.uz, c.ux, c.uz) < cosTol) continue;
+            const latDist = Math.abs((c.mx - seed.mx) * seed.nx + (c.mz - seed.mz) * seed.nz);
+            if (latDist > lateralTol) continue;
+            group.push(c);
+        }
+        if (group.length === 0) return { detected: false };
+
+        // Axe moyen pondéré par aire
+        let sumAx = 0, sumAz = 0;
+        for (const c of group) {
+            const sign = (c.ux * seed.ux + c.uz * seed.uz) >= 0 ? 1 : -1;
+            sumAx += c.ux * sign * c.areaM2;
+            sumAz += c.uz * sign * c.areaM2;
+        }
+        const aNorm = Math.hypot(sumAx, sumAz) || 1;
+        const ax = sumAx / aNorm, az = sumAz / aNorm;
+        const fitted = fitGroupOnAxis(group, ax, az);
+        if (fitted.lengthM < 0.50) return { detected: false };
+
+        const measuredW = (markingType === 'cycle_lane' && fitted.widthM < 0.70)
+            ? def.widthM
+            : clampW(fitted.widthM);
+
+        return {
+            detected: true,
+            start: fitted.start,
+            end: fitted.end,
+            lengthM: round3(fitted.lengthM),
+            widthM: measuredW,
+            confidence: Math.min(1, fitted.lengthM / 3.0),
+            elementsCount: group.length
+        };
+    }
 
     function detectRoadLineFromRGBA(rgba, width, height, options = {}) {
         if (!rgba || width < 32 || height < 32) return { detected: false };
@@ -881,11 +1263,11 @@
                 }
             }
 
-            // 9. Marquages routiers Wallonie enregistrés (Snap-to-line)
-            const drawMarking3D = (mk, preview = false) => {
-                if (!mk || !mk.start || !mk.end) return;
-                const a = mk.start;
-                const b = mk.end;
+            // 9. Marquages routiers Wallonie enregistrés (multi-tronçons + largeur visuelle exacte)
+            const drawMarkingPart3D = (mType, part, preview = false) => {
+                if (!part || !part.start || !part.end) return;
+                const a = part.start;
+                const b = part.end;
                 const dx = b.x - a.x;
                 const dz = b.z - a.z;
                 const len = Math.hypot(dx, dz);
@@ -893,13 +1275,25 @@
                 const ux = dx / len, uz = dz / len;
                 const nx = -uz, nz = ux;
                 const y = (((a.y || 0) + (b.y || 0)) / 2) + 0.022;
-                const isYellow = mk.type === 'yellow_dashed';
-                const col = isYellow
-                    ? [1.0, 0.85, 0.12, preview ? 0.8 : 1.0]
-                    : (preview ? [0.25, 0.92, 1.0, 0.9] : [0.98, 0.99, 1.0, 0.98]);
+                const isYellow = mType === 'yellow_dashed';
+                const defW = (WALLONIA_MARKINGS[mType] || WALLONIA_MARKINGS.solid_line).widthM;
+                const wM = Number(part.widthM) || defW;
+                const hw = wM / 2;
+                const isAuto = preview === 'auto';
+                const col = isAuto
+                    ? [0.20, 0.98, 0.58, 0.98]
+                    : (isYellow
+                        ? [1.0, 0.85, 0.12, preview ? 0.85 : 1.0]
+                        : (preview ? [0.22, 0.94, 1.0, 0.95] : [0.98, 0.99, 1.0, 0.98]));
 
                 const segs = [];
                 const pushS = (x1, z1, x2, z2) => segs.push(x1, y, z1, x2, y, z2);
+                const pushBounds = (halfW) => {
+                    pushS(a.x + nx * halfW, a.z + nz * halfW, b.x + nx * halfW, b.z + nz * halfW);
+                    pushS(a.x - nx * halfW, a.z - nz * halfW, b.x - nx * halfW, b.z - nz * halfW);
+                    pushS(a.x - nx * halfW, a.z - nz * halfW, a.x + nx * halfW, a.z + nz * halfW);
+                    pushS(b.x - nx * halfW, b.z - nz * halfW, b.x + nx * halfW, b.z + nz * halfW);
+                };
                 const pushDashed = (offN, dashLen = 0.8, gapLen = 0.6) => {
                     for (let d = 0; d < len; d += dashLen + gapLen) {
                         const d2 = Math.min(len, d + dashLen);
@@ -907,47 +1301,56 @@
                     }
                 };
 
-                if (mk.type === 'dashed_line' || mk.type === 'yellow_dashed') {
+                if (mType === 'dashed_line' || mType === 'yellow_dashed') {
                     pushDashed(0, 0.9, 0.7);
-                } else if (mk.type === 'double_solid') {
-                    pushS(a.x + nx * 0.1, a.z + nz * 0.1, b.x + nx * 0.1, b.z + nz * 0.1);
-                    pushS(a.x - nx * 0.1, a.z - nz * 0.1, b.x - nx * 0.1, b.z - nz * 0.1);
-                } else if (mk.type === 'mixed_line') {
-                    pushS(a.x + nx * 0.1, a.z + nz * 0.1, b.x + nx * 0.1, b.z + nz * 0.1);
-                    pushDashed(-0.1, 0.8, 0.6);
-                } else if (mk.type === 'cycle_lane') {
-                    const hw = (mk.widthM || 1.5) / 2;
+                    if (wM >= 0.22) {
+                        pushDashed(hw, 0.9, 0.7);
+                        pushDashed(-hw, 0.9, 0.7);
+                    }
+                } else if (mType === 'double_solid') {
+                    const off = Math.max(0.08, hw * 0.85);
+                    pushS(a.x + nx * off, a.z + nz * off, b.x + nx * off, b.z + nz * off);
+                    pushS(a.x - nx * off, a.z - nz * off, b.x - nx * off, b.z - nz * off);
+                } else if (mType === 'mixed_line') {
+                    const off = Math.max(0.08, hw * 0.85);
+                    pushS(a.x + nx * off, a.z + nz * off, b.x + nx * off, b.z + nz * off);
+                    pushDashed(-off, 0.8, 0.6);
+                } else if (mType === 'cycle_lane') {
                     pushDashed(hw, 0.7, 0.5);
                     pushDashed(-hw, 0.7, 0.5);
-                } else if (mk.type === 'crosswalk') {
-                    const hw = (mk.widthM || 2.5) / 2;
+                    if (preview) {
+                        pushS(a.x - nx * hw, a.z - nz * hw, a.x + nx * hw, a.z + nz * hw);
+                        pushS(b.x - nx * hw, b.z - nz * hw, b.x + nx * hw, b.z + nz * hw);
+                    }
+                } else if (mType === 'crosswalk') {
+                    pushBounds(hw);
                     for (let d = 0.25; d < len; d += 0.85) {
                         pushS(a.x + ux * d - nx * hw, a.z + uz * d - nz * hw, a.x + ux * d + nx * hw, a.z + uz * d + nz * hw);
                     }
-                } else if (mk.type === 'yield_line') {
-                    for (let d = 0.25; d < len - 0.1; d += 0.65) {
+                } else if (mType === 'yield_line') {
+                    const tipH = Math.max(0.25, wM);
+                    const baseHalf = Math.min(0.28, tipH * 0.45);
+                    const step = Math.max(0.45, baseHalf * 3.1);
+                    for (let d = baseHalf; d < len - baseHalf * 0.5; d += step) {
                         const mx = a.x + ux * d, mz = a.z + uz * d;
-                        const p1x = mx - ux * 0.2, p1z = mz - uz * 0.2;
-                        const p2x = mx + ux * 0.2, p2z = mz + uz * 0.2;
-                        const tipx = mx + nx * 0.45, tipz = mz + nz * 0.45;
+                        const p1x = mx - ux * baseHalf, p1z = mz - uz * baseHalf;
+                        const p2x = mx + ux * baseHalf, p2z = mz + uz * baseHalf;
+                        const tipx = mx + nx * tipH, tipz = mz + nz * tipH;
                         pushS(p1x, p1z, p2x, p2z);
                         pushS(p1x, p1z, tipx, tipz);
                         pushS(p2x, p2z, tipx, tipz);
                     }
-                } else if (mk.type === 'hatched_zone') {
-                    const hw = (mk.widthM || 1.2) / 2;
-                    pushS(a.x + nx * hw, a.z + nz * hw, b.x + nx * hw, b.z + nz * hw);
-                    pushS(a.x - nx * hw, a.z - nz * hw, b.x - nx * hw, b.z - nz * hw);
-                    for (let d = 0; d < len - 0.3; d += 0.65) {
+                } else if (mType === 'hatched_zone') {
+                    pushBounds(hw);
+                    for (let d = 0; d < len - 0.25; d += 0.65) {
                         const d2 = Math.min(len, d + 0.55);
                         pushS(a.x + ux * d - nx * hw, a.z + uz * d - nz * hw, a.x + ux * d2 + nx * hw, a.z + uz * d2 + nz * hw);
                     }
                 } else {
                     // solid_line / stop_line
                     pushS(a.x, a.z, b.x, b.z);
-                    if (mk.type === 'stop_line') {
-                        pushS(a.x + nx * 0.15, a.z + nz * 0.15, b.x + nx * 0.15, b.z + nz * 0.15);
-                        pushS(a.x - nx * 0.15, a.z - nz * 0.15, b.x - nx * 0.15, b.z - nz * 0.15);
+                    if (mType === 'stop_line' || wM >= 0.22) {
+                        pushBounds(hw);
                     }
                 }
                 if (segs.length >= 6) {
@@ -956,29 +1359,43 @@
             };
 
             for (const mk of placedMarkings) {
-                drawMarking3D(mk, false);
+                const parts = (Array.isArray(mk.parts) && mk.parts.length > 0)
+                    ? mk.parts
+                    : [{ start: mk.start, end: mk.end, widthM: mk.widthM }];
+                for (const ptPart of parts) {
+                    drawMarkingPart3D(mk.type, ptPart, false);
+                }
             }
 
-            // 10. Marquage routier en cours de capture (point 1 + axe aimanté Hough + aperçu vers réticule)
-            if (currentMarking && currentMarking.start) {
-                const m1 = this._translationMatrix(currentMarking.start.x, currentMarking.start.y || 0, currentMarking.start.z);
-                this._drawVerts(this.pinVerts, gl.LINES, proj, view, m1, [0.22, 0.96, 0.65, 1.0]);
-                if (currentMarking.snapDir) {
-                    const sd = currentMarking.snapDir;
-                    const y = (currentMarking.start.y || 0) + 0.025;
-                    const guide = new Float32Array([
-                        currentMarking.start.x - sd.ux * 5, y, currentMarking.start.z - sd.uz * 5,
-                        currentMarking.start.x + sd.ux * 10, y, currentMarking.start.z + sd.uz * 10
-                    ]);
-                    this._drawVerts(guide, gl.LINES, proj, view, this.identity, [0.98, 0.85, 0.15, 0.72]);
+            // 10. Marquage routier en cours de capture (tronçons déjà posés + détection Auto-scan BEV + point 1 manuel)
+            if (currentMarking) {
+                if (Array.isArray(currentMarking.parts)) {
+                    for (const ptPart of currentMarking.parts) {
+                        drawMarkingPart3D(currentMarking.type, ptPart, true);
+                    }
                 }
-                if (liveHitPose) {
-                    drawMarking3D({
-                        type: currentMarking.type,
-                        widthM: currentMarking.widthM,
-                        start: currentMarking.start,
-                        end: liveHitPose
-                    }, true);
+                if (currentMarking.autoCandidate && currentMarking.autoCandidate.start && currentMarking.autoCandidate.end) {
+                    drawMarkingPart3D(currentMarking.type, currentMarking.autoCandidate, 'auto');
+                }
+                if (currentMarking.start) {
+                    const m1 = this._translationMatrix(currentMarking.start.x, currentMarking.start.y || 0, currentMarking.start.z);
+                    this._drawVerts(this.pinVerts, gl.LINES, proj, view, m1, [0.22, 0.96, 0.65, 1.0]);
+                    if (currentMarking.snapDir) {
+                        const sd = currentMarking.snapDir;
+                        const y = (currentMarking.start.y || 0) + 0.025;
+                        const guide = new Float32Array([
+                            currentMarking.start.x - sd.ux * 5, y, currentMarking.start.z - sd.uz * 5,
+                            currentMarking.start.x + sd.ux * 10, y, currentMarking.start.z + sd.uz * 10
+                        ]);
+                        this._drawVerts(guide, gl.LINES, proj, view, this.identity, [0.98, 0.85, 0.15, 0.72]);
+                    }
+                    if (liveHitPose) {
+                        drawMarkingPart3D(currentMarking.type, {
+                            widthM: currentMarking.widthM,
+                            start: currentMarking.start,
+                            end: liveHitPose
+                        }, true);
+                    }
                 }
             }
         }
@@ -1007,6 +1424,12 @@
             this._camReadTex = null;
             this._camBlitProg = null;
             this._camBlitBuf = null;
+            this._bevFbo = null;
+            this._bevTex = null;
+            this._bevProg = null;
+            this._bevBuf = null;
+            this._bevPixels = null;
+            this._lastAutoScanMs = 0;
             this.xrLightProbe = null;
             this.ambientLightSensor = null;
             this.nightMode = false;
@@ -1113,6 +1536,7 @@
             const btnPlacePt = document.getElementById('ar-hud-place-btn');
             const btnAutoWidth = document.getElementById('ar-hud-autowidth-btn');
             const btnCloseArea = document.getElementById('ar-hud-closearea-btn');
+            const btnCloseMarking = document.getElementById('ar-hud-closemarking-btn');
             const btnNewZone = document.getElementById('ar-hud-newzone-btn');
             const btnUndoPt = document.getElementById('ar-hud-undo-btn');
             const btnFinishAR = document.getElementById('ar-hud-finish-btn');
@@ -1155,11 +1579,94 @@
             if (btnModeArea) btnModeArea.addEventListener('click', () => this._setARCaptureMode('area'));
             if (btnModeMarking) btnModeMarking.addEventListener('click', () => this._setARCaptureMode('marking'));
 
+            if (btnCloseMarking) btnCloseMarking.addEventListener('click', () => this._commitCurrentMarkingGroup(false));
+
+            const btnAutoScan = document.getElementById('ar-marking-autoscan-btn');
+            if (btnAutoScan) {
+                btnAutoScan.addEventListener('click', () => {
+                    if (!this.capture) return;
+                    if (!this.cameraAccessAvailable) {
+                        this.capture.autoScanEnabled = false;
+                        this._flashARMessage('📐 Caméra Auto-scan indisponible sur cet appareil — mode manuel actif.');
+                        this._updateARHud();
+                        return;
+                    }
+                    this.capture.autoScanEnabled = !this.capture.autoScanEnabled;
+                    this.capture.currentAutoMarking = null;
+                    if (this.capture.autoScanEnabled) {
+                        this.capture.currentMarkingStart = null;
+                        this._flashARMessage('🤖 Auto-scan activé : visez la peinture au sol, l\'app détecte tout automatiquement');
+                    } else {
+                        this._flashARMessage('📐 Mode manuel activé (2 points + curseur largeur)');
+                    }
+                    this._updateARHud();
+                });
+            }
+
+            const btnChainMarking = document.getElementById('ar-marking-chain-btn');
+            if (btnChainMarking) {
+                btnChainMarking.addEventListener('click', () => {
+                    if (!this.capture) return;
+                    this.capture.currentMarkingChained = !this.capture.currentMarkingChained;
+                    if (!this.capture.currentMarkingChained && this.capture.currentMarkingStart && this.capture.currentMarkingStart.fromChain) {
+                        this.capture.currentMarkingStart = null;
+                    }
+                    this._updateARHud();
+                });
+            }
+
+            const applyMarkingWidth = (newVal) => {
+                if (!this.capture) return;
+                const mType = this.capture.currentMarkingType || 'solid_line';
+                const def = WALLONIA_MARKINGS[mType] || WALLONIA_MARKINGS.solid_line;
+                const clamped = Math.max(def.minW || 0.10, Math.min(def.maxW || 5.0, Number(newVal) || def.widthM));
+                const rounded = Math.round(clamped * 100) / 100;
+                this.capture.currentMarkingWidthM = rounded;
+                // Ajuste aussi visuellement en direct la largeur du dernier tronçon posé du marquage en cours
+                const parts = this.capture.currentMarkingParts;
+                if (Array.isArray(parts) && parts.length > 0 && (!this.capture.currentMarkingStart || this.capture.currentMarkingStart.fromChain)) {
+                    parts[parts.length - 1].widthM = rounded;
+                }
+                this._syncMarkingWidthUI();
+            };
+
+            const wRange = document.getElementById('ar-marking-width-range');
+            const wMinus = document.getElementById('ar-marking-width-minus');
+            const wPlus = document.getElementById('ar-marking-width-plus');
+            const wReset = document.getElementById('ar-marking-width-reset');
+            if (wRange) wRange.addEventListener('input', () => applyMarkingWidth(parseFloat(wRange.value)));
+            if (wMinus) wMinus.addEventListener('click', () => {
+                if (!this.capture) return;
+                const def = WALLONIA_MARKINGS[this.capture.currentMarkingType || 'solid_line'] || WALLONIA_MARKINGS.solid_line;
+                applyMarkingWidth((this.capture.currentMarkingWidthM || def.widthM) - (def.stepW || 0.05));
+            });
+            if (wPlus) wPlus.addEventListener('click', () => {
+                if (!this.capture) return;
+                const def = WALLONIA_MARKINGS[this.capture.currentMarkingType || 'solid_line'] || WALLONIA_MARKINGS.solid_line;
+                applyMarkingWidth((this.capture.currentMarkingWidthM || def.widthM) + (def.stepW || 0.05));
+            });
+            if (wReset) wReset.addEventListener('click', () => {
+                if (!this.capture) return;
+                const def = WALLONIA_MARKINGS[this.capture.currentMarkingType || 'solid_line'] || WALLONIA_MARKINGS.solid_line;
+                applyMarkingWidth(def.widthM);
+            });
+
             document.querySelectorAll('.ar-marking-chip').forEach((btn) => {
                 btn.addEventListener('click', () => {
                     const mtype = btn.dataset.mtype || 'solid_line';
-                    if (this.capture) this.capture.currentMarkingType = mtype;
+                    if (this.capture && this.capture.currentMarkingType !== mtype) {
+                        if (Array.isArray(this.capture.currentMarkingParts) && this.capture.currentMarkingParts.length > 0) {
+                            this._commitCurrentMarkingGroup(true);
+                        }
+                        this.capture.currentMarkingStart = null;
+                        this.capture.currentAutoMarking = null;
+                        this.capture.currentMarkingType = mtype;
+                        const def = WALLONIA_MARKINGS[mtype] || WALLONIA_MARKINGS.solid_line;
+                        this.capture.currentMarkingWidthM = def.widthM;
+                        this.capture.currentMarkingChained = Boolean(def.defaultChained);
+                    }
                     document.querySelectorAll('.ar-marking-chip').forEach(b => b.classList.toggle('active', b === btn));
+                    this._syncMarkingWidthUI();
                     this._updateARHud();
                 });
             });
@@ -1182,6 +1689,15 @@
 
             if (btnGridRecenter) btnGridRecenter.addEventListener('click', () => this._initOrRecenterGridBox(true));
             if (btnGridOrient) btnGridOrient.addEventListener('click', () => this._toggleGridOrientation());
+            const visCheckbox = document.getElementById('ar-hud-visibility-checkbox');
+            if (visCheckbox) {
+                visCheckbox.addEventListener('change', () => {
+                    const visible = Boolean(visCheckbox.checked);
+                    if (this.capture) this.capture.showCapturedItems = visible;
+                    this._syncVisibilityToggleUI();
+                    this._flashARMessage(visible ? '👁️ Éléments déjà relevés affichés' : '— Éléments déjà relevés masqués');
+                });
+            }
             if (btnNightMode) {
                 btnNightMode.addEventListener('click', () => {
                     this._nightModeUserTouched = true;
@@ -1294,8 +1810,15 @@
                 currentVehiclePts: [],  // [rear, front, side]
                 currentAreaPts: [],     // sommets de la zone au sol en cours de tracé
                 currentAreaType: 'debris', // 'debris' | 'hydrocarbure'
-                currentMarkingStart: null, // { x, y, z, snapDir, snapped }
+                currentMarkingStart: null, // { x, y, z, snapDir, snapped, fromChain }
+                currentMarkingParts: [],   // tronçons indépendants du marquage en cours
                 currentMarkingType: 'solid_line',
+                currentMarkingWidthM: WALLONIA_MARKINGS.solid_line.widthM,
+                currentMarkingChained: Boolean(WALLONIA_MARKINGS.solid_line.defaultChained),
+                autoScanEnabled: false,
+                currentAutoMarking: null,
+                lastAutoDetectMs: 0,
+                showCapturedItems: true,
                 nextLetterCode: 65,     // 'A'
                 nextAnchorNumber: 1,    // R1, R2, R3, R4...
                 nextLandmarkNumber: 1,  // P1, P2, ...
@@ -1383,6 +1906,7 @@
 
                 this.closeModal();
                 overlayEl.style.display = 'flex';
+                this._syncVisibilityToggleUI();
                 this._updateARHud();
                 window.PlanEditor.trackEvent?.('ar_session_start');
 
@@ -1461,6 +1985,10 @@
             }
             if (pose && this.renderer) {
                 const activeZone = this._getActiveCaptureZone();
+                const showCaptured = !this.capture || this.capture.showCapturedItems !== false;
+                const allAnchors = this.capture
+                    ? this.capture.zones.reduce((acc, z) => acc.concat(z.anchors || []), [])
+                    : [];
                 const allVehicles = this.capture
                     ? this.capture.zones.reduce((acc, z) => acc.concat(z.vehicles), [])
                     : [];
@@ -1473,15 +2001,34 @@
                 const allMarkings = this.capture
                     ? this.capture.zones.reduce((acc, z) => acc.concat(z.markings || []), [])
                     : [];
+                const renderedAnchors = showCaptured
+                    ? allAnchors
+                    : ((activeZone && activeZone.anchors.length < 2) ? activeZone.anchors : []);
+                const renderedVehicles = showCaptured ? allVehicles : [];
+                const renderedLandmarks = showCaptured ? allLandmarks : [];
+                const renderedAreas = showCaptured ? allAreas : [];
+                const renderedMarkings = showCaptured ? allMarkings : [];
                 const currentAreaRender = (this.capture && this.capture.currentAreaPts && this.capture.currentAreaPts.length > 0)
                     ? { type: this.capture.currentAreaType || 'debris', points: this.capture.currentAreaPts }
                     : null;
-                const currentMarkingRender = (this.capture && this.capture.currentMarkingStart)
+                const autoCandidate = (this.capture && this.capture.captureMode === 'marking' && this.capture.autoScanEnabled && this.cameraAccessAvailable)
+                    ? this.capture.currentAutoMarking
+                    : null;
+                const hasActiveMarking = Boolean(
+                    this.capture && (
+                        this.capture.currentMarkingStart ||
+                        autoCandidate ||
+                        (Array.isArray(this.capture.currentMarkingParts) && this.capture.currentMarkingParts.length > 0)
+                    )
+                );
+                const currentMarkingRender = hasActiveMarking
                     ? {
                         type: this.capture.currentMarkingType || 'solid_line',
-                        widthM: (WALLONIA_MARKINGS[this.capture.currentMarkingType] || WALLONIA_MARKINGS.solid_line).widthM,
+                        widthM: this.capture.currentMarkingWidthM || (WALLONIA_MARKINGS[this.capture.currentMarkingType] || WALLONIA_MARKINGS.solid_line).widthM,
                         start: this.capture.currentMarkingStart,
-                        snapDir: this.capture.currentMarkingStart.snapDir || null
+                        parts: this.capture.currentMarkingParts || [],
+                        autoCandidate,
+                        snapDir: (this.capture.currentMarkingStart && this.capture.currentMarkingStart.snapDir) || null
                     }
                     : null;
                 const isGridActive = Boolean(
@@ -1491,7 +2038,7 @@
                     activeZone.anchors.length === 2 &&
                     this.capture.currentVehiclePts.length === 0 &&
                     (!this.capture.currentAreaPts || this.capture.currentAreaPts.length === 0) &&
-                    !this.capture.currentMarkingStart
+                    !hasActiveMarking
                 );
                 const activeGridBox = isGridActive ? this._computeRemoteGridWorldBox() : null;
                 for (let vi = 0; vi < pose.views.length; vi++) {
@@ -1504,6 +2051,13 @@
                             const snapRes = this._runCameraSnapOnView(view, req.hitPose, req.expectYellow);
                             req.resolve(snapRes);
                         }
+                        if (this.capture && this.capture.captureMode === 'marking' && this.capture.autoScanEnabled && activeZone && activeZone.anchors.length === 2 && this.lastHitPose && this.lastViewerPose) {
+                            const nowMs = Date.now();
+                            if (nowMs - (this._lastAutoScanMs || 0) >= 220) {
+                                this._lastAutoScanMs = nowMs;
+                                this._runAutoScanBEVOnView(view, this.lastHitPose, this.lastViewerPose);
+                            }
+                        }
                     } else if (vi === 0 && this._pendingMarkingSnap) {
                         const req = this._pendingMarkingSnap;
                         this._pendingMarkingSnap = null;
@@ -1515,19 +2069,31 @@
                         view.projectionMatrix,
                         view.transform.inverse.matrix,
                         isGridActive ? null : hitMatrix,
-                        activeZone ? activeZone.anchors : [],
-                        allVehicles,
+                        renderedAnchors,
+                        renderedVehicles,
                         this.capture ? this.capture.currentVehiclePts : [],
                         this.lastHitPose,
-                        allLandmarks,
+                        renderedLandmarks,
                         activeGridBox,
-                        allAreas,
+                        renderedAreas,
                         currentAreaRender,
-                        allMarkings,
+                        renderedMarkings,
                         currentMarkingRender
                     );
-                    if (vi === 0 && activeGridBox) {
-                        this._updateGridOverlayPositions(activeGridBox, view.projectionMatrix, view.transform.inverse.matrix);
+                    if (vi === 0) {
+                        if (activeGridBox) {
+                            this._updateGridOverlayPositions(activeGridBox, view.projectionMatrix, view.transform.inverse.matrix);
+                        }
+                        this._updateWorldLabels(
+                            view.projectionMatrix,
+                            view.transform.inverse.matrix,
+                            showCaptured,
+                            allAnchors,
+                            allVehicles,
+                            allLandmarks,
+                            allAreas,
+                            allMarkings
+                        );
                     }
                 }
                 if (!activeGridBox) {
@@ -1657,6 +2223,157 @@
             }
         }
 
+        // Redresse la vue caméra en Vue du ciel (BEV 8m×8m à 5 cm/px) via un shader WebGL puis détecte automatiquement le marquage choisi
+        _runAutoScanBEVOnView(view, hitPose, viewerPose) {
+            const gl = this.gl;
+            if (!gl || !this.xrGLBinding || !view || !view.camera || !hitPose || !viewerPose || !this.capture) return;
+            try {
+                const camTex = this.xrGLBinding.getCameraImage(view.camera);
+                if (!camTex) return;
+
+                const bevSize = 160;
+                const halfSizeM = 4.0; // Zone redressée 8m × 8m autour du point visé (5 cm / pixel)
+                if (!this._bevProg) {
+                    const vs = gl.createShader(gl.VERTEX_SHADER);
+                    gl.shaderSource(vs, `
+                        attribute vec2 aPos;
+                        varying vec2 vGround;
+                        void main() {
+                            vGround = aPos;
+                            gl_Position = vec4(aPos, 0.0, 1.0);
+                        }
+                    `);
+                    gl.compileShader(vs);
+                    const fs = gl.createShader(gl.FRAGMENT_SHADER);
+                    gl.shaderSource(fs, `
+                        precision highp float;
+                        varying vec2 vGround;
+                        uniform sampler2D uTex;
+                        uniform mat4 uViewProj;
+                        uniform vec3 uCenter;
+                        uniform vec3 uRight;
+                        uniform vec3 uFwd;
+                        uniform float uHalfSize;
+                        void main() {
+                            vec3 wp = uCenter + (vGround.x * uHalfSize) * uRight + (vGround.y * uHalfSize) * uFwd;
+                            vec4 clip = uViewProj * vec4(wp, 1.0);
+                            if (clip.w <= 0.12) { gl_FragColor = vec4(0.0); return; }
+                            vec2 uv = (clip.xy / clip.w) * 0.5 + 0.5;
+                            if (uv.x < 0.02 || uv.x > 0.98 || uv.y < 0.02 || uv.y > 0.98) {
+                                gl_FragColor = vec4(0.0);
+                                return;
+                            }
+                            vec3 col = texture2D(uTex, uv).rgb;
+                            gl_FragColor = vec4(col, 1.0);
+                        }
+                    `);
+                    gl.compileShader(fs);
+                    const prog = gl.createProgram();
+                    gl.attachShader(prog, vs);
+                    gl.attachShader(prog, fs);
+                    gl.linkProgram(prog);
+                    this._bevProg = prog;
+                    this._bevBuf = gl.createBuffer();
+                    gl.bindBuffer(gl.ARRAY_BUFFER, this._bevBuf);
+                    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+
+                    this._bevTex = gl.createTexture();
+                    gl.bindTexture(gl.TEXTURE_2D, this._bevTex);
+                    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, bevSize, bevSize, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+                    this._bevFbo = gl.createFramebuffer();
+                    gl.bindFramebuffer(gl.FRAMEBUFFER, this._bevFbo);
+                    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this._bevTex, 0);
+                    this._bevPixels = new Uint8Array(bevSize * bevSize * 4);
+                }
+
+                const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+                const prevVp = gl.getParameter(gl.VIEWPORT);
+                const viewProj = mulMat4(view.projectionMatrix, view.transform.inverse.matrix);
+                const cx = hitPose.x, cy = hitPose.y || 0, cz = hitPose.z;
+                const rx = viewerPose.rightX, rz = viewerPose.rightZ;
+                const fx = viewerPose.fwdX, fz = viewerPose.fwdZ;
+
+                gl.bindFramebuffer(gl.FRAMEBUFFER, this._bevFbo);
+                gl.viewport(0, 0, bevSize, bevSize);
+                gl.disable(gl.DEPTH_TEST);
+                gl.disable(gl.BLEND);
+                gl.useProgram(this._bevProg);
+                gl.activeTexture(gl.TEXTURE0);
+                gl.bindTexture(gl.TEXTURE_2D, camTex);
+                gl.uniform1i(gl.getUniformLocation(this._bevProg, 'uTex'), 0);
+                gl.uniformMatrix4fv(gl.getUniformLocation(this._bevProg, 'uViewProj'), false, viewProj);
+                gl.uniform3f(gl.getUniformLocation(this._bevProg, 'uCenter'), cx, cy, cz);
+                gl.uniform3f(gl.getUniformLocation(this._bevProg, 'uRight'), rx, 0, rz);
+                gl.uniform3f(gl.getUniformLocation(this._bevProg, 'uFwd'), fx, 0, fz);
+                gl.uniform1f(gl.getUniformLocation(this._bevProg, 'uHalfSize'), halfSizeM);
+
+                gl.bindBuffer(gl.ARRAY_BUFFER, this._bevBuf);
+                const aPos = gl.getAttribLocation(this._bevProg, 'aPos');
+                gl.enableVertexAttribArray(aPos);
+                gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+                gl.readPixels(0, 0, bevSize, bevSize, gl.RGBA, gl.UNSIGNED_BYTE, this._bevPixels);
+                gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
+                gl.viewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
+                gl.enable(gl.DEPTH_TEST);
+                gl.enable(gl.BLEND);
+
+                const mType = this.capture.currentMarkingType || 'solid_line';
+                const det = detectRoadMarkingFromBEV(this._bevPixels, bevSize, halfSizeM, mType);
+                const nowMs = Date.now();
+                if (det && det.detected) {
+                    const toWorld = (s) => ({
+                        x: cx + s.sx * rx + s.sz * fx,
+                        y: cy,
+                        z: cz + s.sx * rz + s.sz * fz
+                    });
+                    const rawStart = toWorld(det.start);
+                    const rawEnd = toWorld(det.end);
+                    const prev = this.capture.currentAutoMarking;
+                    if (prev && prev.type === mType && distanceXZ(prev.start, rawStart) < 1.2 && distanceXZ(prev.end, rawEnd) < 1.2) {
+                        const a = 0.38;
+                        this.capture.currentAutoMarking = {
+                            type: mType,
+                            start: {
+                                x: prev.start.x * (1 - a) + rawStart.x * a,
+                                y: cy,
+                                z: prev.start.z * (1 - a) + rawStart.z * a
+                            },
+                            end: {
+                                x: prev.end.x * (1 - a) + rawEnd.x * a,
+                                y: cy,
+                                z: prev.end.z * (1 - a) + rawEnd.z * a
+                            },
+                            widthM: round3(prev.widthM * (1 - a) + det.widthM * a),
+                            lengthM: round3(distanceXZ(rawStart, rawEnd)),
+                            elementsCount: det.elementsCount,
+                            snapped: true
+                        };
+                    } else {
+                        this.capture.currentAutoMarking = {
+                            type: mType,
+                            start: rawStart,
+                            end: rawEnd,
+                            widthM: det.widthM,
+                            lengthM: det.lengthM,
+                            elementsCount: det.elementsCount,
+                            snapped: true
+                        };
+                    }
+                    this.capture.lastAutoDetectMs = nowMs;
+                    this.capture.currentMarkingWidthM = this.capture.currentAutoMarking.widthM;
+                    this._syncMarkingWidthUI();
+                } else if (nowMs - (this.capture.lastAutoDetectMs || 0) > 750) {
+                    this.capture.currentAutoMarking = null;
+                }
+            } catch (e) {
+                console.warn('⚠️ [AR] Erreur Auto-scan BEV:', e);
+            }
+        }
+
         _requestCameraSnap(hitPose, expectYellow) {
             if (!this.xrSession || !this.xrGLBinding || !this.cameraAccessAvailable) {
                 return Promise.resolve(null);
@@ -1688,10 +2405,14 @@
                 this._flashARMessage('Fermez ou annulez la zone au sol en cours avant de changer de mode.');
                 return;
             }
-            if (this.capture.currentMarkingStart) {
-                this._flashARMessage('Terminez ou annulez le marquage routier en cours avant de changer de mode.');
+            if (Array.isArray(this.capture.currentMarkingParts) && this.capture.currentMarkingParts.length > 0) {
+                this._commitCurrentMarkingGroup(true);
+            }
+            if (this.capture.currentMarkingStart && !this.capture.currentMarkingStart.fromChain) {
+                this._flashARMessage('Terminez ou annulez le tronçon de marquage en cours avant de changer de mode.');
                 return;
             }
+            this.capture.currentMarkingStart = null;
             this.capture.captureMode = (mode === 'landmark' || mode === 'grid' || mode === 'area' || mode === 'marking') ? mode : 'vehicle';
             if (this.capture.captureMode === 'grid' && !this.capture.gridBox) {
                 this._initOrRecenterGridBox(false);
@@ -2020,6 +2741,97 @@
             };
         }
 
+        _syncVisibilityToggleUI() {
+            const visible = !this.capture || this.capture.showCapturedItems !== false;
+            const cb = document.getElementById('ar-hud-visibility-checkbox');
+            const lbl = document.getElementById('ar-hud-visibility-label');
+            const ico = document.getElementById('ar-hud-eye-icon');
+            const txt = document.getElementById('ar-hud-eye-txt');
+            if (cb) cb.checked = visible;
+            if (lbl) lbl.classList.toggle('active', visible);
+            if (ico) ico.textContent = visible ? '👁️' : '—';
+            if (txt) txt.textContent = visible ? 'Relevés' : 'Masqués';
+            if (!visible) {
+                const box = document.getElementById('ar-world-labels');
+                if (box) box.style.display = 'none';
+            }
+        }
+
+        _updateWorldLabels(proj, view, showCaptured, anchors, vehicles, landmarks, areas, markings) {
+            const container = document.getElementById('ar-world-labels');
+            const rootOverlay = document.getElementById('ar-xr-overlay');
+            if (!container || !rootOverlay) return;
+            if (!showCaptured) {
+                if (container.style.display !== 'none') container.style.display = 'none';
+                return;
+            }
+            if (container.style.display !== 'block') container.style.display = 'block';
+
+            const W = rootOverlay.clientWidth || window.innerWidth;
+            const H = rootOverlay.clientHeight || window.innerHeight;
+            if (W <= 0 || H <= 0) return;
+
+            const items = [];
+            for (const a of (anchors || [])) {
+                if (!a) continue;
+                const shortLbl = (a.label && a.label !== a.id) ? (a.id + ' · ' + a.label) : (a.id || 'Repère');
+                items.push({ text: shortLbl, x: a.x, y: (a.y || 0) + 0.04, z: a.z, cls: 'anchor' });
+            }
+            for (const v of (vehicles || [])) {
+                if (!v || !v.center) continue;
+                items.push({ text: '🚗 Véhicule ' + (v.letter || ''), x: v.center.x, y: (v.groundY || 0) + 0.04, z: v.center.z, cls: 'vehicle' });
+            }
+            for (const lm of (landmarks || [])) {
+                if (!lm) continue;
+                items.push({ text: '📍 ' + (lm.label || lm.id || 'Repère'), x: lm.x, y: (lm.y || 0) + 0.04, z: lm.z, cls: 'landmark' });
+            }
+            for (const ar of (areas || [])) {
+                if (!ar || !Array.isArray(ar.points) || ar.points.length === 0) continue;
+                let sx = 0, sy = 0, sz = 0;
+                for (const p of ar.points) { sx += p.x; sy += (p.y || 0); sz += p.z; }
+                const n = ar.points.length;
+                const ico = ar.type === 'hydrocarbure' ? '🛢️ ' : '🪨 ';
+                items.push({ text: ico + (ar.label || ar.id || 'Zone'), x: sx / n, y: (sy / n) + 0.04, z: sz / n, cls: 'area' });
+            }
+            for (const mk of (markings || [])) {
+                if (!mk) continue;
+                const parts = (Array.isArray(mk.parts) && mk.parts.length > 0)
+                    ? mk.parts
+                    : ((mk.start && mk.end) ? [{ start: mk.start, end: mk.end }] : []);
+                if (parts.length === 0) continue;
+                const midPart = parts[Math.floor(parts.length / 2)];
+                const mx = (midPart.start.x + midPart.end.x) / 2;
+                const my = (((midPart.start.y || 0) + (midPart.end.y || 0)) / 2) + 0.04;
+                const mz = (midPart.start.z + midPart.end.z) / 2;
+                const def = WALLONIA_MARKINGS[mk.type] || WALLONIA_MARKINGS.solid_line;
+                items.push({ text: '🛣️ ' + (mk.label || def.label), x: mx, y: my, z: mz, cls: 'marking' });
+            }
+
+            if (!this._worldLabelPool) this._worldLabelPool = [];
+            let poolIdx = 0;
+            for (const it of items) {
+                const pt2d = this._projectWorldToOverlay(it.x, it.y, it.z, proj, view, W, H);
+                if (!pt2d || pt2d.x < -60 || pt2d.x > W + 60 || pt2d.y < -30 || pt2d.y > H + 30) continue;
+                let el = this._worldLabelPool[poolIdx];
+                if (!el) {
+                    el = document.createElement('span');
+                    this._worldLabelPool.push(el);
+                    container.appendChild(el);
+                }
+                const wantedCls = 'ar-world-label ' + it.cls;
+                if (el.className !== wantedCls) el.className = wantedCls;
+                if (el.textContent !== it.text) el.textContent = it.text;
+                el.style.display = 'block';
+                el.style.transform = `translate3d(${pt2d.x.toFixed(1)}px, ${pt2d.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+                poolIdx++;
+            }
+            for (let i = poolIdx; i < this._worldLabelPool.length; i++) {
+                if (this._worldLabelPool[i].style.display !== 'none') {
+                    this._worldLabelPool[i].style.display = 'none';
+                }
+            }
+        }
+
         _updateGridOverlayPositions(worldBox, proj, view) {
             const overlay = document.getElementById('ar-grid-overlay');
             const rootOverlay = document.getElementById('ar-xr-overlay');
@@ -2259,10 +3071,14 @@
                 this._flashARMessage('Fermez ou annulez la zone au sol en cours avant de changer de zone.');
                 return;
             }
-            if (this.capture.currentMarkingStart) {
-                this._flashARMessage('Terminez ou annulez le marquage en cours avant de changer de zone.');
+            if (Array.isArray(this.capture.currentMarkingParts) && this.capture.currentMarkingParts.length > 0) {
+                this._commitCurrentMarkingGroup(true);
+            }
+            if (this.capture.currentMarkingStart && !this.capture.currentMarkingStart.fromChain) {
+                this._flashARMessage('Terminez ou annulez le tronçon de marquage en cours avant de changer de zone.');
                 return;
             }
+            this.capture.currentMarkingStart = null;
             const nextZoneId = this.capture.zones.length + 1;
             const rA = this.capture.nextAnchorNumber;
             const rB = rA + 1;
@@ -2350,24 +3166,47 @@
                 } else if (isAreaActive) {
                     placeBtn.textContent = `⬠ Poser sommet ${areaPtCount + 1}`;
                 } else if (isMarkingActive) {
-                    placeBtn.textContent = this.capture.currentMarkingStart
-                        ? '🧲 Point 2 (Valider marquage)'
-                        : '🧲 Point 1 (Aimanter peinture)';
+                    const pCount = (this.capture.currentMarkingParts || []).length;
+                    const useAuto = Boolean(this.capture.autoScanEnabled && this.cameraAccessAvailable);
+                    const autoCand = useAuto ? this.capture.currentAutoMarking : null;
+                    if (useAuto) {
+                        if (autoCand) {
+                            placeBtn.textContent = `🤖 Capturer (${formatM(autoCand.lengthM)} × ${formatM(autoCand.widthM)})`;
+                        } else {
+                            placeBtn.textContent = '🤖 Scan peinture en cours… (ou passer en Manuel)';
+                        }
+                    } else if (this.capture.currentMarkingStart) {
+                        placeBtn.textContent = pCount > 0
+                            ? `🧲 Poser fin du tronçon ${pCount + 1}`
+                            : '🧲 Point 2 (Fin du tronçon)';
+                    } else {
+                        placeBtn.textContent = pCount > 0
+                            ? `🧲 Début du tronçon ${pCount + 1}`
+                            : '🧲 Point 1 (Début du marquage)';
+                    }
                 } else {
                     placeBtn.textContent = '📍 Poser le point';
                 }
 
                 const snapBadge = document.getElementById('ar-marking-snap-badge');
                 if (snapBadge && isMarkingActive) {
-                    if (this.capture.currentMarkingStart && this.capture.currentMarkingStart.snapped) {
+                    const useAuto = Boolean(this.capture.autoScanEnabled && this.cameraAccessAvailable);
+                    const autoCand = useAuto ? this.capture.currentAutoMarking : null;
+                    if (useAuto && autoCand) {
+                        snapBadge.className = 'ar-marking-snap-badge locked';
+                        snapBadge.textContent = `🤖 Détecté : ${formatM(autoCand.lengthM)} × ${formatM(autoCand.widthM)} ✓`;
+                    } else if (useAuto) {
+                        snapBadge.className = 'ar-marking-snap-badge';
+                        snapBadge.textContent = '🤖 Auto-scan Vue du ciel actif…';
+                    } else if (this.capture.currentMarkingStart && this.capture.currentMarkingStart.snapped) {
                         snapBadge.className = 'ar-marking-snap-badge locked';
                         snapBadge.textContent = '🧲 Aimanté sur la peinture ✓';
                     } else if (this.cameraAccessAvailable) {
                         snapBadge.className = 'ar-marking-snap-badge';
-                        snapBadge.textContent = '🧲 Snap-to-line caméra prêt';
+                        snapBadge.textContent = '📐 Manuel (Snap caméra prêt)';
                     } else {
                         snapBadge.className = 'ar-marking-snap-badge';
-                        snapBadge.textContent = '📐 Pointage 2 points au sol';
+                        snapBadge.textContent = '📐 Manuel (auto indisponible)';
                     }
                 }
 
@@ -2503,10 +3342,34 @@
                 return;
             }
 
-            // Étape 2-marking : Marquage routier Wallonie avec Snap-to-line (seuillage + Hough)
+            // Étape 2-marking : Auto-scan Vue du ciel (1 clic) ou fallback Manuel 2 points + Snap-to-line
             if (this.capture.captureMode === 'marking') {
                 const mType = this.capture.currentMarkingType || 'solid_line';
                 const mDef = WALLONIA_MARKINGS[mType] || WALLONIA_MARKINGS.solid_line;
+
+                if (this.capture.autoScanEnabled && this.cameraAccessAvailable) {
+                    const cand = this.capture.currentAutoMarking;
+                    if (!cand || !cand.start || !cand.end) {
+                        this._flashARMessage('🤖 Aucune peinture détectée — cadrez mieux la chaussée ou appuyez sur « 🤖 Auto » pour passer en Manuel.');
+                        return;
+                    }
+                    if (!Array.isArray(this.capture.currentMarkingParts)) this.capture.currentMarkingParts = [];
+                    const newPart = {
+                        start: { x: round4(cand.start.x), y: round4(cand.start.y || 0), z: round4(cand.start.z) },
+                        end: { x: round4(cand.end.x), y: round4(cand.end.y || 0), z: round4(cand.end.z) },
+                        widthM: round3(Number(cand.widthM) || mDef.widthM),
+                        snapped: true
+                    };
+                    this.capture.currentMarkingParts.push(newPart);
+                    this.capture.currentMarkingWidthM = newPart.widthM;
+                    this.capture.currentAutoMarking = null;
+                    const pCount = this.capture.currentMarkingParts.length;
+                    const dLen = distanceXZ(newPart.start, newPart.end);
+                    this._flashARMessage(`🤖 ${mDef.label} capturé (${formatM(dLen)} × ${formatM(newPart.widthM)}) — avancez pour un autre tronçon ou « ✓ Valider marquage »`);
+                    this._updateARHud();
+                    return;
+                }
+
                 const snapRes = await this._requestCameraSnap(pt, mDef.yellow);
                 const finalPt = (snapRes && snapRes.snappedPt) ? snapRes.snappedPt : pt;
 
@@ -2549,21 +3412,31 @@
                     }
                 }
 
-                const mkNum = this.capture.nextMarkingNumber++;
-                if (!Array.isArray(zone.markings)) zone.markings = [];
-                zone.markings.push({
-                    id: `M${mkNum}`,
-                    type: mType,
-                    label: mDef.label,
-                    widthM: mDef.widthM,
-                    snapped: Boolean(startPt.snapped || snapRes),
+                if (!Array.isArray(this.capture.currentMarkingParts)) this.capture.currentMarkingParts = [];
+                const partWidthM = Number(this.capture.currentMarkingWidthM) || mDef.widthM;
+                const newPart = {
                     start: { x: round4(startPt.x), y: round4(startPt.y || 0), z: round4(startPt.z) },
-                    end: { x: round4(endPt.x), y: round4(endPt.y || 0), z: round4(endPt.z) }
-                });
-                this.capture.history.push({ type: 'marking', zoneId: zone.id });
-                this.capture.currentMarkingStart = null;
+                    end: { x: round4(endPt.x), y: round4(endPt.y || 0), z: round4(endPt.z) },
+                    widthM: round3(partWidthM),
+                    snapped: Boolean(startPt.snapped || snapRes)
+                };
+                this.capture.currentMarkingParts.push(newPart);
+                const partCount = this.capture.currentMarkingParts.length;
                 const dLen = distanceXZ(startPt, endPt);
-                this._flashARMessage(`✓ ${mDef.label} enregistré (${formatM(dLen)}${startPt.snapped ? ' • 🧲 aimanté' : ''})`);
+                if (this.capture.currentMarkingChained) {
+                    this.capture.currentMarkingStart = {
+                        x: endPt.x,
+                        y: endPt.y || 0,
+                        z: endPt.z,
+                        snapDir: (snapRes && snapRes.snapDir) ? snapRes.snapDir : null,
+                        snapped: Boolean(snapRes),
+                        fromChain: true
+                    };
+                    this._flashARMessage(`✓ Tronçon ${partCount} posé (${formatM(dLen)}) — continuez ou appuyez sur « ✓ Valider marquage »`);
+                } else {
+                    this.capture.currentMarkingStart = null;
+                    this._flashARMessage(`✓ Tronçon ${partCount} posé (${formatM(dLen)} × ${formatM(partWidthM)}) — ajustez la largeur ou « ✓ Valider marquage »`);
+                }
                 this._updateARHud();
                 return;
             }
@@ -2604,6 +3477,80 @@
             if (!this.capture || this.capture.currentVehiclePts.length !== 2) return;
             this._commitCurrentVehicle(this.capture.currentVehiclePts[0], this.capture.currentVehiclePts[1], null);
             this._updateARHud();
+        }
+
+        _syncMarkingWidthUI() {
+            if (!this.capture) return;
+            const mType = this.capture.currentMarkingType || 'solid_line';
+            const def = WALLONIA_MARKINGS[mType] || WALLONIA_MARKINGS.solid_line;
+            const wM = Number(this.capture.currentMarkingWidthM) || def.widthM;
+            const wRange = document.getElementById('ar-marking-width-range');
+            const wVal = document.getElementById('ar-marking-width-val');
+            const btnAuto = document.getElementById('ar-marking-autoscan-btn');
+            const btnChain = document.getElementById('ar-marking-chain-btn');
+            if (btnAuto) {
+                const canAuto = Boolean(this.cameraAccessAvailable);
+                const isAuto = canAuto && Boolean(this.capture.autoScanEnabled);
+                btnAuto.disabled = !canAuto;
+                btnAuto.classList.toggle('active', isAuto);
+                btnAuto.textContent = isAuto ? '🤖 Auto' : '📐 Manuel';
+                btnAuto.title = canAuto
+                    ? (isAuto ? 'Mode Auto-scan actif (cliquer pour passer en Manuel)' : 'Mode Manuel actif (cliquer pour activer Auto-scan)')
+                    : 'Auto-scan indisponible (caméra WebXR non supportée sur cet appareil) — mode manuel actif';
+            }
+            if (wRange) {
+                wRange.min = String(def.minW || 0.10);
+                wRange.max = String(def.maxW || 5.0);
+                wRange.step = String(def.stepW || 0.05);
+                wRange.value = String(wM);
+            }
+            if (wVal) {
+                wVal.textContent = `${wM.toFixed(2).replace('.', ',')} m`;
+            }
+            if (btnChain) {
+                const chained = Boolean(this.capture.currentMarkingChained);
+                btnChain.classList.toggle('active', chained);
+                btnChain.textContent = chained ? '🔗 Chaîné' : '✂️ Indép.';
+            }
+        }
+
+        _commitCurrentMarkingGroup(silent = false) {
+            if (!this.capture) return false;
+            const parts = this.capture.currentMarkingParts;
+            if (!Array.isArray(parts) || parts.length === 0) return false;
+            const zone = this._getActiveCaptureZone();
+            if (!zone) return false;
+            const mType = this.capture.currentMarkingType || 'solid_line';
+            const mDef = WALLONIA_MARKINGS[mType] || WALLONIA_MARKINGS.solid_line;
+            const mkNum = this.capture.nextMarkingNumber++;
+            if (!Array.isArray(zone.markings)) zone.markings = [];
+            const clonedParts = parts.map(p => ({
+                start: { x: round4(p.start.x), y: round4(p.start.y || 0), z: round4(p.start.z) },
+                end: { x: round4(p.end.x), y: round4(p.end.y || 0), z: round4(p.end.z) },
+                widthM: round3(Number(p.widthM) || mDef.widthM),
+                snapped: Boolean(p.snapped)
+            }));
+            const totalLen = clonedParts.reduce((sum, p) => sum + distanceXZ(p.start, p.end), 0);
+            const avgW = clonedParts.reduce((sum, p) => sum + p.widthM, 0) / clonedParts.length;
+            zone.markings.push({
+                id: `M${mkNum}`,
+                type: mType,
+                label: mDef.label,
+                widthM: round3(avgW),
+                snapped: clonedParts.some(p => p.snapped),
+                start: clonedParts[0].start,
+                end: clonedParts[clonedParts.length - 1].end,
+                parts: clonedParts
+            });
+            this.capture.history.push({ type: 'marking', zoneId: zone.id });
+            this.capture.currentMarkingParts = [];
+            this.capture.currentMarkingStart = null;
+            if (!silent) {
+                const pTxt = clonedParts.length > 1 ? `${clonedParts.length} tronçons • ` : '';
+                this._flashARMessage(`✓ ${mDef.label} fusionné (${pTxt}${formatM(totalLen)} × ${formatM(avgW)})`);
+            }
+            this._updateARHud();
+            return true;
         }
 
         _commitCurrentArea() {
@@ -2692,8 +3639,17 @@
             // Phase relevé (2 ancrages verrouillés) : annuler UNIQUEMENT dans l'outil actif
             const mode = this.capture.captureMode || 'vehicle';
             if (mode === 'marking') {
-                if (this.capture.currentMarkingStart) {
+                const parts = this.capture.currentMarkingParts || [];
+                if (this.capture.currentMarkingStart && !this.capture.currentMarkingStart.fromChain) {
                     this.capture.currentMarkingStart = null;
+                } else if (parts.length > 0) {
+                    parts.pop();
+                    if (this.capture.currentMarkingChained && parts.length > 0) {
+                        const prevEnd = parts[parts.length - 1].end;
+                        this.capture.currentMarkingStart = { x: prevEnd.x, y: prevEnd.y || 0, z: prevEnd.z, snapDir: null, snapped: false, fromChain: true };
+                    } else {
+                        this.capture.currentMarkingStart = null;
+                    }
                 } else if (Array.isArray(zone.markings) && zone.markings.length > 0) {
                     zone.markings.pop();
                     this.capture.nextMarkingNumber = Math.max(1, this.capture.nextMarkingNumber - 1);
@@ -2751,6 +3707,7 @@
             const summaryEl = document.getElementById('ar-hud-summary');
             const btnAutoW = document.getElementById('ar-hud-autowidth-btn');
             const btnCloseArea = document.getElementById('ar-hud-closearea-btn');
+            const btnCloseMarking = document.getElementById('ar-hud-closemarking-btn');
             const btnNewZone = document.getElementById('ar-hud-newzone-btn');
             const btnUndo = document.getElementById('ar-hud-undo-btn');
             const btnFinish = document.getElementById('ar-hud-finish-btn');
@@ -2773,7 +3730,9 @@
             const aCount = zone.anchors.length;
             const vPts = this.capture.currentVehiclePts;
             const areaPts = this.capture.currentAreaPts || [];
-            const hasMarkingInProgress = Boolean(this.capture.currentMarkingStart);
+            const markingParts = this.capture.currentMarkingParts || [];
+            const hasMarkingStart = Boolean(this.capture.currentMarkingStart && !this.capture.currentMarkingStart.fromChain);
+            const hasMarkingInProgress = hasMarkingStart || markingParts.length > 0;
             const isLandmarkMode = this.capture.captureMode === 'landmark';
             const isGridMode = this.capture.captureMode === 'grid';
             const isAreaMode = this.capture.captureMode === 'area';
@@ -2791,7 +3750,7 @@
                     : `Nom du Repère R${nextAnchorNum} (ex. Poteau, Coin façade…)`;
             }
             if (modeSwitch) {
-                modeSwitch.style.display = (aCount === 2 && vPts.length === 0 && areaPts.length === 0 && !hasMarkingInProgress) ? 'flex' : 'none';
+                modeSwitch.style.display = (aCount === 2 && vPts.length === 0 && areaPts.length === 0 && !hasMarkingStart) ? 'flex' : 'none';
             }
             if (btnModeVeh) btnModeVeh.classList.toggle('active', !isLandmarkMode && !isGridMode && !isAreaMode && !isMarkingMode);
             if (btnModeGrid) btnModeGrid.classList.toggle('active', isGridMode);
@@ -2834,15 +3793,30 @@
                 if (subEl) subEl.textContent = 'Glissez ✥ pour déplacer la box, glissez ou tapez une pastille (↻, L, l, H, P) pour ajuster finement.';
             } else if (isMarkingMode && vPts.length === 0) {
                 const mDef = WALLONIA_MARKINGS[this.capture.currentMarkingType] || WALLONIA_MARKINGS.solid_line;
+                const pCount = markingParts.length;
+                this._syncMarkingWidthUI();
+                const partsBadge = document.getElementById('ar-marking-parts-badge');
+                if (partsBadge) {
+                    partsBadge.style.display = pCount > 0 ? 'inline-flex' : 'none';
+                    partsBadge.textContent = `${pCount} tronçon${pCount > 1 ? 's' : ''}`;
+                }
                 if (stepEl) {
-                    stepEl.textContent = hasMarkingInProgress
-                        ? `Zone ${zone.id} • ${mDef.label} (2/2 : Fin)`
-                        : `Zone ${zone.id} • ${mDef.label} (1/2 : Début)`;
+                    if (pCount > 0) {
+                        stepEl.textContent = `Zone ${zone.id} • ${mDef.label} (${pCount} tronçon${pCount > 1 ? 's' : ''})`;
+                    } else {
+                        stepEl.textContent = this.capture.currentMarkingStart
+                            ? `Zone ${zone.id} • ${mDef.label} (2/2 : Fin)`
+                            : `Zone ${zone.id} • ${mDef.label} (1/2 : Début)`;
+                    }
                 }
                 if (subEl) {
-                    subEl.textContent = hasMarkingInProgress
-                        ? 'Avancez jusqu\'à l\'extrémité du marquage et appuyez sur « Point 2 ».'
-                        : 'Pointez la peinture au sol : la détection (seuillage + Hough) aimante automatiquement le tracé.';
+                    if (pCount > 0) {
+                        subEl.textContent = 'Ajustez la largeur visuellement, ajoutez un tronçon suivant ou appuyez sur « ✓ Valider marquage ».';
+                    } else {
+                        subEl.textContent = this.capture.currentMarkingStart
+                            ? 'Visez (ou marchez jusqu\'à) la fin du marquage et ajustez la largeur visuelle si besoin.'
+                            : 'Pointez le début du marquage au sol (largeur ajustable en direct avec le curseur).';
+                    }
                 }
             } else if (isAreaMode && vPts.length === 0) {
                 const typeTxt = this.capture.currentAreaType === 'hydrocarbure' ? 'Hydrocarbure' : 'Zone de débris';
@@ -2872,6 +3846,9 @@
             if (btnCloseArea) {
                 btnCloseArea.style.display = (aCount === 2 && isAreaMode && areaPts.length >= 3) ? 'inline-block' : 'none';
             }
+            if (btnCloseMarking) {
+                btnCloseMarking.style.display = (aCount === 2 && isMarkingMode && markingParts.length >= 1) ? 'inline-block' : 'none';
+            }
             if (btnNewZone) {
                 btnNewZone.style.display = (aCount === 2 && vPts.length === 0 && areaPts.length === 0) ? 'inline-block' : 'none';
             }
@@ -2885,7 +3862,7 @@
                 (z.landmarks && z.landmarks.length >= 1) ||
                 (z.areas && z.areas.length >= 1) ||
                 (z.markings && z.markings.length >= 1)
-            ));
+            )) || (aCount === 2 && markingParts.length >= 1);
             if (btnUndo) {
                 let canUndo = false;
                 if (aCount < 2) {
@@ -2916,6 +3893,9 @@
         }
 
         async _finishARSession(saveCapture) {
+            if (saveCapture && this.capture && Array.isArray(this.capture.currentMarkingParts) && this.capture.currentMarkingParts.length > 0) {
+                this._commitCurrentMarkingGroup(true);
+            }
             if (saveCapture && this.capture && Array.isArray(this.capture.zones)) {
                 const validZones = this.capture.zones
                     .filter(z => z.anchors.length === 2 && (
@@ -2959,15 +3939,26 @@
                                 points: (ar.points || []).map(p => ({ x: round4(p.x), z: round4(p.z) }))
                             })),
                             markings: (z.markings || []).map((mk, mIdx) => {
-                                const def = WALLONIA_MARKINGS[mk.type] || WALLONIA_MARKINGS.solid_line;
+                                const mType = WALLONIA_MARKINGS[mk.type] ? mk.type : 'solid_line';
+                                const def = WALLONIA_MARKINGS[mType];
+                                const rawParts = (Array.isArray(mk.parts) && mk.parts.length > 0)
+                                    ? mk.parts
+                                    : [{ start: mk.start, end: mk.end, widthM: mk.widthM, snapped: mk.snapped }];
+                                const normParts = rawParts.map(p => ({
+                                    start: { x: round4(p.start.x), z: round4(p.start.z) },
+                                    end: { x: round4(p.end.x), z: round4(p.end.z) },
+                                    widthM: round3(Number(p.widthM) || Number(mk.widthM) || def.widthM),
+                                    snapped: Boolean(p.snapped)
+                                }));
                                 return {
                                     id: mk.id || `M${mIdx + 1}`,
-                                    type: WALLONIA_MARKINGS[mk.type] ? mk.type : 'solid_line',
+                                    type: mType,
                                     label: mk.label || def.label,
-                                    widthM: Number(mk.widthM) || def.widthM,
-                                    snapped: Boolean(mk.snapped),
-                                    start: { x: round4(mk.start.x), z: round4(mk.start.z) },
-                                    end: { x: round4(mk.end.x), z: round4(mk.end.z) }
+                                    widthM: round3(Number(mk.widthM) || normParts[0].widthM),
+                                    snapped: Boolean(mk.snapped || normParts.some(p => p.snapped)),
+                                    start: normParts[0].start,
+                                    end: normParts[normParts.length - 1].end,
+                                    parts: normParts
                                 };
                             })
                         };
@@ -3024,6 +4015,12 @@
             this._camReadTex = null;
             this._camBlitProg = null;
             this._camBlitBuf = null;
+            this._bevFbo = null;
+            this._bevTex = null;
+            this._bevProg = null;
+            this._bevBuf = null;
+            this._bevPixels = null;
+            this._lastAutoScanMs = 0;
             this.lastHitPose = null;
             this._setNightMode(false);
             this._hideLowLightBanner();
@@ -3035,6 +4032,12 @@
             }
             const gridOverlay = document.getElementById('ar-grid-overlay');
             if (gridOverlay) gridOverlay.style.display = 'none';
+            const worldLabels = document.getElementById('ar-world-labels');
+            if (worldLabels) {
+                worldLabels.innerHTML = '';
+                worldLabels.style.display = 'none';
+            }
+            this._worldLabelPool = [];
             this.gridHighlightAxis = null;
             this._isSlidingFineBar = false;
             if (this._gridLandscapeLocked) {
@@ -3196,19 +4199,34 @@
                 if (Array.isArray(zRaw.markings)) {
                     for (let i = 0; i < zRaw.markings.length; i++) {
                         const mk = zRaw.markings[i];
-                        if (!mk || !mk.start || !mk.end) continue;
-                        if (!Number.isFinite(Number(mk.start.x)) || !Number.isFinite(Number(mk.start.z)) ||
-                            !Number.isFinite(Number(mk.end.x)) || !Number.isFinite(Number(mk.end.z))) continue;
+                        if (!mk) continue;
                         const mType = WALLONIA_MARKINGS[mk.type] ? mk.type : 'solid_line';
                         const def = WALLONIA_MARKINGS[mType];
+                        const rawParts = (Array.isArray(mk.parts) && mk.parts.length > 0)
+                            ? mk.parts
+                            : ((mk.start && mk.end) ? [{ start: mk.start, end: mk.end, widthM: mk.widthM, snapped: mk.snapped }] : []);
+                        const validParts = [];
+                        for (const p of rawParts) {
+                            if (!p || !p.start || !p.end) continue;
+                            if (!Number.isFinite(Number(p.start.x)) || !Number.isFinite(Number(p.start.z)) ||
+                                !Number.isFinite(Number(p.end.x)) || !Number.isFinite(Number(p.end.z))) continue;
+                            validParts.push({
+                                start: { x: Number(p.start.x), z: Number(p.start.z) },
+                                end: { x: Number(p.end.x), z: Number(p.end.z) },
+                                widthM: Number(p.widthM) || Number(mk.widthM) || def.widthM,
+                                snapped: Boolean(p.snapped)
+                            });
+                        }
+                        if (validParts.length === 0) continue;
                         markings.push({
                             id: mk.id || `M${i + 1}`,
                             type: mType,
                             label: String(mk.label || def.label),
-                            widthM: Number(mk.widthM) || def.widthM,
-                            snapped: Boolean(mk.snapped),
-                            start: { x: Number(mk.start.x), z: Number(mk.start.z) },
-                            end: { x: Number(mk.end.x), z: Number(mk.end.z) }
+                            widthM: Number(mk.widthM) || validParts[0].widthM,
+                            snapped: Boolean(mk.snapped || validParts.some(p => p.snapped)),
+                            start: validParts[0].start,
+                            end: validParts[validParts.length - 1].end,
+                            parts: validParts
                         });
                     }
                 }
@@ -3439,11 +4457,16 @@
                     const row = document.createElement('div');
                     row.className = 'ar-area-summary-row';
                     if (zones.length > 1) row.style.marginTop = '5px';
-                    const lenM = distanceXZ(mk.start, mk.end);
+                    const parts = (Array.isArray(mk.parts) && mk.parts.length > 0)
+                        ? mk.parts
+                        : [{ start: mk.start, end: mk.end, widthM: mk.widthM }];
+                    const lenM = parts.reduce((acc, p) => acc + distanceXZ(p.start, p.end), 0);
                     const def = WALLONIA_MARKINGS[mk.type] || WALLONIA_MARKINGS.solid_line;
+                    const wM = Number(mk.widthM) || def.widthM;
+                    const partsInfo = parts.length > 1 ? ` (${parts.length} tronçons)` : '';
                     row.innerHTML = `
-                        <span class="ar-marking-summary-badge">🛣️ ${escapeHtml(mk.label || def.label)}${mk.snapped ? ' 🧲' : ''}</span>
-                        <span class="ar-area-surface">${formatM(lenM)}</span>
+                        <span class="ar-marking-summary-badge">🛣️ ${escapeHtml(mk.label || def.label)}${partsInfo}${mk.snapped ? ' 🧲' : ''}</span>
+                        <span class="ar-area-surface">${formatM(lenM)} × ${formatM(wM)}</span>
                     `;
                     targetContainer.appendChild(row);
                 });
@@ -4175,113 +5198,133 @@
             return true;
         }
 
-        // Exporte un marquage routier wallon capturé en AR en objet vectoriel Fabric.js propre sur le calque Dessin
+        // Exporte un marquage routier wallon (1 ou plusieurs tronçons indépendants) fusionné en UN seul objet Fabric.js par marquage relevé
         _addRoadMarkingToPlan(drawingLayer, mk, transform) {
-            if (!drawingLayer || !drawingLayer.fabricCanvas || !mk || !mk.start || !mk.end) return false;
+            if (!drawingLayer || !drawingLayer.fabricCanvas || !mk) return false;
+            const rawParts = (Array.isArray(mk.parts) && mk.parts.length > 0)
+                ? mk.parts
+                : ((mk.start && mk.end) ? [{ start: mk.start, end: mk.end, widthM: mk.widthM }] : []);
+            if (rawParts.length === 0) return false;
+
             const canvas = drawingLayer.fabricCanvas;
-            const p1 = transform.mapPoint(mk.start);
-            const p2 = transform.mapPoint(mk.end);
-            const dx = p2.x - p1.x;
-            const dy = p2.y - p1.y;
-            const lenPx = Math.hypot(dx, dy);
-            if (lenPx < 2) return false;
-
-            const ux = dx / lenPx, uy = dy / lenPx;
-            const nx = -uy, ny = ux;
             const pxPerM = transform.pxPerM || 20;
+            const def = WALLONIA_MARKINGS[mk.type] || WALLONIA_MARKINGS.solid_line;
             const strokeColor = mk.type === 'yellow_dashed' ? '#d97706' : '#111111';
-
-            if (mk.type === 'solid_line' || mk.type === 'dashed_line' || mk.type === 'yellow_dashed' || mk.type === 'stop_line') {
-                const isStop = mk.type === 'stop_line';
-                const isDashed = mk.type === 'dashed_line' || mk.type === 'yellow_dashed';
-                const line = new fabric.Line([p1.x, p1.y, p2.x, p2.y], {
-                    stroke: strokeColor,
-                    strokeWidth: isStop ? Math.max(4, 0.40 * pxPerM) : 2.2,
-                    strokeDashArray: isDashed ? [Math.max(6, 0.7 * pxPerM), Math.max(5, 0.6 * pxPerM)] : null,
-                    selectable: true,
-                    evented: true,
-                    isARRoadMarking: true,
-                    arMarkingType: mk.type
-                });
-                canvas.add(line);
-                canvas.renderAll();
-                return true;
-            }
-
             const elements = [];
-            if (mk.type === 'double_solid' || mk.type === 'mixed_line') {
-                const off = Math.max(2.5, 0.12 * pxPerM);
-                elements.push(new fabric.Line([p1.x + nx * off, p1.y + ny * off, p2.x + nx * off, p2.y + ny * off], {
-                    stroke: strokeColor, strokeWidth: 2
-                }));
-                elements.push(new fabric.Line([p1.x - nx * off, p1.y - ny * off, p2.x - nx * off, p2.y - ny * off], {
-                    stroke: strokeColor,
-                    strokeWidth: 2,
-                    strokeDashArray: mk.type === 'mixed_line' ? [Math.max(6, 0.7 * pxPerM), Math.max(5, 0.6 * pxPerM)] : null
-                }));
-            } else if (mk.type === 'cycle_lane') {
-                const hw = Math.max(8, ((mk.widthM || 1.5) * pxPerM) / 2);
-                const dash = [Math.max(5, 0.6 * pxPerM), Math.max(4, 0.5 * pxPerM)];
-                elements.push(new fabric.Line([p1.x + nx * hw, p1.y + ny * hw, p2.x + nx * hw, p2.y + ny * hw], {
-                    stroke: strokeColor, strokeWidth: 1.8, strokeDashArray: dash
-                }));
-                elements.push(new fabric.Line([p1.x - nx * hw, p1.y - ny * hw, p2.x - nx * hw, p2.y - ny * hw], {
-                    stroke: strokeColor, strokeWidth: 1.8, strokeDashArray: dash
-                }));
-            } else if (mk.type === 'crosswalk') {
-                const hw = Math.max(12, ((mk.widthM || 2.5) * pxPerM) / 2);
-                const barW = Math.max(4, 0.45 * pxPerM);
-                const step = Math.max(8, 0.90 * pxPerM);
-                for (let d = step / 2; d < lenPx; d += step) {
-                    const cx = p1.x + ux * d;
-                    const cy = p1.y + uy * d;
-                    elements.push(new fabric.Line([cx - nx * hw, cy - ny * hw, cx + nx * hw, cy + ny * hw], {
-                        stroke: '#111111',
-                        strokeWidth: barW
+
+            for (const part of rawParts) {
+                if (!part || !part.start || !part.end) continue;
+                const p1 = transform.mapPoint(part.start);
+                const p2 = transform.mapPoint(part.end);
+                const dx = p2.x - p1.x;
+                const dy = p2.y - p1.y;
+                const lenPx = Math.hypot(dx, dy);
+                if (lenPx < 2) continue;
+
+                const ux = dx / lenPx, uy = dy / lenPx;
+                const nx = -uy, ny = ux;
+                const partWidthM = Number(part.widthM) || Number(mk.widthM) || def.widthM;
+
+                if (mk.type === 'solid_line' || mk.type === 'dashed_line' || mk.type === 'yellow_dashed' || mk.type === 'stop_line') {
+                    const isStop = mk.type === 'stop_line';
+                    const isDashed = mk.type === 'dashed_line' || mk.type === 'yellow_dashed';
+                    const strokeW = isStop
+                        ? Math.max(4, partWidthM * pxPerM)
+                        : Math.max(2, partWidthM * pxPerM);
+                    elements.push(new fabric.Line([p1.x, p1.y, p2.x, p2.y], {
+                        stroke: strokeColor,
+                        strokeWidth: strokeW,
+                        strokeLineCap: 'butt',
+                        strokeDashArray: isDashed ? [Math.max(6, 0.7 * pxPerM), Math.max(5, 0.6 * pxPerM)] : null
                     }));
-                }
-            } else if (mk.type === 'yield_line') {
-                const base = Math.max(5, 0.40 * pxPerM);
-                const tipH = Math.max(6, 0.50 * pxPerM);
-                const step = Math.max(8, 0.65 * pxPerM);
-                for (let d = step / 2; d < lenPx - base / 2; d += step) {
-                    const mx = p1.x + ux * d;
-                    const my = p1.y + uy * d;
-                    const triPts = [
-                        { x: mx - ux * (base / 2), y: my - uy * (base / 2) },
-                        { x: mx + ux * (base / 2), y: my + uy * (base / 2) },
-                        { x: mx + nx * tipH, y: my + ny * tipH }
-                    ];
-                    elements.push(new fabric.Polygon(triPts, {
-                        fill: '#ffffff',
-                        stroke: '#111111',
-                        strokeWidth: 1.5
+                } else if (mk.type === 'double_solid' || mk.type === 'mixed_line') {
+                    const off = Math.max(2.5, (partWidthM * pxPerM) * 0.36);
+                    elements.push(new fabric.Line([p1.x + nx * off, p1.y + ny * off, p2.x + nx * off, p2.y + ny * off], {
+                        stroke: strokeColor, strokeWidth: 2
                     }));
-                }
-            } else if (mk.type === 'hatched_zone') {
-                const hw = Math.max(8, ((mk.widthM || 1.2) * pxPerM) / 2);
-                elements.push(new fabric.Line([p1.x + nx * hw, p1.y + ny * hw, p2.x + nx * hw, p2.y + ny * hw], {
-                    stroke: '#111111', strokeWidth: 1.6
-                }));
-                elements.push(new fabric.Line([p1.x - nx * hw, p1.y - ny * hw, p2.x - nx * hw, p2.y - ny * hw], {
-                    stroke: '#111111', strokeWidth: 1.6
-                }));
-                const step = Math.max(6, 0.65 * pxPerM);
-                for (let d = 0; d < lenPx - step * 0.4; d += step) {
-                    const d2 = Math.min(lenPx, d + step * 0.85);
-                    elements.push(new fabric.Line([
-                        p1.x + ux * d - nx * hw, p1.y + uy * d - ny * hw,
-                        p1.x + ux * d2 + nx * hw, p1.y + uy * d2 + ny * hw
-                    ], { stroke: '#111111', strokeWidth: 1.2 }));
+                    elements.push(new fabric.Line([p1.x - nx * off, p1.y - ny * off, p2.x - nx * off, p2.y - ny * off], {
+                        stroke: strokeColor,
+                        strokeWidth: 2,
+                        strokeDashArray: mk.type === 'mixed_line' ? [Math.max(6, 0.7 * pxPerM), Math.max(5, 0.6 * pxPerM)] : null
+                    }));
+                } else if (mk.type === 'cycle_lane') {
+                    const hw = Math.max(6, (partWidthM * pxPerM) / 2);
+                    const dash = [Math.max(5, 0.6 * pxPerM), Math.max(4, 0.5 * pxPerM)];
+                    elements.push(new fabric.Line([p1.x + nx * hw, p1.y + ny * hw, p2.x + nx * hw, p2.y + ny * hw], {
+                        stroke: strokeColor, strokeWidth: 1.8, strokeDashArray: dash
+                    }));
+                    elements.push(new fabric.Line([p1.x - nx * hw, p1.y - ny * hw, p2.x - nx * hw, p2.y - ny * hw], {
+                        stroke: strokeColor, strokeWidth: 1.8, strokeDashArray: dash
+                    }));
+                } else if (mk.type === 'crosswalk') {
+                    const hw = Math.max(10, (partWidthM * pxPerM) / 2);
+                    const barW = Math.max(4, 0.45 * pxPerM);
+                    const step = Math.max(8, 0.90 * pxPerM);
+                    for (let d = step / 2; d < lenPx; d += step) {
+                        const cx = p1.x + ux * d;
+                        const cy = p1.y + uy * d;
+                        elements.push(new fabric.Line([cx - nx * hw, cy - ny * hw, cx + nx * hw, cy + ny * hw], {
+                            stroke: '#111111',
+                            strokeWidth: barW
+                        }));
+                    }
+                } else if (mk.type === 'yield_line') {
+                    const tipH = Math.max(6, partWidthM * pxPerM);
+                    const base = Math.max(5, tipH * 0.80);
+                    const step = Math.max(8, base * 1.60);
+                    for (let d = step / 2; d < lenPx - base / 2; d += step) {
+                        const mx = p1.x + ux * d;
+                        const my = p1.y + uy * d;
+                        const triPts = [
+                            { x: mx - ux * (base / 2), y: my - uy * (base / 2) },
+                            { x: mx + ux * (base / 2), y: my + uy * (base / 2) },
+                            { x: mx + nx * tipH, y: my + ny * tipH }
+                        ];
+                        elements.push(new fabric.Polygon(triPts, {
+                            fill: '#ffffff',
+                            stroke: '#111111',
+                            strokeWidth: 1.5
+                        }));
+                    }
+                } else if (mk.type === 'hatched_zone') {
+                    const hw = Math.max(6, (partWidthM * pxPerM) / 2);
+                    elements.push(new fabric.Line([p1.x + nx * hw, p1.y + ny * hw, p2.x + nx * hw, p2.y + ny * hw], {
+                        stroke: '#111111', strokeWidth: 1.6
+                    }));
+                    elements.push(new fabric.Line([p1.x - nx * hw, p1.y - ny * hw, p2.x - nx * hw, p2.y - ny * hw], {
+                        stroke: '#111111', strokeWidth: 1.6
+                    }));
+                    const step = Math.max(6, 0.65 * pxPerM);
+                    for (let d = 0; d < lenPx - step * 0.4; d += step) {
+                        const d2 = Math.min(lenPx, d + step * 0.85);
+                        elements.push(new fabric.Line([
+                            p1.x + ux * d - nx * hw, p1.y + uy * d - ny * hw,
+                            p1.x + ux * d2 + nx * hw, p1.y + uy * d2 + ny * hw
+                        ], { stroke: '#111111', strokeWidth: 1.2 }));
+                    }
                 }
             }
 
             if (elements.length === 0) return false;
+            if (elements.length === 1) {
+                elements[0].set({
+                    selectable: true,
+                    evented: true,
+                    isARRoadMarking: true,
+                    arMarkingType: mk.type,
+                    arMarkingId: mk.id || null
+                });
+                canvas.add(elements[0]);
+                canvas.renderAll();
+                return true;
+            }
             const grp = new fabric.Group(elements, {
                 selectable: true,
                 evented: true,
+                perPixelTargetFind: true,
                 isARRoadMarking: true,
-                arMarkingType: mk.type
+                arMarkingType: mk.type,
+                arMarkingId: mk.id || null
             });
             canvas.add(grp);
             canvas.renderAll();
@@ -4318,6 +5361,7 @@
     window.PlanEditor.ARRoadSnap = {
         WALLONIA_MARKINGS,
         detectRoadLineFromRGBA,
+        detectRoadMarkingFromBEV,
         mulMat4,
         invertMat4,
         unprojectNdcToGround

@@ -15,7 +15,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
     <!-- Ajout de la bibliothèque jsPDF -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=20261216-7">
+    <link rel="stylesheet" href="style.css?v=20261216-12">
     <!-- Statistiques anonymes sans cookies (Umami Cloud — production didch4000.github.io uniquement) -->
     <script defer src="https://cloud.umami.is/script.js" data-website-id="d752cee3-1964-4d2b-a9f8-65ff2edcdc20" data-domains="didch4000.github.io"></script>
 </head>
@@ -1211,6 +1211,7 @@
     <!-- Canvas WebGL + DOM Overlay plein écran pour la session WebXR AR Android -->
     <canvas id="ar-xr-canvas" style="display: none;"></canvas>
     <div id="ar-xr-overlay" class="ar-xr-overlay" style="display: none;">
+        <div id="ar-world-labels" class="ar-world-labels" aria-hidden="true"></div>
         <div class="ar-hud-top">
             <div class="ar-hud-header-row">
                 <span id="ar-hud-tracking" class="ar-hud-pill searching">Initialisation AR…</span>
@@ -1262,6 +1263,11 @@
                 <div id="ar-hud-marking-box" class="ar-hud-anchor-box" style="display: none;">
                     <div class="ar-marking-status-row">
                         <span id="ar-marking-snap-badge" class="ar-marking-snap-badge">🧲 Snap-to-line (Hough)</span>
+                        <div class="ar-marking-meta-right">
+                            <span id="ar-marking-parts-badge" class="ar-marking-parts-badge" style="display: none;">0 tronçon</span>
+                            <button type="button" id="ar-marking-autoscan-btn" class="ar-marking-auto-btn" title="Détection automatique Vue du ciel (début, fin, largeur) ou bascule manuelle">📐 Manuel</button>
+                            <button type="button" id="ar-marking-chain-btn" class="ar-marking-chain-btn active" title="Enchaîner automatiquement le tronçon suivant au bout du précédent">🔗 Chaîné</button>
+                        </div>
                     </div>
                     <div class="ar-marking-chips" id="ar-marking-type-chips">
                         <button type="button" class="ar-marking-chip active" data-mtype="solid_line">━ Continue</button>
@@ -1274,6 +1280,14 @@
                         <button type="button" class="ar-marking-chip" data-mtype="cycle_lane">🚲 Piste cyclable</button>
                         <button type="button" class="ar-marking-chip" data-mtype="yellow_dashed">🟨 Jaune bordure</button>
                         <button type="button" class="ar-marking-chip" data-mtype="hatched_zone">▤ Zone évitement</button>
+                    </div>
+                    <div id="ar-marking-width-bar" class="ar-marking-width-bar">
+                        <span class="ar-marking-width-lbl">↔ Larg.</span>
+                        <button type="button" id="ar-marking-width-minus" class="ar-marking-w-btn" aria-label="Réduire la largeur">−</button>
+                        <input type="range" id="ar-marking-width-range" class="ar-marking-w-range" min="0.10" max="0.50" step="0.05" value="0.15">
+                        <button type="button" id="ar-marking-width-plus" class="ar-marking-w-btn" aria-label="Augmenter la largeur">+</button>
+                        <span id="ar-marking-width-val" class="ar-marking-w-val">0,15 m</span>
+                        <button type="button" id="ar-marking-width-reset" class="ar-marking-w-reset" title="Largeur réglementaire par défaut">↺</button>
                     </div>
                 </div>
                 <div id="ar-hud-live-dist" class="ar-hud-live-dist" style="display: none;">Distance : 0,00 m</div>
@@ -1315,12 +1329,18 @@
             <div class="ar-hud-quick-row">
                 <button type="button" id="ar-grid-recenter-btn" class="ar-hud-mini-btn recenter" style="display: none;" title="Recentrer la box 3D au milieu de l'écran">🎯 Recentrer</button>
                 <button type="button" id="ar-grid-orient-btn" class="ar-hud-mini-btn orient" style="display: none;" title="Basculer l'orientation Paysage / Portrait">📱↻ Paysage</button>
+                <label id="ar-hud-visibility-label" class="ar-hud-eye-toggle active" title="Afficher ou masquer les éléments déjà relevés et leurs noms au sol">
+                    <input type="checkbox" id="ar-hud-visibility-checkbox" checked>
+                    <span id="ar-hud-eye-icon" class="ar-hud-eye-icon" aria-hidden="true">👁️</span>
+                    <span id="ar-hud-eye-txt" class="ar-hud-eye-txt">Relevés</span>
+                </label>
                 <button type="button" id="ar-hud-night-btn" class="ar-hud-mini-btn night" title="Activer / désactiver le mode contraste nuit">🌙 Nuit</button>
             </div>
             <div class="ar-hud-btn-row">
                 <button type="button" id="ar-hud-undo-btn" class="ar-hud-btn secondary">↩ Annuler</button>
                 <button type="button" id="ar-hud-autowidth-btn" class="ar-hud-btn secondary" style="display: none;">Largeur 1,80 m</button>
                 <button type="button" id="ar-hud-closearea-btn" class="ar-hud-btn area-close" style="display: none;">✓ Fermer la zone</button>
+                <button type="button" id="ar-hud-closemarking-btn" class="ar-hud-btn area-close" style="display: none;">✓ Valider marquage</button>
                 <button type="button" id="ar-hud-newzone-btn" class="ar-hud-btn secondary" style="display: none;">📍 + Nouvelle zone</button>
                 <button type="button" id="ar-hud-finish-btn" class="ar-hud-btn success" disabled>✓ Terminer</button>
             </div>
@@ -1429,15 +1449,15 @@
     <script src="modules/tools.js?v=20261216-1"></script>
     <script src="modules/project.js?v=20261213-1"></script>
     <script src="modules/ui.js?v=20261216-4"></script>
-    <script src="modules/export.js?v=20261213-6"></script>
+    <script src="modules/export.js?v=20261216-2"></script>
     <script src="modules/walonmap.js?v=20261216-1"></script>
-    <script src="modules/events.js?v=20261216-4"></script>
+    <script src="modules/events.js?v=20261216-6"></script>
 	<script src="modules/projections.js?v=20261213-3"></script>
     <script src="modules/layer-transform.js?v=20260916-3"></script>
     <!-- 2bis. Mode guidé (primo-utilisateurs) -->
     <script src="modules/guide.js?v=20261215-2"></script>
     <!-- 2bis-ar. Relevé véhicules en Réalité Augmentée (WebXR Android, expérimental) -->
-    <script src="modules/ar-survey.js?v=20261216-2"></script>
+    <script src="modules/ar-survey.js?v=20261216-6"></script>
     <!-- 3. Enfin l'initialisation -->
     <script src="app.js?v=20261210-1"></script>
 </body>
