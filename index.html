@@ -15,7 +15,35 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
     <!-- Ajout de la bibliothèque jsPDF -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=20261216-12">
+    <link rel="stylesheet" href="style.css?v=20261217-1">
+    <!-- Variant Launch SDK (WebXR AR sur iPhone via App Clip — palier gratuit 3 000 vues/mois)
+         IMPORTANT : le script n'est JAMAIS chargé sur PC, Android ni en navigation Safari normale.
+         Il est injecté ici UNIQUEMENT sur iOS lorsque la page est ouverte via l'App Clip pour un relevé AR (?ar_ios=1). -->
+    <script>
+        window.PlanEditor = window.PlanEditor || {};
+        // Clé SDK Variant Launch (palier gratuit 3 000 vues/mois — https://launch.variant3d.com)
+        window.PlanEditor.VARIANT_LAUNCH_SDK_KEY = 'x4tT2QdhvMgoVB3nSfzDBcIpPdNZBUGm';
+        (function() {
+            try {
+                var ua = navigator.userAgent || '';
+                var isIOS = /iPhone|iPad|iPod/i.test(ua) ||
+                    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+                var params = new URLSearchParams(window.location.search || '');
+                var isARLaunch = params.get('ar_ios') === '1';
+                var key = (window.PlanEditor.VARIANT_LAUNCH_SDK_KEY || '').trim();
+                if (isIOS && isARLaunch) {
+                    window.PlanEditor._isIOSARLaunch = true;
+                    if (key) {
+                        window.PlanEditor._vlaunchHeadRequested = true;
+                        var s = document.createElement('script');
+                        s.src = 'https://launchar.app/sdk/v1?key=' + encodeURIComponent(key);
+                        s.async = false;
+                        document.head.appendChild(s);
+                    }
+                }
+            } catch (e) { /* silencieux */ }
+        })();
+    </script>
     <!-- Statistiques anonymes sans cookies (Umami Cloud — production didch4000.github.io uniquement) -->
     <script defer src="https://cloud.umami.is/script.js" data-website-id="d752cee3-1964-4d2b-a9f8-65ff2edcdc20" data-domains="didch4000.github.io"></script>
 </head>
@@ -80,7 +108,7 @@
                 <strong>Ajouter Objet :</strong>
                 <button id="btn-add-signs" title="Ajouter un Panneau">🚦</button>
                 <button id="btn-add-car" title="Ajouter Voiture">🚗</button>
-                <button id="btn-ar-survey" title="Relevé de véhicules en Réalité Augmentée — Android / WebXR (expérimental)">📱AR</button>
+                <button id="btn-ar-survey" title="Relevé de véhicules en Réalité Augmentée — Android & iPhone (WebXR)">📱AR</button>
                 <button id="btn-add-arrow" title="Ajouter Flèche">➡️</button>
                 <button id="btn-add-text" title="Ajouter Texte">T</button>
                 <button id="btn-crossing" class="tool" title="Dessiner Passage Piéton">
@@ -1163,11 +1191,11 @@
         </div>
     </div>
 
-    <!-- Modale Relevé AR (Android WebXR — expérimental) -->
+    <!-- Modale Relevé AR (Android & iPhone WebXR) -->
     <div id="ar-survey-modal" class="modal" style="z-index: 15500; align-items: center; justify-content: center;">
         <div class="modal-content ar-modal-content">
             <header class="modal-header" style="padding-bottom: 10px; margin-bottom: 12px;">
-                <h2 style="font-size: 16px; margin: 0;">📱 Relevé véhicules en AR <span class="ar-exp-badge">Android • expérimental</span></h2>
+                <h2 style="font-size: 16px; margin: 0;">📱 Relevé véhicules en AR <span class="ar-exp-badge">Android &amp; iPhone</span></h2>
                 <span class="close-button" id="close-ar-survey-modal">×</span>
             </header>
             <main class="modal-body" style="padding: 0; flex-grow: 0; overflow-y: auto; max-height: 78vh;">
@@ -1175,21 +1203,29 @@
                     Vérification de la compatibilité WebXR AR…
                 </div>
 
+                <div id="ar-vlaunch-handoff" class="ar-vlaunch-handoff" style="display: none;">
+                    <div class="ar-vlaunch-handoff-text">
+                        <strong>🚀 Prêt pour l'AR sur iPhone (ARKit)</strong>
+                        <p id="ar-vlaunch-handoff-desc">Appuyez ci-dessous pour ouvrir instantanément la caméra AR via l'App Clip Variant Launch (aucune installation App Store requise).</p>
+                    </div>
+                    <a id="btn-ar-vlaunch-open" class="ar-btn primary ar-vlaunch-open-link" href="#">📷 Ouvrir la caméra AR (iPhone)</a>
+                </div>
+
                 <div class="ar-actions-grid">
                     <div class="ar-card">
-                        <h3>1. Sur le terrain (Chrome Android)</h3>
-                        <p>Visez <strong>2 repères fixes</strong> (bordure, avaloir, poteau…) puis les <strong>3 points au sol</strong> de chaque véhicule (Arrière, Avant, Côté) via ARCore.</p>
+                        <h3>1. Sur le terrain (Android ou iPhone)</h3>
+                        <p>Visez <strong>2 repères fixes</strong> (bordure, avaloir, poteau…) puis les <strong>3 points au sol</strong> de chaque véhicule (Arrière, Avant, Côté) via ARCore ou ARKit.</p>
                         <button type="button" id="btn-ar-start-session" class="ar-btn primary" disabled>
-                            📷 Démarrer le relevé AR (Android)
+                            📷 Démarrer le relevé AR
                         </button>
                     </div>
                     <div class="ar-card">
-                        <h3>2. Sur le plan (PC ou Android)</h3>
+                        <h3>2. Sur le plan (PC, Android ou iPhone)</h3>
                         <p>Importez un fichier de relevé AR (<code>.json</code>) pris sur le terrain puis cliquez sur les 2 repères sur votre plan pour placer les véhicules.</p>
                         <button type="button" id="btn-ar-import-json" class="ar-btn secondary">
                             📂 Importer un relevé AR (.json)
                         </button>
-                        <input type="file" id="ar-survey-file-input" accept=".json,application/json" style="display: none;">
+                        <input type="file" id="ar-survey-file-input" accept=".json,application/json,text/plain" style="display: none;">
                     </div>
                 </div>
 
@@ -1208,7 +1244,7 @@
         </div>
     </div>
 
-    <!-- Canvas WebGL + DOM Overlay plein écran pour la session WebXR AR Android -->
+    <!-- Canvas WebGL + DOM Overlay plein écran pour la session WebXR AR (Android & iPhone) -->
     <canvas id="ar-xr-canvas" style="display: none;"></canvas>
     <div id="ar-xr-overlay" class="ar-xr-overlay" style="display: none;">
         <div id="ar-world-labels" class="ar-world-labels" aria-hidden="true"></div>
@@ -1447,18 +1483,18 @@
     <script src="modules/shape-selection.js?v=20261130-2"></script>
     <script src="modules/canvas.js?v=20261214-2"></script>
     <script src="modules/tools.js?v=20261216-1"></script>
-    <script src="modules/project.js?v=20261213-1"></script>
-    <script src="modules/ui.js?v=20261216-4"></script>
-    <script src="modules/export.js?v=20261216-2"></script>
+    <script src="modules/project.js?v=20261217-1"></script>
+    <script src="modules/ui.js?v=20261217-1"></script>
+    <script src="modules/export.js?v=20261217-1"></script>
     <script src="modules/walonmap.js?v=20261216-1"></script>
-    <script src="modules/events.js?v=20261216-6"></script>
+    <script src="modules/events.js?v=20261217-1"></script>
 	<script src="modules/projections.js?v=20261213-3"></script>
     <script src="modules/layer-transform.js?v=20260916-3"></script>
     <!-- 2bis. Mode guidé (primo-utilisateurs) -->
     <script src="modules/guide.js?v=20261215-2"></script>
-    <!-- 2bis-ar. Relevé véhicules en Réalité Augmentée (WebXR Android, expérimental) -->
-    <script src="modules/ar-survey.js?v=20261216-6"></script>
+    <!-- 2bis-ar. Relevé véhicules en Réalité Augmentée (WebXR Android & iPhone via Variant Launch) -->
+    <script src="modules/ar-survey.js?v=20261217-1"></script>
     <!-- 3. Enfin l'initialisation -->
-    <script src="app.js?v=20261210-1"></script>
+    <script src="app.js?v=20261217-1"></script>
 </body>
 </html>

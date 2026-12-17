@@ -1,4 +1,4 @@
-// modules/ar-survey.js - Relevé de véhicules en Réalité Augmentée (WebXR Android, expérimental)
+// modules/ar-survey.js - Relevé de véhicules en Réalité Augmentée (WebXR Android & iPhone via Variant Launch)
 (function() {
     'use strict';
 
@@ -1454,7 +1454,281 @@
             // État du calage 2 points sur le plan
             this.alignState = null;
 
+            // Compatibilité iOS / Variant Launch (activé strictement à la demande pour économiser le quota gratuit)
+            this._isIOS = this._detectIOS();
+            this._isIOSARLaunch = Boolean(window.PlanEditor && window.PlanEditor._isIOSARLaunch);
+            this._vlaunchLoading = false;
+            this._vlaunchState = null;
+            this._vlaunchTrackingStatus = null;
+            this._vlaunchAutoOpened = false;
+            this._xrResizeHandler = null;
+            this._overlayBeforeXRSelectHandler = null;
+
             this._initialized = false;
+        }
+
+        _detectIOS() {
+            if (typeof navigator === 'undefined') return false;
+            const ua = navigator.userAgent || '';
+            return /iPhone|iPad|iPod/i.test(ua) ||
+                (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        }
+
+        _getVariantLaunchSdkKey() {
+            const raw = (window.PlanEditor && typeof window.PlanEditor.VARIANT_LAUNCH_SDK_KEY === 'string')
+                ? window.PlanEditor.VARIANT_LAUNCH_SDK_KEY
+                : '';
+            return raw.trim();
+        }
+
+        _buildIOSARLaunchTargetUrl() {
+            try {
+                const u = new URL(window.location.href);
+                u.hash = '';
+                u.searchParams.set('ar_ios', '1');
+                u.searchParams.set('ar_ok', '1');
+                return u.toString();
+            } catch (e) {
+                const base = window.location.href.split('#')[0].split('?')[0];
+                return base + '?ar_ios=1&ar_ok=1';
+            }
+        }
+
+        _buildSafariReturnUrl(survey) {
+            try {
+                const u = new URL(window.location.href);
+                u.searchParams.delete('ar_ios');
+                u.searchParams.delete('ar_ok');
+                u.hash = '';
+                const encoded = this._encodeSurveyToHash(survey);
+                if (encoded) {
+                    u.hash = 'ar_survey=' + encoded;
+                }
+                return u.toString();
+            } catch (e) {
+                return window.location.href.split('?')[0].split('#')[0];
+            }
+        }
+
+        _encodeSurveyToHash(survey) {
+            try {
+                const json = JSON.stringify(survey);
+                // Limite de sécurité pour la taille de l'URL sur iOS Safari (~60 Ko)
+                if (json.length > 48000) return null;
+                const bytes = new TextEncoder().encode(json);
+                let binary = '';
+                for (let i = 0; i < bytes.length; i++) {
+                    binary += String.fromCharCode(bytes[i]);
+                }
+                return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+            } catch (e) {
+                console.warn('⚠️ [AR] Encodage hash relevé impossible:', e);
+                return null;
+            }
+        }
+
+        _decodeSurveyFromHash(encoded) {
+            try {
+                let b64 = String(encoded || '').replace(/-/g, '+').replace(/_/g, '/');
+                while (b64.length % 4) b64 += '=';
+                const binary = atob(b64);
+                const bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i++) {
+                    bytes[i] = binary.charCodeAt(i);
+                }
+                const json = new TextDecoder().decode(bytes);
+                return JSON.parse(json);
+            } catch (e) {
+                console.warn('⚠️ [AR] Décodage hash relevé impossible:', e);
+                return null;
+            }
+        }
+
+        _tryImportSurveyFromUrlHash() {
+            try {
+                const hash = window.location.hash || '';
+                const match = hash.match(/(?:^#|&)ar_survey=([^&]+)/);
+                if (!match || !match[1]) return false;
+                const parsed = this._decodeSurveyFromHash(match[1]);
+                // Nettoyer le hash immédiatement pour ne pas recharger à chaque actualisation
+                try {
+                    const cleanUrl = window.location.href.split('#')[0];
+                    window.history.replaceState(null, '', cleanUrl);
+                } catch (_) { /* ignore */ }
+
+                const validated = this.validateSurveyData(parsed);
+                if (!validated) return false;
+
+                this.currentSurvey = validated;
+                // Masquer automatiquement le disclaimer si l'utilisateur revient d'un relevé AR iPhone
+                const disclaimerModal = document.getElementById('disclaimer-modal');
+                if (disclaimerModal) disclaimerModal.style.display = 'none';
+
+                setTimeout(() => {
+                    this.openModal();
+                }, 150);
+                return true;
+            } catch (e) {
+                return false;
+            }
+        }
+
+        _syncVLaunchStateFromGlobal(detail) {
+            const vl = window.VLaunch || null;
+            const info = detail || vl || null;
+            if (!info) return null;
+            this._vlaunchState = {
+                initialized: Boolean(detail || (vl && vl.initialized)),
+                launchRequired: typeof info.launchRequired === 'boolean' ? info.launchRequired : (vl ? Boolean(vl.launchRequired) : true),
+                webXRStatus: info.webXRStatus || (vl && vl.webXRStatus) || null,
+                launchUrl: info.launchUrl || (vl && vl.launchUrl) || null,
+                directAppClipUrl: info.directAppClipUrl || (vl && vl.directAppClipUrl) || null,
+                platform: info.platform || (vl && vl.platform) || (this._isIOS ? 'ios' : 'other')
+            };
+            return this._vlaunchState;
+        }
+
+        _loadVariantLaunchSDKOnDemand() {
+            // GARDE STRICTE QUOTA : ne JAMAIS charger Variant Launch hors iOS
+            if (!this._isIOS) {
+                return Promise.reject(new Error('Variant Launch est réservé aux appareils iOS (iPhone / iPad).'));
+            }
+            const key = this._getVariantLaunchSdkKey();
+            if (!key) {
+                return Promise.reject(new Error('Clé SDK Variant Launch non configurée (VARIANT_LAUNCH_SDK_KEY dans index.html).'));
+            }
+            if (window.VLaunch && (window.VLaunch.initialized || (this._vlaunchState && this._vlaunchState.initialized))) {
+                return Promise.resolve(this._syncVLaunchStateFromGlobal());
+            }
+
+            return new Promise((resolve, reject) => {
+                let settled = false;
+                let pollTimer = null;
+                let timeoutTimer = null;
+
+                const finish = (err, val) => {
+                    if (settled) return;
+                    settled = true;
+                    this._vlaunchLoading = false;
+                    clearInterval(pollTimer);
+                    clearTimeout(timeoutTimer);
+                    window.removeEventListener('vlaunch-initialized', onInit);
+                    if (err) reject(err);
+                    else resolve(val);
+                };
+
+                const onInit = (ev) => {
+                    finish(null, this._syncVLaunchStateFromGlobal(ev && ev.detail));
+                };
+
+                window.addEventListener('vlaunch-initialized', onInit);
+
+                // Polling léger au cas où vlaunch-initialized aurait déjà été émis avant l'écouteur
+                pollTimer = setInterval(() => {
+                    if (window.VLaunch && window.VLaunch.initialized) {
+                        finish(null, this._syncVLaunchStateFromGlobal());
+                    }
+                }, 120);
+
+                timeoutTimer = setTimeout(() => {
+                    if (window.VLaunch) {
+                        finish(null, this._syncVLaunchStateFromGlobal());
+                    } else {
+                        finish(new Error('Délai dépassé lors du chargement de Variant Launch. Vérifiez votre connexion Internet.'));
+                    }
+                }, 10000);
+
+                // Ne pas injecter en double si le script a déjà été ajouté
+                const existing = document.querySelector('script[src*="launchar.app/sdk/"]');
+                if (!existing) {
+                    this._vlaunchLoading = true;
+                    const script = document.createElement('script');
+                    script.src = 'https://launchar.app/sdk/v1?key=' + encodeURIComponent(key);
+                    script.async = true;
+                    script.onerror = () => {
+                        finish(new Error('Impossible de charger le SDK Variant Launch (launchar.app inaccessible ou bloqué).'));
+                    };
+                    document.head.appendChild(script);
+                }
+            });
+        }
+
+        async _triggerIOSVariantLaunch() {
+            const btnStart = document.getElementById('btn-ar-start-session');
+            const handoffBox = document.getElementById('ar-vlaunch-handoff');
+            const handoffDesc = document.getElementById('ar-vlaunch-handoff-desc');
+            const openLink = document.getElementById('btn-ar-vlaunch-open');
+
+            const key = this._getVariantLaunchSdkKey();
+            if (!key) {
+                alert(
+                    'La clé SDK Variant Launch n\'est pas encore renseignée.\n\n' +
+                    'Créez un compte gratuit sur https://launch.variant3d.com (3 000 vues/mois), ' +
+                    'autorisez votre domaine et collez la clé dans window.PlanEditor.VARIANT_LAUNCH_SDK_KEY dans index.html.'
+                );
+                return;
+            }
+
+            if (btnStart) {
+                btnStart.disabled = true;
+                btnStart.textContent = '⏳ Préparation de l\'AR iPhone…';
+            }
+
+            try {
+                await this._loadVariantLaunchSDKOnDemand();
+                // Vérifier si WebXR est désormais directement disponible (cas déjà dans l'App Clip)
+                const supportedNow = await this.checkWebXRSupport();
+                if (supportedNow && (!this._vlaunchState || !this._vlaunchState.launchRequired)) {
+                    if (handoffBox) handoffBox.style.display = 'none';
+                    await this.startARSession();
+                    return;
+                }
+
+                const targetUrl = this._buildIOSARLaunchTargetUrl();
+                let launchHref = null;
+                if (window.VLaunch && typeof window.VLaunch.getLaunchUrl === 'function') {
+                    try {
+                        launchHref = window.VLaunch.getLaunchUrl(targetUrl);
+                    } catch (e) {
+                        launchHref = null;
+                    }
+                }
+                if (!launchHref && this._vlaunchState) {
+                    launchHref = this._vlaunchState.directAppClipUrl || this._vlaunchState.launchUrl || null;
+                }
+
+                // Afficher le bouton de lancement synchrone garanti (utile si Safari bloque le handoff après un await)
+                if (handoffBox && openLink) {
+                    if (launchHref) {
+                        openLink.href = launchHref;
+                    } else {
+                        openLink.href = targetUrl;
+                    }
+                    openLink.onclick = (ev) => {
+                        if (window.VLaunch && typeof window.VLaunch.launch === 'function') {
+                            ev.preventDefault();
+                            window.VLaunch.launch(targetUrl);
+                        }
+                    };
+                    if (handoffDesc) {
+                        handoffDesc.textContent = 'Appuyez ci-dessous pour ouvrir instantanément la caméra AR via l\'App Clip Variant Launch (aucune installation App Store requise).';
+                    }
+                    handoffBox.style.display = 'flex';
+                }
+
+                this._updateSupportBanner();
+
+                // Tenter le lancement immédiat (si Safari autorise la navigation top-level)
+                if (window.VLaunch && typeof window.VLaunch.launch === 'function') {
+                    window.VLaunch.launch(targetUrl);
+                } else if (launchHref) {
+                    window.location.href = launchHref;
+                }
+            } catch (err) {
+                console.error('❌ [AR iOS] Échec activation Variant Launch:', err);
+                alert('Impossible d\'activer le relevé AR sur iPhone : ' + (err && err.message ? err.message : err));
+                this._updateSupportBanner();
+            }
         }
 
         init() {
@@ -1462,7 +1736,41 @@
             this._initialized = true;
 
             this._bindUI();
-            this.checkWebXRSupport();
+
+            // Écouteurs Variant Launch (actifs uniquement sur iOS lorsqu'on active l'AR)
+            if (this._isIOS) {
+                window.addEventListener('vlaunch-initialized', async (ev) => {
+                    this._syncVLaunchStateFromGlobal(ev && ev.detail);
+                    await this.checkWebXRSupport();
+                    if (this._isIOSARLaunch && this.xrSupported && !this._vlaunchAutoOpened && !this.xrSession) {
+                        this._vlaunchAutoOpened = true;
+                        this.openModal();
+                    }
+                });
+
+                window.addEventListener('vlaunch-ar-tracking', (ev) => {
+                    const status = ev && ev.detail ? ev.detail.status : null;
+                    this._vlaunchTrackingStatus = status || null;
+                    if (this.xrSession) {
+                        this._updateARLiveTracking();
+                    }
+                });
+
+                if (window.VLaunch && window.VLaunch.initialized) {
+                    this._syncVLaunchStateFromGlobal();
+                }
+            }
+
+            const importedFromHash = this._tryImportSurveyFromUrlHash();
+            this.checkWebXRSupport().then((supported) => {
+                // Si ouvert via l'App Clip Variant Launch (?ar_ios=1), ouvrir directement la modale AR prête à démarrer
+                if (!importedFromHash && this._isIOS && this._isIOSARLaunch && !this._vlaunchAutoOpened) {
+                    this._vlaunchAutoOpened = true;
+                    if (supported || window.PlanEditor._vlaunchHeadRequested || !this._getVariantLaunchSdkKey()) {
+                        setTimeout(() => this.openModal(), 180);
+                    }
+                }
+            });
         }
 
         async checkWebXRSupport() {
@@ -1508,6 +1816,10 @@
             }
             if (btnImportJson && fileInput) {
                 btnImportJson.addEventListener('click', () => {
+                    // Sur iOS, un attribut accept trop restrictif peut griser certains fichiers .json dans Fichiers
+                    if (this._isIOS) {
+                        fileInput.removeAttribute('accept');
+                    }
                     fileInput.value = '';
                     fileInput.click();
                 });
@@ -1761,43 +2073,115 @@
         _updateSupportBanner() {
             const statusEl = document.getElementById('ar-support-status');
             const btnStart = document.getElementById('btn-ar-start-session');
+            const handoffBox = document.getElementById('ar-vlaunch-handoff');
             if (!statusEl || !btnStart) return;
 
             const isSecure = window.isSecureContext || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
             const isAndroid = /Android/i.test(navigator.userAgent || '');
+            const isIOS = this._isIOS;
+            const sdkKey = this._getVariantLaunchSdkKey();
 
             if (this.xrSupported) {
                 statusEl.className = 'ar-status-banner ok';
-                statusEl.innerHTML = '✅ <strong>WebXR AR détecté (Android / ARCore)</strong> — Prêt pour la prise de mesures terrain.';
+                if (isIOS) {
+                    statusEl.innerHTML = '✅ <strong>WebXR AR actif (iPhone / ARKit via Variant Launch)</strong> — Prêt pour la prise de mesures terrain.';
+                    btnStart.textContent = '📷 Lancer la caméra AR (iPhone)';
+                } else {
+                    statusEl.innerHTML = '✅ <strong>WebXR AR détecté (Android / ARCore)</strong> — Prêt pour la prise de mesures terrain.';
+                    btnStart.textContent = '📷 Démarrer le relevé AR (Android)';
+                }
                 btnStart.disabled = false;
+                if (handoffBox) handoffBox.style.display = 'none';
             } else if (!isSecure) {
                 statusEl.className = 'ar-status-banner warn';
-                statusEl.innerHTML = '⚠️ <strong>HTTPS requis pour WebXR AR</strong> : ouvrez l\'application via une URL sécurisée (HTTPS) sur <strong>Chrome Android</strong> pour capturer sur le terrain. Vous pouvez toutefois importer un relevé <code>.json</code> ci-dessous.';
+                statusEl.innerHTML = '⚠️ <strong>HTTPS requis pour WebXR AR</strong> : ouvrez l\'application via une URL sécurisée (HTTPS) sur <strong>Chrome Android</strong> ou <strong>Safari iPhone</strong> pour capturer sur le terrain. Vous pouvez toutefois importer un relevé <code>.json</code> ci-dessous.';
+                btnStart.textContent = '📷 Démarrer le relevé AR';
                 btnStart.disabled = true;
+                if (handoffBox) handoffBox.style.display = 'none';
+            } else if (isIOS) {
+                if (!sdkKey) {
+                    statusEl.className = 'ar-status-banner warn';
+                    statusEl.innerHTML = '⚙️ <strong>Clé Variant Launch requise pour l\'AR sur iPhone</strong> : renseignez votre clé gratuite (3 000 vues/mois sur <em>launch.variant3d.com</em>) dans <code>VARIANT_LAUNCH_SDK_KEY</code> (<code>index.html</code>). Toutes les autres fonctionnalités (Walonmap, calage, import <code>.json</code>) fonctionnent déjà sur iPhone.';
+                    btnStart.textContent = '📷 Démarrer le relevé AR (iPhone)';
+                    btnStart.disabled = true;
+                    if (handoffBox) handoffBox.style.display = 'none';
+                } else if (this._vlaunchLoading) {
+                    statusEl.className = 'ar-status-banner info';
+                    statusEl.innerHTML = '⏳ <strong>Activation de Variant Launch (App Clip iPhone)…</strong>';
+                    btnStart.textContent = '⏳ Préparation de l\'AR iPhone…';
+                    btnStart.disabled = true;
+                } else if (this._isIOSARLaunch && (!this._vlaunchState || !this._vlaunchState.launchRequired)) {
+                    statusEl.className = 'ar-status-banner info';
+                    statusEl.innerHTML = '⏳ <strong>Initialisation d\'ARKit via Variant Launch…</strong> Si la caméra ne s\'active pas automatiquement, appuyez sur le bouton ci-dessous.';
+                    btnStart.textContent = '📷 Ouvrir la caméra AR (iPhone)';
+                    btnStart.disabled = false;
+                } else {
+                    statusEl.className = 'ar-status-banner ok';
+                    statusEl.innerHTML = '📱 <strong>iPhone / iPad compatible (ARKit via App Clip Variant Launch)</strong> — Ouverture instantanée sans installation App Store. Activé <em>uniquement</em> lorsque vous lancez un relevé AR ci-dessous.';
+                    btnStart.textContent = '📷 Démarrer le relevé AR (iPhone)';
+                    btnStart.disabled = false;
+                }
             } else if (isAndroid) {
                 statusEl.className = 'ar-status-banner warn';
                 statusEl.innerHTML = '⚠️ <strong>WebXR AR non disponible</strong> sur ce navigateur Android. Utilisez <strong>Google Chrome</strong> avec les <em>Services Google Play pour la RA (ARCore)</em> installés.';
+                btnStart.textContent = '📷 Démarrer le relevé AR (Android)';
                 btnStart.disabled = true;
+                if (handoffBox) handoffBox.style.display = 'none';
             } else {
                 statusEl.className = 'ar-status-banner info';
-                statusEl.innerHTML = 'ℹ️ <strong>Capture AR réservée à Chrome sur Android (expérimental)</strong>. Sur cet appareil, vous pouvez importer un relevé AR (<code>.json</code>) pris sur le terrain et le caler sur votre plan en 2 clics.';
+                statusEl.innerHTML = 'ℹ️ <strong>Capture AR disponible sur smartphone (Android Chrome &amp; iPhone Safari)</strong>. Sur cet appareil, vous pouvez importer un relevé AR (<code>.json</code>) pris sur le terrain et le caler sur votre plan en 2 clics.';
+                btnStart.textContent = '📷 Démarrer le relevé AR (Mobile)';
                 btnStart.disabled = true;
+                if (handoffBox) handoffBox.style.display = 'none';
             }
         }
 
         // ---------------------------------------------------------------------
-        // Session WebXR AR (Android Chrome)
+        // Session WebXR AR (Android Chrome & iPhone Variant Launch App Clip)
         // ---------------------------------------------------------------------
 
         async startARSession() {
+            // Sur iPhone / iPad hors App Clip (WebXR non encore présent), activer Variant Launch à la demande uniquement maintenant
+            if (this._isIOS && !this.xrSupported) {
+                await this._triggerIOSVariantLaunch();
+                return;
+            }
+
             if (!navigator.xr) {
-                alert('WebXR n\'est pas supporté sur ce navigateur. Utilisez Chrome sur Android.');
+                alert('WebXR n\'est pas supporté sur ce navigateur. Utilisez Chrome sur Android ou Safari sur iPhone.');
                 return;
             }
 
             const overlayEl = document.getElementById('ar-xr-overlay');
             const glCanvas = document.getElementById('ar-xr-canvas');
             if (!overlayEl || !glCanvas) return;
+
+            // Sur iOS Variant Launch (App Clip), XRWebGLLayer peut dessiner directement sur le canvas DOM :
+            // il doit donc être visible en plein écran et dimensionné à la résolution de l'écran.
+            const syncXRCanvasSize = () => {
+                const dpr = Math.min(window.devicePixelRatio || 1, 2);
+                const w = Math.max(1, Math.round(window.innerWidth * dpr));
+                const h = Math.max(1, Math.round(window.innerHeight * dpr));
+                if (glCanvas.width !== w) glCanvas.width = w;
+                if (glCanvas.height !== h) glCanvas.height = h;
+            };
+            syncXRCanvasSize();
+            glCanvas.classList.add('ar-xr-active');
+            glCanvas.style.display = 'block';
+            if (this._xrResizeHandler) {
+                window.removeEventListener('resize', this._xrResizeHandler);
+            }
+            this._xrResizeHandler = syncXRCanvasSize;
+            window.addEventListener('resize', this._xrResizeHandler);
+
+            // Empêcher les clics sur le HUD DOM Overlay de déclencher un événement XR select involontaire
+            if (this._overlayBeforeXRSelectHandler) {
+                overlayEl.removeEventListener('beforexrselect', this._overlayBeforeXRSelectHandler);
+            }
+            this._overlayBeforeXRSelectHandler = (ev) => {
+                if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+            };
+            overlayEl.addEventListener('beforexrselect', this._overlayBeforeXRSelectHandler);
 
             // Initialiser l'état de capture multi-zones (chaque zone possède ses 2 repères + véhicules + repères uniques + zones au sol + marquages)
             this.capture = {
@@ -1848,7 +2232,7 @@
             }
 
             try {
-                const gl = glCanvas.getContext('webgl', { xrCompatible: true, alpha: true, antialias: true });
+                const gl = glCanvas.getContext('webgl', { xrCompatible: true, alpha: true, premultipliedAlpha: true, antialias: true });
                 if (!gl) throw new Error('Contexte WebGL indisponible.');
                 if (typeof gl.makeXRCompatible === 'function') {
                     await gl.makeXRCompatible();
@@ -1908,7 +2292,9 @@
                 overlayEl.style.display = 'flex';
                 this._syncVisibilityToggleUI();
                 this._updateARHud();
-                window.PlanEditor.trackEvent?.('ar_session_start');
+                window.PlanEditor.trackEvent?.('ar_session_start', {
+                    platform: this._isIOS ? 'ios-vlaunch' : 'android-webxr'
+                });
 
                 session.requestAnimationFrame((t, frame) => this._onXRFrame(t, frame));
             } catch (err) {
@@ -2445,7 +2831,11 @@
                     if (!this.capture || !this.capture.gridBox) return;
                     e.preventDefault();
                     e.stopPropagation();
-                    centerHandle.setPointerCapture(e.pointerId);
+                    let captured = false;
+                    try {
+                        centerHandle.setPointerCapture(e.pointerId);
+                        captured = true;
+                    } catch (_) { /* iOS WebKit peut refuser setPointerCapture sur certains gestes */ }
                     centerHandle.classList.add('dragging');
                     this.gridHighlightAxis = 'move';
                     const startX = e.clientX;
@@ -2462,6 +2852,7 @@
                         ? Math.max(2.0, Math.hypot(worldBox.center.x - this.lastViewerPose.x, worldBox.center.z - this.lastViewerPose.z))
                         : gb.distM;
                     const metersPerPx = camDist / Math.max(220, this._lastFocalPx || 600);
+                    const target = captured ? centerHandle : window;
 
                     const onMove = (ev) => {
                         if (!this.capture || !this.capture.gridBox) return;
@@ -2473,15 +2864,15 @@
                         this.capture.gridBox.elevM = clampVal(startElevM - dy * metersPerPx, -12, 8);
                     };
                     const onUp = () => {
-                        centerHandle.removeEventListener('pointermove', onMove);
-                        centerHandle.removeEventListener('pointerup', onUp);
-                        centerHandle.removeEventListener('pointercancel', onUp);
+                        target.removeEventListener('pointermove', onMove);
+                        target.removeEventListener('pointerup', onUp);
+                        target.removeEventListener('pointercancel', onUp);
                         centerHandle.classList.remove('dragging');
                         this.gridHighlightAxis = null;
                     };
-                    centerHandle.addEventListener('pointermove', onMove);
-                    centerHandle.addEventListener('pointerup', onUp);
-                    centerHandle.addEventListener('pointercancel', onUp);
+                    target.addEventListener('pointermove', onMove);
+                    target.addEventListener('pointerup', onUp);
+                    target.addEventListener('pointercancel', onUp);
                 });
             }
 
@@ -2501,13 +2892,18 @@
                     if (!this.capture || !this.capture.gridBox) return;
                     e.preventDefault();
                     e.stopPropagation();
-                    el.setPointerCapture(e.pointerId);
+                    let captured = false;
+                    try {
+                        el.setPointerCapture(e.pointerId);
+                        captured = true;
+                    } catch (_) { /* fallback window sur iOS */ }
                     el.classList.add('dragging');
                     this.gridHighlightAxis = axis;
                     this._selectGridParam(axis);
                     const startX = e.clientX;
                     const startY = e.clientY;
                     const startBox = { ...this.capture.gridBox };
+                    const target = captured ? el : window;
 
                     const onMove = (ev) => {
                         if (!this.capture || !this.capture.gridBox) return;
@@ -2518,15 +2914,15 @@
                         this._syncGridFineBarUI();
                     };
                     const onUp = () => {
-                        el.removeEventListener('pointermove', onMove);
-                        el.removeEventListener('pointerup', onUp);
-                        el.removeEventListener('pointercancel', onUp);
+                        target.removeEventListener('pointermove', onMove);
+                        target.removeEventListener('pointerup', onUp);
+                        target.removeEventListener('pointercancel', onUp);
                         el.classList.remove('dragging');
                         this.gridHighlightAxis = null;
                     };
-                    el.addEventListener('pointermove', onMove);
-                    el.addEventListener('pointerup', onUp);
-                    el.addEventListener('pointercancel', onUp);
+                    target.addEventListener('pointermove', onMove);
+                    target.addEventListener('pointerup', onUp);
+                    target.addEventListener('pointercancel', onUp);
                 });
             });
 
@@ -3246,7 +3642,12 @@
                     }
                 }
             } else {
-                pill.textContent = 'Bougez lentement le téléphone vers le sol…';
+                const vlStatus = this._vlaunchTrackingStatus;
+                if (this._isIOS && vlStatus && vlStatus !== 'normal') {
+                    pill.textContent = 'ARKit : balayez lentement le sol…';
+                } else {
+                    pill.textContent = 'Bougez lentement le téléphone vers le sol…';
+                }
                 pill.className = 'ar-hud-pill searching';
                 placeBtn.disabled = true;
                 placeBtn.textContent = '📍 Poser le point';
@@ -3969,7 +4370,7 @@
                     this.currentSurvey = {
                         format: SURVEY_FORMAT,
                         version: SURVEY_VERSION,
-                        platform: 'android-webxr',
+                        platform: this._isIOS ? 'ios-webxr' : 'android-webxr',
                         createdAt: new Date().toISOString(),
                         gps: this.capture.gps || null,
                         zones: validZones,
@@ -4025,8 +4426,21 @@
             this._setNightMode(false);
             this._hideLowLightBanner();
 
+            const glCanvas = document.getElementById('ar-xr-canvas');
+            if (glCanvas) {
+                glCanvas.style.display = 'none';
+                glCanvas.classList.remove('ar-xr-active');
+            }
+            if (this._xrResizeHandler) {
+                window.removeEventListener('resize', this._xrResizeHandler);
+                this._xrResizeHandler = null;
+            }
             const overlayEl = document.getElementById('ar-xr-overlay');
             if (overlayEl) {
+                if (this._overlayBeforeXRSelectHandler) {
+                    overlayEl.removeEventListener('beforexrselect', this._overlayBeforeXRSelectHandler);
+                    this._overlayBeforeXRSelectHandler = null;
+                }
                 overlayEl.style.display = 'none';
                 overlayEl.classList.remove('ar-grid-active');
             }
@@ -4077,16 +4491,34 @@
             overlay.style.cssText = 'position:fixed;inset:0;z-index:20050;background:rgba(15,23,42,0.72);display:flex;align-items:center;justify-content:center;padding:16px;';
 
             const canShare = (typeof navigator !== 'undefined' && typeof navigator.share === 'function');
+            const isIOSAppClip = Boolean(this._isIOS && this._isIOSARLaunch);
+            const safariReturnUrl = isIOSAppClip ? this._buildSafariReturnUrl(this.currentSurvey) : null;
+
             const card = document.createElement('div');
             card.style.cssText = 'background:#1e293b;color:#f8fafc;border:1px solid rgba(148,163,184,0.3);border-radius:14px;max-width:380px;width:100%;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,0.5);text-align:center;';
             card.innerHTML =
                 '<div style="font-size:28px;margin-bottom:6px;">💾</div>' +
                 '<h3 style="margin:0 0 8px 0;font-size:17px;color:#fff;">Sauvegarder le relevé AR ?</h3>' +
                 '<p style="margin:0 0 6px 0;font-size:13px;color:#38bdf8;font-weight:600;">' + summaryTxt + '</p>' +
-                '<p style="margin:0 0 18px 0;font-size:13px;color:#cbd5e1;line-height:1.45;">Voulez-vous enregistrer ce relevé terrain (.json) sur votre appareil pour le conserver ou l\'importer sur PC ?</p>' +
+                '<p style="margin:0 0 18px 0;font-size:13px;color:#cbd5e1;line-height:1.45;">' +
+                    (isIOSAppClip
+                        ? 'Enregistrez ce relevé dans <strong>Fichiers</strong> / <strong>AirDrop</strong> ou transférez-le directement dans <strong>Safari</strong> pour le caler sur votre plan.'
+                        : 'Voulez-vous enregistrer ce relevé terrain (.json) sur votre appareil pour le conserver ou l\'importer sur PC ?') +
+                '</p>' +
                 '<div style="display:flex;flex-direction:column;gap:8px;">' +
-                    '<button type="button" id="ar-post-save-download" class="ar-btn primary" style="width:100%;padding:11px 14px;font-size:14px;">💾 Sauvegarder le fichier (.json)</button>' +
-                    (canShare ? '<button type="button" id="ar-post-save-share" class="ar-btn secondary" style="width:100%;padding:10px 14px;font-size:14px;">📤 Partager le relevé</button>' : '') +
+                    (isIOSAppClip && canShare
+                        ? '<button type="button" id="ar-post-save-share" class="ar-btn primary" style="width:100%;padding:11px 14px;font-size:14px;">📤 Enregistrer dans Fichiers / Partager (.json)</button>'
+                        : '') +
+                    (safariReturnUrl
+                        ? '<a id="ar-post-open-safari" href="' + escapeHtml(safariReturnUrl) + '" target="_blank" rel="noopener" class="ar-btn secondary" style="width:100%;padding:10px 14px;font-size:14px;text-decoration:none;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;">🌐 Ouvrir dans Safari (caler sur le plan)</a>'
+                        : '') +
+                    '<button type="button" id="ar-post-save-download" class="ar-btn ' + (isIOSAppClip && canShare ? 'secondary' : 'primary') + '" style="width:100%;padding:11px 14px;font-size:14px;">💾 Télécharger le fichier (.json)</button>' +
+                    (!isIOSAppClip && canShare
+                        ? '<button type="button" id="ar-post-save-share" class="ar-btn secondary" style="width:100%;padding:10px 14px;font-size:14px;">📤 Partager le relevé</button>'
+                        : '') +
+                    (this._isIOS
+                        ? '<button type="button" id="ar-post-copy-json" class="ar-btn secondary" style="width:100%;padding:9px 14px;font-size:13px;">📋 Copier le JSON</button>'
+                        : '') +
                     '<button type="button" id="ar-post-save-later" class="ar-btn cancel" style="width:100%;padding:9px 14px;font-size:13px;">Plus tard</button>' +
                 '</div>';
             overlay.appendChild(card);
@@ -4095,9 +4527,21 @@
             const close = () => overlay.remove();
             const btnDl = card.querySelector('#ar-post-save-download');
             const btnShare = card.querySelector('#ar-post-save-share');
+            const btnCopy = card.querySelector('#ar-post-copy-json');
             const btnLater = card.querySelector('#ar-post-save-later');
             if (btnDl) btnDl.addEventListener('click', () => { this.downloadCurrentSurvey(); close(); });
             if (btnShare) btnShare.addEventListener('click', () => { this.shareCurrentSurvey(); close(); });
+            if (btnCopy) btnCopy.addEventListener('click', async () => {
+                try {
+                    const json = JSON.stringify(this.currentSurvey, null, 2);
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        await navigator.clipboard.writeText(json);
+                        alert('Relevé JSON copié dans le presse-papiers.');
+                    }
+                } catch (e) {
+                    alert('Impossible de copier automatiquement. Utilisez Partager ou Télécharger.');
+                }
+            });
             if (btnLater) btnLater.addEventListener('click', close);
             overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
         }
@@ -4278,7 +4722,8 @@
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            // Délai long (10 s) indispensable sur iOS Safari pour ne pas annuler le téléchargement
+            setTimeout(() => URL.revokeObjectURL(url), 10000);
         }
 
         async shareCurrentSurvey() {

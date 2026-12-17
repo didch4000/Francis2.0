@@ -60,6 +60,10 @@
             // { bbox: { xmin, ymin, xmax, ymax }, widthPx, heightPx, rotationRad, crs: 'EPSG:31370' }
             this.geoReference = null;
 
+            // Mémoire en RAM (non persistée à la fermeture) du titre et de la légende d'export PDF
+            this.pdfExportTitle = null;
+            this.pdfExportLegend = null;
+
             // Informations d'échelle
             this.scaleInfo = { 
                 ratio: 0, 
@@ -153,6 +157,8 @@
             this.zoomDisplayMode = 'percent';
             this.printFormat = null;
             this.geoReference = null;
+            this.pdfExportTitle = null;
+            this.pdfExportLegend = null;
         }
 
         // Méthodes de sérialisation pour la sauvegarde/chargement

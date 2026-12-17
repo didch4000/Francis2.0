@@ -1917,27 +1917,48 @@
         }
 
         downloadCanvas(canvas, filename) {
-            const dataURL = canvas.toDataURL('image/png');
-            const a = document.createElement('a');
-            a.href = dataURL;
-            a.download = filename;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
+            const trigger = (href, revokeLater) => {
+                const a = document.createElement('a');
+                a.href = href;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                if (revokeLater) {
+                    setTimeout(() => URL.revokeObjectURL(href), 10000);
+                }
+            };
+            if (typeof canvas.toBlob === 'function') {
+                canvas.toBlob((blob) => {
+                    if (blob) {
+                        trigger(URL.createObjectURL(blob), true);
+                    } else {
+                        trigger(canvas.toDataURL('image/png'), false);
+                    }
+                }, 'image/png');
+            } else {
+                trigger(canvas.toDataURL('image/png'), false);
+            }
         }
 
         async promptForPDFExport() {
-            const title = "Croquis approximatif accident survenu le ...... à....";
-
+            const defaultTitle = "Croquis approximatif accident survenu le ...... à....";
             const defaultLegend = `Légende:
 Ligne de base : Ligne imaginaire parallèle à .......
 Point Zéro : 
 Véhicule A : marque _- immatriculation -conduit par
 Autres véhicules....`;
+
+            const title = (this.state.pdfExportTitle !== null && this.state.pdfExportTitle !== undefined)
+                ? this.state.pdfExportTitle
+                : defaultTitle;
+            const legend = (this.state.pdfExportLegend !== null && this.state.pdfExportLegend !== undefined)
+                ? this.state.pdfExportLegend
+                : defaultLegend;
             
             // Déclencher l'événement pour afficher la modale de légende
             document.dispatchEvent(new CustomEvent('show-legend-modal', { 
-                detail: { title, defaultLegend } 
+                detail: { title, defaultLegend: legend } 
             }));
         }
     }

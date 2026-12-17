@@ -2189,7 +2189,7 @@
                 if (tabletModal) tabletModal.style.display = 'none';
             };
 
-            if (deviceType === 'phone') {
+            if (deviceType === 'phone' || window.PlanEditor._isIOSARLaunch) {
                 this.applyUIMode('mobile');
             } else if (deviceType === 'tablet') {
                 let savedMode = null;
@@ -2324,17 +2324,47 @@
                 }
             };
 
+            const elRoot = document.documentElement;
+            const hasNativeFullscreenApi = Boolean(
+                elRoot.requestFullscreen ||
+                elRoot.webkitRequestFullscreen ||
+                elRoot.mozRequestFullScreen ||
+                elRoot.msRequestFullscreen
+            );
+            const isIOSDevice = typeof navigator !== 'undefined' && (
+                /iPhone|iPad|iPod/i.test(navigator.userAgent || '') ||
+                (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+            );
+
             const btnMobileFs = document.getElementById('mobile-btn-fullscreen');
             const syncFsBtn = () => {
                 if (!btnMobileFs) return;
                 const active = isFullscreenActive();
                 btnMobileFs.textContent = active ? '🗗' : '⛶';
-                btnMobileFs.title = active ? 'Quitter le plein écran' : 'Passer en plein écran';
+                btnMobileFs.title = active
+                    ? 'Quitter le plein écran'
+                    : (!hasNativeFullscreenApi && isIOSDevice
+                        ? 'Astuce plein écran sur iPhone'
+                        : 'Passer en plein écran');
             };
 
             if (btnMobileFs) {
                 btnMobileFs.addEventListener('click', (e) => {
                     e.stopPropagation();
+                    if (!hasNativeFullscreenApi && isIOSDevice) {
+                        if (isFullscreenActive()) {
+                            window.PlanEditor.showAlert?.(
+                                'L\'application est déjà affichée en plein écran.',
+                                { title: 'Mode plein écran' }
+                            );
+                        } else {
+                            window.PlanEditor.showAlert?.(
+                                'Safari sur iPhone ne permet pas le plein écran automatique.\n\nPour utiliser Francis en plein écran comme une application native, appuyez sur le bouton Partager (↑) en bas de Safari puis choisissez « Sur l\'écran d\'accueil ».',
+                                { title: 'Plein écran sur iPhone' }
+                            );
+                        }
+                        return;
+                    }
                     if (isFullscreenActive()) {
                         exitNativeFullscreen().finally(syncFsBtn);
                     } else {
@@ -2347,6 +2377,9 @@
                 document.addEventListener(evt, syncFsBtn);
             });
             syncFsBtn();
+
+            // Ne pas attacher d'écouteurs globaux si l'API Fullscreen n'existe pas (ex. Safari iPhone)
+            if (!hasNativeFullscreenApi) return;
 
             // Ne forcer le plein écran automatique que sur smartphone ou mode mobile
             const shouldForceFullscreen = () => (

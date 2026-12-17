@@ -406,10 +406,26 @@
             return new Promise((resolve) => {
                 const input = document.createElement('input');
                 input.type = 'file';
-                input.accept = accept;
-                input.onchange = (e) => {
-                    resolve(e.target.files[0] || null);
+                input.style.display = 'none';
+                // Sur iOS/iPadOS, une extension personnalisée comme .fpj dans accept grise le fichier dans l'app Fichiers
+                const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+                const isIOS = /iPhone|iPad|iPod/i.test(ua) ||
+                    (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+                if (accept && !isIOS) {
+                    input.accept = accept;
+                }
+                let settled = false;
+                const cleanup = (file) => {
+                    if (settled) return;
+                    settled = true;
+                    if (input.parentNode) input.parentNode.removeChild(input);
+                    resolve(file || null);
                 };
+                input.addEventListener('change', (e) => {
+                    cleanup(e.target.files && e.target.files[0]);
+                });
+                input.addEventListener('cancel', () => cleanup(null));
+                document.body.appendChild(input);
                 input.click();
             });
         }
@@ -439,7 +455,8 @@
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
-            URL.revokeObjectURL(url);
+            // Délai indispensable sur iOS Safari : une révocation synchrone annule le téléchargement
+            setTimeout(() => URL.revokeObjectURL(url), 10000);
         }
 
         // Forcer l'ordre correct des calques (fond → supplémentaires → dessin)

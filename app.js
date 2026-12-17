@@ -55,6 +55,14 @@
         const acceptDisclaimerBtn = document.getElementById('accept-disclaimer-btn');
 
         if (disclaimerModal && acceptDisclaimerBtn) {
+            // Si ouvert via l'App Clip Variant Launch iOS après acceptation dans Safari (?ar_ios=1&ar_ok=1), ne pas redemander
+            try {
+                const urlParams = new URLSearchParams(window.location.search || '');
+                if (window.PlanEditor._isIOSARLaunch && urlParams.get('ar_ok') === '1') {
+                    disclaimerModal.style.display = 'none';
+                }
+            } catch (_) { /* ignoré */ }
+
             acceptDisclaimerBtn.addEventListener('click', () => {
                 disclaimerModal.style.display = 'none';
                 // Enregistrer l'acceptation si nécessaire (optionnel pour l'instant)

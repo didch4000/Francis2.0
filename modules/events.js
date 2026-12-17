@@ -1174,6 +1174,13 @@
 
             window.addEventListener('touchend', endPinchOrPointer);
             window.addEventListener('touchcancel', endPinchOrPointer);
+
+            // Empêcher le zoom natif Safari iOS (gesturestart / gesturechange) pendant le pincement du plan
+            const preventSafariGesture = (e) => {
+                if (e && typeof e.preventDefault === 'function') e.preventDefault();
+            };
+            canvasContainer.addEventListener('gesturestart', preventSafariGesture, { passive: false });
+            canvasContainer.addEventListener('gesturechange', preventSafariGesture, { passive: false });
         }
 
         setupCustomEvents() {
@@ -3806,7 +3813,14 @@ handleLoadingStateChange(isLoading) {
             const pdfTitleInput = document.getElementById('pdf-title-input');
             const scalePosRow = document.getElementById('pdf-scale-position-row');
             const scalePosSelect = document.getElementById('pdf-scale-position-select');
-            if (pdfTitleInput) pdfTitleInput.value = title || "Croquis approximatif accident survenu le ...... à....";
+            if (pdfTitleInput) {
+                pdfTitleInput.value = (title !== null && title !== undefined)
+                    ? title
+                    : "Croquis approximatif accident survenu le ...... à....";
+                pdfTitleInput.oninput = () => {
+                    this.state.pdfExportTitle = pdfTitleInput.value;
+                };
+            }
             const formatSelect = document.getElementById('pdf-format-select');
             const exactCheckbox = document.getElementById('pdf-exact-scale-checkbox');
             const overlapCheckbox = document.getElementById('pdf-overlap-checkbox');
@@ -3959,6 +3973,7 @@ handleLoadingStateChange(isLoading) {
             }
             if (legendTextarea) {
                 legendTextarea.oninput = () => {
+                    this.state.pdfExportLegend = legendTextarea.value;
                     if (zoomCheckbox && zoomCheckbox.checked) {
                         refreshZoomStatus();
                     }
@@ -4067,6 +4082,7 @@ handleLoadingStateChange(isLoading) {
                     return;
                 }
                 const legendText = legendTextarea.value;
+                this.state.pdfExportLegend = legendText;
                 const pdfOptions = {
                     formatId: formatSelect ? formatSelect.value : ((this.state.printFormat && this.state.printFormat.id) || 'a4-1'),
                     exactScale: exactCheckbox ? (exactCheckbox.checked && isCalibrated) : isCalibrated,
@@ -4082,6 +4098,7 @@ handleLoadingStateChange(isLoading) {
                         : null
                 };
                 const finalTitle = pdfTitleInput ? pdfTitleInput.value : title;
+                this.state.pdfExportTitle = finalTitle;
                 const finalScalePos = (isCalibrated && scalePosSelect) ? scalePosSelect.value : 'none';
                 this.uiManager.hideLegendModal();
                 this.exportManager.exportToPDF(
