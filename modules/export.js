@@ -114,7 +114,7 @@
             if (btnCancel) btnCancel.onclick = cleanup;
             if (closeBtn) closeBtn.onclick = cleanup;
             modal.onclick = (e) => {
-                if (e.target === modal) cleanup();
+                if (window.PlanEditor.isGenuineBackdropClick ? window.PlanEditor.isGenuineBackdropClick(e, modal) : (e.target === modal)) cleanup();
             };
             document.addEventListener('keydown', onKeyDown);
 
@@ -237,12 +237,28 @@
             // Dessiner les calques du bas vers le haut dans l'ordre visuel exact (Fond -> Vue du ciel -> PICC -> Dessin)
             for (const layer of this._getLayersInPaintOrder()) {
                 if (layer.visible && !(excludeAerial && this.isAerialLayer(layer))) {
-                    // Respecter l'option "Fond blanc" du calque de dessin si cochée
+                    // Respecter l'option "Fond blanc" et/ou "Fond millimétré" (transparent) du calque de dessin
                     if (layer.hasWhiteBackground) {
                         tempCtx.save();
+                        tempCtx.globalAlpha = layer.opacity !== undefined ? layer.opacity : 1;
                         tempCtx.fillStyle = 'white';
                         tempCtx.fillRect(layer.x, layer.y, layer.fabricCanvas.width, layer.fabricCanvas.height);
                         tempCtx.restore();
+                    }
+                    if (layer.hasMillimeterBackground) {
+                        const pxPerMm = (this.layerManager && typeof this.layerManager.getMillimeterGridPxPerMm === 'function')
+                            ? this.layerManager.getMillimeterGridPxPerMm()
+                            : 3.7795275591;
+                        this._drawMillimeterGridOnCanvas(
+                            tempCtx,
+                            layer.x,
+                            layer.y,
+                            layer.fabricCanvas.width,
+                            layer.fabricCanvas.height,
+                            pxPerMm,
+                            layer.opacity !== undefined ? layer.opacity : 1,
+                            false
+                        );
                     }
                     // 1. Rendre le calque en data URL pour intégrer toutes les transformations internes
                     const dataUrl = layer.fabricCanvas.toDataURL({ format: 'png' });
@@ -539,7 +555,28 @@
                 ? pdfOptions.collisionZoom
                 : null;
 
-            // Passe 1 : Plan général (sans les cotes de projection si un zoom collision est activé ; aucune délimitation tracée sur le plan général)
+            const drawingLayer = this.state.layers.find(l => l.name === this.state.DRAWING_LAYER_NAME);
+            const useVectorMillimeterGrid = Boolean(
+                drawingLayer &&
+                drawingLayer.visible &&
+                drawingLayer.hasMillimeterBackground
+            );
+            const millimeterHasWhiteBg = Boolean(drawingLayer && drawingLayer.hasWhiteBackground);
+
+            // Passe 1 : Plan général (si fond millimétré transparent : on sépare fond sous-jacent + grille vectorielle 1mm + calque dessin par-dessus)
+            let baseCanvas = null;
+            if (useVectorMillimeterGrid && !millimeterHasWhiteBg) {
+                baseCanvas = await this._renderCompositeCanvas({
+                    exportWidth,
+                    exportHeight,
+                    contentBounds,
+                    excludeAerial,
+                    hideProjections: Boolean(collisionZoom),
+                    cropRect: null,
+                    scaleMultiplier: 1,
+                    layerSliceMode: 'belowDrawing'
+                });
+            }
             const tempCanvas = await this._renderCompositeCanvas({
                 exportWidth,
                 exportHeight,
@@ -547,7 +584,8 @@
                 excludeAerial,
                 hideProjections: Boolean(collisionZoom),
                 cropRect: null,
-                scaleMultiplier: 1
+                scaleMultiplier: 1,
+                layerSliceMode: useVectorMillimeterGrid ? 'fromDrawing' : 'all'
             });
 
             const formatId = pdfOptions.formatId || (this.state.printFormat && this.state.printFormat.id) || 'a4-1';
@@ -558,6 +596,19 @@
             // Passe 2 : Encart Zoom Collision haute résolution (AVEC les cotes telles que disposées par l'utilisateur)
             let zoomExportData = null;
             if (collisionZoom) {
+                let zoomBaseCanvas = null;
+                if (useVectorMillimeterGrid && !millimeterHasWhiteBg) {
+                    zoomBaseCanvas = await this._renderCompositeCanvas({
+                        exportWidth,
+                        exportHeight,
+                        contentBounds,
+                        excludeAerial,
+                        hideProjections: false,
+                        cropRect: collisionZoom.rect,
+                        scaleMultiplier: 3,
+                        layerSliceMode: 'belowDrawing'
+                    });
+                }
                 const zoomCanvas = await this._renderCompositeCanvas({
                     exportWidth,
                     exportHeight,
@@ -565,10 +616,12 @@
                     excludeAerial,
                     hideProjections: false,
                     cropRect: collisionZoom.rect,
-                    scaleMultiplier: 3
+                    scaleMultiplier: 3,
+                    layerSliceMode: useVectorMillimeterGrid ? 'fromDrawing' : 'all'
                 });
                 zoomExportData = {
                     canvas: zoomCanvas,
+                    baseCanvas: zoomBaseCanvas,
                     rect: collisionZoom.rect,
                     requestedScale: collisionZoom.scale || 'auto',
                     legendAnnex: Boolean(collisionZoom.legendAnnex),
@@ -583,10 +636,97 @@
             }
 
             // Génération du PDF
-            this.generatePDF(tempCanvas, title, legendText, layout, zoomExportData);
+            this.generatePDF(tempCanvas, title, legendText, layout, zoomExportData, {
+                useVectorMillimeterGrid,
+                millimeterHasWhiteBg,
+                baseCanvas
+            });
         }
 
-        async _renderCompositeCanvas({ exportWidth, exportHeight, contentBounds, excludeAerial = false, hideProjections = false, cropRect = null, scaleMultiplier = 1 }) {
+        // Dessine un quadrillage millimétré net sur un canvas 2D (transparent par défaut)
+        _drawMillimeterGridOnCanvas(ctx, x, y, w, h, pxPerMm, opacity = 1, fillWhite = false) {
+            if (!ctx || w <= 0 || h <= 0) return;
+            const step = Math.max(1.5, Number(pxPerMm) || 3.7795275591);
+            ctx.save();
+            ctx.globalAlpha = opacity;
+            if (fillWhite) {
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(x, y, w, h);
+            }
+
+            ctx.beginPath();
+            ctx.rect(x, y, w, h);
+            ctx.clip();
+
+            const drawPass = (modCheck, strokeStyle, lineWidth) => {
+                ctx.beginPath();
+                let idx = 0;
+                for (let gx = 0; gx <= w + 0.5; gx += step, idx++) {
+                    if (!modCheck(idx)) continue;
+                    const px = x + gx;
+                    ctx.moveTo(px, y);
+                    ctx.lineTo(px, y + h);
+                }
+                idx = 0;
+                for (let gy = 0; gy <= h + 0.5; gy += step, idx++) {
+                    if (!modCheck(idx)) continue;
+                    const py = y + gy;
+                    ctx.moveTo(x, py);
+                    ctx.lineTo(x + w, py);
+                }
+                ctx.strokeStyle = strokeStyle;
+                ctx.lineWidth = lineWidth;
+                ctx.stroke();
+            };
+
+            drawPass(i => (i % 5 !== 0), 'rgba(110, 175, 216, 0.28)', 0.65);
+            drawPass(i => (i % 5 === 0 && i % 10 !== 0), 'rgba(72, 149, 199, 0.44)', 0.9);
+            drawPass(i => (i % 10 === 0), 'rgba(46, 125, 180, 0.62)', 1.25);
+            ctx.restore();
+        }
+
+        // Dessine un quadrillage millimétré VECTORIEL EXACT (1,000 mm réel sur papier) dans jsPDF
+        // fillWhite = false par défaut : fond transparent (laisse voir Walonmap en dessous si Fond blanc n'est pas coché)
+        _drawMillimeterGridPDF(doc, xMm, yMm, wMm, hMm, originOffsetXMm = 0, fillWhite = false) {
+            if (!doc || wMm <= 0 || hMm <= 0) return;
+            const eps = 1e-4;
+            if (fillWhite) {
+                doc.setFillColor(255, 255, 255);
+                doc.rect(xMm, yMm, wMm, hMm, 'F');
+            }
+
+            const xStartIdx = Math.ceil(originOffsetXMm - eps);
+            const xEndIdx = Math.floor(originOffsetXMm + wMm + eps);
+            const yEndIdx = Math.floor(hMm + eps);
+
+            const drawGridPass = (predicate, r, g, b, lineWidthMm) => {
+                doc.setDrawColor(r, g, b);
+                doc.setLineWidth(lineWidthMm);
+                for (let gx = xStartIdx; gx <= xEndIdx; gx++) {
+                    if (!predicate(gx)) continue;
+                    const lx = xMm + (gx - originOffsetXMm);
+                    if (lx < xMm - eps || lx > xMm + wMm + eps) continue;
+                    doc.line(lx, yMm, lx, yMm + hMm);
+                }
+                for (let gy = 0; gy <= yEndIdx; gy++) {
+                    if (!predicate(gy)) continue;
+                    const ly = yMm + gy;
+                    if (ly < yMm - eps || ly > yMm + hMm + eps) continue;
+                    doc.line(xMm, ly, xMm + wMm, ly);
+                }
+            };
+
+            // 1 mm (traits fins), 5 mm (traits moyens), 10 mm / 1 cm (traits principaux)
+            drawGridPass(i => (((i % 5) + 5) % 5) !== 0, 204, 226, 240, 0.08);
+            drawGridPass(i => (((i % 5) + 5) % 5) === 0 && (((i % 10) + 10) % 10) !== 0, 156, 198, 224, 0.14);
+            drawGridPass(i => (((i % 10) + 10) % 10) === 0, 102, 162, 202, 0.24);
+
+            // Rétablir le style de trait par défaut
+            doc.setDrawColor(0, 0, 0);
+            doc.setLineWidth(0.2);
+        }
+
+        async _renderCompositeCanvas({ exportWidth, exportHeight, contentBounds, excludeAerial = false, hideProjections = false, cropRect = null, scaleMultiplier = 1, layerSliceMode = 'all' }) {
             const mult = Math.max(1, scaleMultiplier || 1);
             const outW = cropRect ? Math.max(1, Math.round(cropRect.width * mult)) : exportWidth;
             const outH = cropRect ? Math.max(1, Math.round(cropRect.height * mult)) : exportHeight;
@@ -595,8 +735,10 @@
             tempCanvas.width = outW;
             tempCanvas.height = outH;
             const tempCtx = tempCanvas.getContext('2d');
-            tempCtx.fillStyle = 'white';
-            tempCtx.fillRect(0, 0, outW, outH);
+            if (layerSliceMode !== 'fromDrawing') {
+                tempCtx.fillStyle = 'white';
+                tempCtx.fillRect(0, 0, outW, outH);
+            }
 
             if (cropRect) {
                 tempCtx.scale(mult, mult);
@@ -624,13 +766,24 @@
             }
 
             try {
-                for (const layer of this._getLayersInPaintOrder()) {
+                const paintLayers = this._getLayersInPaintOrder();
+                const drawIdx = paintLayers.findIndex(l => l.name === this.state.DRAWING_LAYER_NAME && l.visible);
+                let startIdx = 0;
+                let endIdx = paintLayers.length;
+                if (layerSliceMode === 'belowDrawing' && drawIdx >= 0) {
+                    endIdx = drawIdx;
+                } else if (layerSliceMode === 'fromDrawing' && drawIdx >= 0) {
+                    startIdx = drawIdx;
+                }
+                for (let li = startIdx; li < endIdx; li++) {
+                    const layer = paintLayers[li];
                     if (!layer.visible || (excludeAerial && this.isAerialLayer(layer))) continue;
 
                     const fc = layer.fabricCanvas;
-                    // Respecter l'option "Fond blanc" du calque de dessin si cochée
-                    if (layer.hasWhiteBackground) {
+                    // En mode 'fromDrawing' avec grille vectorielle, le fond blanc est géré par jsPDF sous la grille
+                    if (layer.hasWhiteBackground && layerSliceMode !== 'fromDrawing') {
                         tempCtx.save();
+                        tempCtx.globalAlpha = layer.opacity !== undefined ? layer.opacity : 1;
                         tempCtx.fillStyle = 'white';
                         tempCtx.fillRect(layer.x, layer.y, fc.width, fc.height);
                         tempCtx.restore();
@@ -1504,8 +1657,11 @@
             }
         }
 
-        generatePDF(canvas, title, legendText, layout = null, zoomExportData = null) {
+        generatePDF(canvas, title, legendText, layout = null, zoomExportData = null, renderOptions = {}) {
             const { jsPDF } = window.jspdf;
+            const useVectorMillimeterGrid = Boolean(renderOptions && renderOptions.useVectorMillimeterGrid);
+            const millimeterHasWhiteBg = Boolean(renderOptions && renderOptions.millimeterHasWhiteBg);
+            const baseCanvas = (renderOptions && renderOptions.baseCanvas) || null;
             const effectiveLayout = layout || this.computePdfLayout(canvas.width, canvas.height, null, true, false);
             const { formatCfg, margin, marginX = margin, topOffsetMm, legendReserveMm, availW, availH, overlapMm = 0, stepW = availW, pixelsPerMeter, effectiveDenominator, numPages, mode } = effectiveLayout;
 
@@ -1603,22 +1759,32 @@
                     }
                 }
 
-                let finalImgData;
-                if (srcX > 0 || srcY > 0 || srcW < zCanvas.width || srcH < zCanvas.height) {
-                    const clipCanvas = document.createElement('canvas');
-                    clipCanvas.width = srcW;
-                    clipCanvas.height = srcH;
-                    const clipCtx = clipCanvas.getContext('2d');
-                    clipCtx.fillStyle = 'white';
-                    clipCtx.fillRect(0, 0, srcW, srcH);
-                    clipCtx.drawImage(zCanvas, srcX, srcY, srcW, srcH, 0, 0, srcW, srcH);
-                    finalImgData = clipCanvas.toDataURL('image/png');
-                } else {
-                    finalImgData = zCanvas.toDataURL('image/png');
-                }
+                const sliceToDataUrl = (srcCanvas, fillBg) => {
+                    if (srcX > 0 || srcY > 0 || srcW < srcCanvas.width || srcH < srcCanvas.height) {
+                        const clipCanvas = document.createElement('canvas');
+                        clipCanvas.width = srcW;
+                        clipCanvas.height = srcH;
+                        const clipCtx = clipCanvas.getContext('2d');
+                        if (fillBg) {
+                            clipCtx.fillStyle = 'white';
+                            clipCtx.fillRect(0, 0, srcW, srcH);
+                        }
+                        clipCtx.drawImage(srcCanvas, srcX, srcY, srcW, srcH, 0, 0, srcW, srcH);
+                        return clipCanvas.toDataURL('image/png');
+                    }
+                    return srcCanvas.toDataURL('image/png');
+                };
 
                 const imgX = innerX + (innerW - drawW) / 2;
                 const imgY = innerY + (innerH - drawH) / 2;
+                if (useVectorMillimeterGrid) {
+                    if (zoomExportData.baseCanvas && !millimeterHasWhiteBg) {
+                        const baseImgData = sliceToDataUrl(zoomExportData.baseCanvas, true);
+                        doc.addImage(baseImgData, 'PNG', imgX, imgY, drawW, drawH);
+                    }
+                    this._drawMillimeterGridPDF(doc, imgX, imgY, drawW, drawH, 0, millimeterHasWhiteBg);
+                }
+                const finalImgData = sliceToDataUrl(zCanvas, !useVectorMillimeterGrid);
                 doc.addImage(finalImgData, 'PNG', imgX, imgY, drawW, drawH);
 
                 // Double filet sobre (filet intérieur gris fin + filet extérieur noir)
@@ -1796,12 +1962,27 @@
                     sliceCanvas.width = sliceW;
                     sliceCanvas.height = sliceHeightPx;
                     const sliceCtx = sliceCanvas.getContext('2d');
-                    sliceCtx.fillStyle = 'white';
-                    sliceCtx.fillRect(0, 0, sliceW, sliceHeightPx);
+                    if (!useVectorMillimeterGrid) {
+                        sliceCtx.fillStyle = 'white';
+                        sliceCtx.fillRect(0, 0, sliceW, sliceHeightPx);
+                    }
                     sliceCtx.drawImage(canvas, x0, 0, sliceW, sliceHeightPx, 0, 0, sliceW, sliceHeightPx);
 
                     // Centré sur 1 page, sinon calé sur marginX pour un raccordement précis des feuilles
                     const x_pdf = numPages === 1 ? (pageWidth - sliceWidthMm) / 2 : marginX;
+                    if (useVectorMillimeterGrid) {
+                        if (baseCanvas && !millimeterHasWhiteBg) {
+                            const baseSlice = document.createElement('canvas');
+                            baseSlice.width = sliceW;
+                            baseSlice.height = sliceHeightPx;
+                            const baseSliceCtx = baseSlice.getContext('2d');
+                            baseSliceCtx.fillStyle = 'white';
+                            baseSliceCtx.fillRect(0, 0, sliceW, sliceHeightPx);
+                            baseSliceCtx.drawImage(baseCanvas, x0, 0, sliceW, sliceHeightPx, 0, 0, sliceW, sliceHeightPx);
+                            doc.addImage(baseSlice.toDataURL('image/png'), 'PNG', x_pdf, y_pdf, sliceWidthMm, sliceHeightMm);
+                        }
+                        this._drawMillimeterGridPDF(doc, x_pdf, y_pdf, sliceWidthMm, sliceHeightMm, p * stepW, millimeterHasWhiteBg);
+                    }
                     const imgData = sliceCanvas.toDataURL('image/png');
                     doc.addImage(imgData, 'PNG', x_pdf, y_pdf, sliceWidthMm, sliceHeightMm);
 
@@ -1822,6 +2003,12 @@
             } else {
                 const { totalWidthMm, totalHeightMm } = effectiveLayout;
                 const x_pdf = (pageWidth - totalWidthMm) / 2;
+                if (useVectorMillimeterGrid) {
+                    if (baseCanvas && !millimeterHasWhiteBg) {
+                        doc.addImage(baseCanvas.toDataURL('image/png'), 'PNG', x_pdf, y_pdf, totalWidthMm, totalHeightMm);
+                    }
+                    this._drawMillimeterGridPDF(doc, x_pdf, y_pdf, totalWidthMm, totalHeightMm, 0, millimeterHasWhiteBg);
+                }
                 const imgData = canvas.toDataURL('image/png');
                 doc.addImage(imgData, 'PNG', x_pdf, y_pdf, totalWidthMm, totalHeightMm);
                 renderPageChrome(0, 1, y_pdf + totalHeightMm);

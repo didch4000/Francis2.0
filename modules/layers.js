@@ -689,6 +689,7 @@
                 pixelRatio: options.pixelRatio || 1,
                 backgroundImage: options.backgroundImageSrc || (image ? (image.src || (typeof image.getSrc === 'function' ? image.getSrc() : null)) : null), // Sauvegarder la source de l'image de fond
                 hasWhiteBackground: false, // 🟦 Fond blanc pour le calque de dessin
+                hasMillimeterBackground: false, // 📐 Fond millimétré (1 mm à l'impression) pour le calque de dessin
                 undoStack: [],
                 redoStack: []
             };
@@ -876,21 +877,84 @@
             }
         }
 
-        // 🟦 NOUVEAU : Basculer le fond blanc pour le calque de dessin
+        // Calcule le pas écran (px) correspondant à 1 mm sur papier selon l'échelle calibrée
+        getMillimeterGridPxPerMm() {
+            const pixelsPerMeter = (this.state && this.state.scaleInfo && this.state.scaleInfo.ratio > 0)
+                ? this.state.scaleInfo.ratio * 100
+                : 0;
+            if (pixelsPerMeter <= 0) {
+                return 3.7795275591; // 1 mm CSS à 96 dpi par défaut si non calibré
+            }
+            let denom = 0;
+            if (this.state && Array.isArray(this.state.layers)) {
+                const scaledLayer = this.state.layers.find(l => l.scaleDenominator && l.scaleDenominator > 0);
+                if (scaledLayer) denom = scaledLayer.scaleDenominator;
+            }
+            if (!(denom > 0)) denom = 200; // Échelle standard 1:200 par défaut
+            const pxPerMm = (pixelsPerMeter * denom) / 1000;
+            return Math.max(2, Math.min(80, pxPerMm));
+        }
+
+        // Applique le style visuel du fond du calque de dessin (transparent, blanc et/ou papier millimétré transparent)
+        applyDrawingLayerBackground(layer) {
+            if (!layer || !layer.wrapper) return;
+            layer.wrapper.style.backgroundColor = layer.hasWhiteBackground ? '#ffffff' : '';
+            if (layer.hasMillimeterBackground) {
+                const mm = this.getMillimeterGridPxPerMm();
+                const cm = mm * 10;
+                const halfCm = mm * 5;
+                layer.wrapper.style.backgroundImage = [
+                    'linear-gradient(to right, rgba(46, 125, 180, 0.45) 1px, transparent 1px)',
+                    'linear-gradient(to bottom, rgba(46, 125, 180, 0.45) 1px, transparent 1px)',
+                    'linear-gradient(to right, rgba(72, 149, 199, 0.30) 1px, transparent 1px)',
+                    'linear-gradient(to bottom, rgba(72, 149, 199, 0.30) 1px, transparent 1px)',
+                    'linear-gradient(to right, rgba(110, 175, 216, 0.20) 1px, transparent 1px)',
+                    'linear-gradient(to bottom, rgba(110, 175, 216, 0.20) 1px, transparent 1px)'
+                ].join(', ');
+                layer.wrapper.style.backgroundSize = [
+                    `${cm.toFixed(3)}px ${cm.toFixed(3)}px`,
+                    `${cm.toFixed(3)}px ${cm.toFixed(3)}px`,
+                    `${halfCm.toFixed(3)}px ${halfCm.toFixed(3)}px`,
+                    `${halfCm.toFixed(3)}px ${halfCm.toFixed(3)}px`,
+                    `${mm.toFixed(3)}px ${mm.toFixed(3)}px`,
+                    `${mm.toFixed(3)}px ${mm.toFixed(3)}px`
+                ].join(', ');
+                layer.wrapper.style.backgroundPosition = '0 0';
+            } else {
+                layer.wrapper.style.backgroundImage = '';
+                layer.wrapper.style.backgroundSize = '';
+                layer.wrapper.style.backgroundPosition = '';
+            }
+        }
+
+        // Rafraîchit le pas visuel du fond millimétré si l'échelle du plan change
+        refreshDrawingLayerBackground() {
+            const drawingLayer = this.state.layers.find(l => l.name === this.state.DRAWING_LAYER_NAME);
+            if (drawingLayer && drawingLayer.hasMillimeterBackground) {
+                this.applyDrawingLayerBackground(drawingLayer);
+            }
+        }
+
+        // 🟦 Basculer le fond blanc pour le calque de dessin
         toggleDrawingLayerWhiteBackground() {
             const drawingLayer = this.state.layers.find(l => l.name === this.state.DRAWING_LAYER_NAME);
             if (!drawingLayer) return;
 
             drawingLayer.hasWhiteBackground = !drawingLayer.hasWhiteBackground;
+            this.applyDrawingLayerBackground(drawingLayer);
+            console.log(drawingLayer.hasWhiteBackground ? '🟦 Fond blanc activé pour le calque de dessin' : '🟦 Fond blanc désactivé pour le calque de dessin');
 
-            // Appliquer ou retirer le fond blanc
-            if (drawingLayer.hasWhiteBackground) {
-                drawingLayer.wrapper.style.backgroundColor = 'white';
-                console.log('🟦 Fond blanc activé pour le calque de dessin');
-            } else {
-                drawingLayer.wrapper.style.backgroundColor = '';
-                console.log('🟦 Fond blanc désactivé pour le calque de dessin');
-            }
+            this.state.notifyLayersUpdated();
+        }
+
+        // 📐 Basculer le fond millimétré transparent (1 mm à l'impression) pour le calque de dessin
+        toggleDrawingLayerMillimeterBackground() {
+            const drawingLayer = this.state.layers.find(l => l.name === this.state.DRAWING_LAYER_NAME);
+            if (!drawingLayer) return;
+
+            drawingLayer.hasMillimeterBackground = !drawingLayer.hasMillimeterBackground;
+            this.applyDrawingLayerBackground(drawingLayer);
+            console.log(drawingLayer.hasMillimeterBackground ? '📐 Fond millimétré transparent (1 mm) activé pour le calque de dessin' : '📐 Fond millimétré désactivé pour le calque de dessin');
 
             this.state.notifyLayersUpdated();
         }

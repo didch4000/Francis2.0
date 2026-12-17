@@ -965,9 +965,9 @@
                     });
                 }
 
-                // Fermeture en cliquant à l'extérieur
+                // Fermeture en cliquant réellement à l'extérieur (pas après une sélection de texte qui déborde)
                 window.addEventListener('click', (e) => {
-                    if (e.target === modal) {
+                    if (window.PlanEditor.isGenuineBackdropClick ? window.PlanEditor.isGenuineBackdropClick(e, modal) : (e.target === modal)) {
                         modal.style.display = 'none';
                     }
                 });
@@ -1454,9 +1454,16 @@
         return;
     }
 
-    // Empêcher le déplacement des repères et du point zéro avec les flèches
+    // Empêcher le déplacement des repères avec les flèches
     if (activeObject.isLandmark) {
         console.log('🚫 Déplacement des repères avec les flèches interdit');
+        return;
+    }
+
+    // Empêcher le déplacement ou la rotation des lignes pointillées de cotes/projections avec les flèches
+    const isLockedProjectionLine = (o) => Boolean(o && o.isProjectionElement && (o.projectionRole === 'line' || o.type === 'line'));
+    if (isLockedProjectionLine(activeObject) || (activeObject.type === 'activeSelection' && typeof activeObject.getObjects === 'function' && activeObject.getObjects().some(isLockedProjectionLine))) {
+        console.log('🚫 Déplacement des lignes de cotes avec les flèches interdit');
         return;
     }
     
@@ -3736,7 +3743,7 @@ handleLoadingStateChange(isLoading) {
             });
 
             const handleOutsideClick = (e) => {
-                if (e.target === vehicleModal) {
+                if (window.PlanEditor.isGenuineBackdropClick ? window.PlanEditor.isGenuineBackdropClick(e, vehicleModal) : (e.target === vehicleModal)) {
                     cleanup();
                 }
             };
@@ -3799,7 +3806,7 @@ handleLoadingStateChange(isLoading) {
             // Gestion du clic à l'extérieur
             const landmarkModal = document.getElementById('landmark-modal');
             const handleOutsideClick = (e) => {
-                if (e.target === landmarkModal) {
+                if (window.PlanEditor.isGenuineBackdropClick ? window.PlanEditor.isGenuineBackdropClick(e, landmarkModal) : (e.target === landmarkModal)) {
                     cleanup();
                     window.removeEventListener('click', handleOutsideClick);
                 }

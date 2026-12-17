@@ -329,7 +329,7 @@
                     projectionCorner: cornerKey
                 };
                 
-                // Ligne de projection verticale
+                // Ligne de projection verticale (sélectionnable et supprimable, mais verrouillée contre tout déplacement/redimensionnement)
                 const projectionLine = new fabric.Line(
                     [corner.x, corner.y, corner.x, baselineY],
                     {
@@ -338,6 +338,12 @@
                         strokeWidth: 1,
                         strokeDashArray: [3, 3],
                         projectionRole: 'line',
+                        lockMovementX: true,
+                        lockMovementY: true,
+                        lockScalingX: true,
+                        lockScalingY: true,
+                        lockRotation: true,
+                        hasControls: false
                     }
                 );
 
@@ -543,7 +549,7 @@
         projectionLandmarkId: landmarkId,
     };
 
-    // Ligne de projection verticale
+    // Ligne de projection verticale (sélectionnable et supprimable, mais verrouillée contre tout déplacement/redimensionnement)
     const projectionLine = new fabric.Line(
         [landmark.left, landmark.top, landmark.left, baselineY],
         {
@@ -552,6 +558,12 @@
             strokeWidth: 1,
             strokeDashArray: [3, 3],
             projectionRole: 'line',
+            lockMovementX: true,
+            lockMovementY: true,
+            lockScalingX: true,
+            lockScalingY: true,
+            lockRotation: true,
+            hasControls: false
         }
     );
 

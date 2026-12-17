@@ -188,6 +188,7 @@
                     linkGroup: layer.linkGroup || null,
                     backgroundImage: layer.backgroundImage,
                     hasWhiteBackground: layer.hasWhiteBackground || false, // 🟦 Sauvegarder le fond blanc
+                    hasMillimeterBackground: layer.hasMillimeterBackground || false, // 📐 Sauvegarder le fond millimétré
                     // Ajouter les dimensions du canvas
                     width: layer.fabricCanvas ? layer.fabricCanvas.width : null,
                     height: layer.fabricCanvas ? layer.fabricCanvas.height : null,
@@ -460,7 +461,7 @@
         if (cancelBtn) cancelBtn.onclick = dismiss;
         if (closeBtn) closeBtn.onclick = dismiss;
         modal.onclick = (e) => {
-            if (e.target === modal) dismiss();
+            if (window.PlanEditor.isGenuineBackdropClick ? window.PlanEditor.isGenuineBackdropClick(e, modal) : (e.target === modal)) dismiss();
         };
         document.addEventListener('keydown', onKeyDown, true);
 

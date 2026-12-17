@@ -569,11 +569,17 @@
                         <input type="number" class="rotation-input" min="-360" max="360" step="0.1" value="${Math.round((layer.angle || 0) * 10) / 10}" ${rotationDisabled ? 'disabled' : ''}> °
                    </div>`;
 
-            // 🟦 NOUVEAU : Case à cocher pour le fond blanc (uniquement pour le calque de dessin)
+            // 🟦 / 📐 Cases à cocher pour le fond blanc ou millimétré (uniquement pour le calque de dessin)
             const whiteBackgroundControlHTML = layer.name === this.state.DRAWING_LAYER_NAME ?
                 `<div class="white-background-control">
-                    <label for="white-bg-checkbox-${layer.id}" style="cursor:pointer;" title="Activer/Désactiver le fond blanc">Fond blanc:</label>
-                    <input type="checkbox" id="white-bg-checkbox-${layer.id}" class="white-bg-checkbox" ${layer.hasWhiteBackground ? 'checked' : ''} ${layer.locked ? 'disabled' : ''}>
+                    <label class="drawing-bg-opt" for="white-bg-checkbox-${layer.id}" title="Activer/Désactiver le fond blanc">
+                        <input type="checkbox" id="white-bg-checkbox-${layer.id}" class="white-bg-checkbox" ${layer.hasWhiteBackground ? 'checked' : ''} ${layer.locked ? 'disabled' : ''}>
+                        <span>Blanc</span>
+                    </label>
+                    <label class="drawing-bg-opt" for="mm-bg-checkbox-${layer.id}" title="Activer/Désactiver le fond papier millimétré (1 mm exact à l'impression PDF)">
+                        <input type="checkbox" id="mm-bg-checkbox-${layer.id}" class="millimeter-bg-checkbox" ${layer.hasMillimeterBackground ? 'checked' : ''} ${layer.locked ? 'disabled' : ''}>
+                        <span>Millimétré</span>
+                    </label>
                 </div>` : '';
 
             li.innerHTML = `
@@ -655,7 +661,7 @@
                 rotationInput.addEventListener('click', e => e.stopPropagation());
             }
 
-            // 🟦 NOUVEAU : Contrôle du fond blanc (uniquement pour le calque de dessin)
+            // 🟦 / 📐 Contrôles du fond blanc et du fond millimétré (uniquement pour le calque de dessin)
             const whiteBgCheckbox = li.querySelector('.white-bg-checkbox');
             if (whiteBgCheckbox) {
                 whiteBgCheckbox.addEventListener('change', e => {
@@ -663,6 +669,17 @@
                     this.layerManager.toggleDrawingLayerWhiteBackground();
                 });
                 whiteBgCheckbox.addEventListener('click', e => e.stopPropagation());
+            }
+            const mmBgCheckbox = li.querySelector('.millimeter-bg-checkbox');
+            if (mmBgCheckbox) {
+                mmBgCheckbox.addEventListener('change', e => {
+                    e.stopPropagation();
+                    this.layerManager.toggleDrawingLayerMillimeterBackground();
+                });
+                mmBgCheckbox.addEventListener('click', e => e.stopPropagation());
+            }
+            if (layer.name === this.state.DRAWING_LAYER_NAME && layer.hasMillimeterBackground && typeof this.layerManager.refreshDrawingLayerBackground === 'function') {
+                this.layerManager.refreshDrawingLayerBackground();
             }
 
             // Sélection du calque
@@ -833,7 +850,28 @@
                 return;
             }
 
+            const ICON_NAMES = new Set([
+                'Turnleft', 'Turnright', 'Straight', 'MultiLeft', 'MultiRight',
+                'Human', 'Velo', 'Vespa', 'Moto', 'Avaloir', "Taque d'égout"
+            ]);
+            const HIDDEN_SIGN_NAMES = new Set([
+                'E9', 'A1c', 'A1d', 'A15', 'A21', 'A23', 'A25', 'A31',
+                'C23', 'F45', 'A7a', 'A7c', 'A13', 'A14', 'A33', 'A39', 'A51',
+                'C11', 'C33', 'C35', 'C37', 'C43-30', 'C45-50',
+                'D10', 'E5', 'E7', 'E9a', 'E9b', 'F49', 'F50', 'F87'
+            ]);
+            const roadSigns = [];
+            const sketchIcons = [];
             this.state.signsData.forEach(sign => {
+                if (HIDDEN_SIGN_NAMES.has(sign.name)) return;
+                if (ICON_NAMES.has(sign.name)) {
+                    sketchIcons.push(sign);
+                } else {
+                    roadSigns.push(sign);
+                }
+            });
+
+            roadSigns.forEach(sign => {
                 const signContainer = document.createElement('div');
                 signContainer.className = 'sign-item';
                 const signImg = document.createElement('img');
@@ -847,6 +885,29 @@
                 });
                 signsGrid.appendChild(signContainer);
             });
+
+            // Rubrique « Icônes » (séparée des panneaux pour éviter les doublons)
+            if (sketchIcons.length > 0) {
+                const iconsHeading = document.createElement('div');
+                iconsHeading.className = 'signs-section-heading';
+                iconsHeading.textContent = 'Icônes';
+                signsGrid.appendChild(iconsHeading);
+
+                sketchIcons.forEach(icon => {
+                    const iconContainer = document.createElement('div');
+                    iconContainer.className = 'sign-item icon-item';
+                    const iconImg = document.createElement('img');
+                    iconImg.src = icon.dataUrl;
+                    iconImg.alt = icon.name;
+                    iconImg.title = `Ajouter l'icône ${icon.name}`;
+                    iconContainer.appendChild(iconImg);
+                    iconContainer.addEventListener('click', () => {
+                        this.toolsManager.addSignToCanvas(icon.dataUrl, icon.name);
+                        this.hideSignsModal();
+                    });
+                    signsGrid.appendChild(iconContainer);
+                });
+            }
         }
 
         showSignsModal() {
@@ -869,7 +930,7 @@
             if (grid) grid.style.display = show ? 'none' : 'grid';
             if (bar) bar.style.display = show ? 'none' : 'flex';
             if (builder) builder.style.display = show ? 'flex' : 'none';
-            if (title) title.textContent = show ? 'Créer un panneau de direction' : 'Choisissez un panneau de signalisation';
+            if (title) title.textContent = show ? 'Générateur de panneaux' : 'Choisissez un panneau de signalisation';
             if (show) this._updateDirectionSignPreview();
         }
 
@@ -880,18 +941,66 @@
             const btnAdd = document.getElementById('btn-add-direction-sign');
             const inputText = document.getElementById('dir-sign-text');
             const inputDist = document.getElementById('dir-sign-distance');
+            const addText = document.getElementById('add-sign-text');
+            const dirFields = document.getElementById('sign-gen-direction-fields');
+            const addFields = document.getElementById('sign-gen-additional-fields');
             if (!btnOpen || !inputText) return;
             this._dirSignBuilderInit = true;
-            this._dirSignState = { direction: 'right', theme: 'blue' };
+            this._dirSignState = { mode: 'direction', direction: 'right', theme: 'blue', addTheme: 'blue' };
+
+            const switchMode = (mode) => {
+                const m = mode === 'additional' ? 'additional' : 'direction';
+                this._dirSignState.mode = m;
+                document.querySelectorAll('.sign-gen-tab').forEach((t) => {
+                    t.classList.toggle('active', t.dataset.genMode === m);
+                });
+                if (dirFields) dirFields.style.display = m === 'direction' ? 'flex' : 'none';
+                if (addFields) addFields.style.display = m === 'additional' ? 'flex' : 'none';
+                this._updateDirectionSignPreview();
+            };
+
+            document.querySelectorAll('.sign-gen-tab').forEach((tab) => {
+                tab.addEventListener('click', () => {
+                    switchMode(tab.dataset.genMode);
+                    if (this._dirSignState.mode === 'additional' && addText) {
+                        addText.focus();
+                    } else {
+                        inputText.focus();
+                    }
+                });
+            });
 
             btnOpen.addEventListener('click', () => {
                 this._toggleDirectionSignBuilder(true);
-                inputText.focus();
-                inputText.select();
+                if (this._dirSignState.mode === 'additional' && addText) {
+                    addText.focus();
+                    addText.select();
+                } else {
+                    inputText.focus();
+                    inputText.select();
+                }
             });
             if (btnBack) btnBack.addEventListener('click', () => this._toggleDirectionSignBuilder(false));
             inputText.addEventListener('input', () => this._updateDirectionSignPreview());
             if (inputDist) inputDist.addEventListener('input', () => this._updateDirectionSignPreview());
+            if (addText) addText.addEventListener('input', () => this._updateDirectionSignPreview());
+
+            document.querySelectorAll('.add-sign-preset-btn').forEach((b) => {
+                b.addEventListener('click', () => {
+                    if (addText) {
+                        addText.value = b.dataset.preset || b.textContent || '';
+                        this._updateDirectionSignPreview();
+                    }
+                });
+            });
+
+            document.querySelectorAll('.add-sign-color-btn').forEach((b) => {
+                b.addEventListener('click', () => {
+                    this._dirSignState.addTheme = b.dataset.addTheme || 'blue';
+                    document.querySelectorAll('.add-sign-color-btn').forEach((x) => x.classList.toggle('active', x === b));
+                    this._updateDirectionSignPreview();
+                });
+            });
 
             document.querySelectorAll('.dir-sign-dir-btn').forEach((b) => {
                 b.addEventListener('click', () => {
@@ -911,7 +1020,22 @@
 
             if (btnAdd) {
                 btnAdd.addEventListener('click', () => {
-                    const text = (inputText.value || '').trim() || 'Direction';
+                    if (this._dirSignState.mode === 'additional') {
+                        const raw = addText ? addText.value : '';
+                        const text = (raw || '').trim() || '200m';
+                        const hiRes = this.renderAdditionalSignCanvas({
+                            text,
+                            theme: this._dirSignState.addTheme || 'blue',
+                            scale: 4
+                        });
+                        const dataUrl = hiRes.toDataURL('image/png');
+                        const logicalW = hiRes.width / 4;
+                        const targetWidth = Math.max(70, Math.min(200, Math.round(logicalW * 0.42)));
+                        this.toolsManager.addSignToCanvas(dataUrl, 'Additionnel ' + text.replace(/\s+/g, ' '), { targetWidth });
+                        this.hideSignsModal();
+                        return;
+                    }
+                    const text = (inputText.value || '').trim() || 'CHAUDFONTAINE';
                     const distance = inputDist ? (inputDist.value || '').trim() : '';
                     const hiRes = this.renderDirectionSignCanvas({
                         text,
@@ -933,14 +1057,26 @@
             const previewCanvas = document.getElementById('dir-sign-preview-canvas');
             const inputText = document.getElementById('dir-sign-text');
             const inputDist = document.getElementById('dir-sign-distance');
-            if (!previewCanvas || !inputText) return;
-            const rendered = this.renderDirectionSignCanvas({
-                text: (inputText.value || '').trim() || 'Nivelles',
-                distance: inputDist ? (inputDist.value || '').trim() : '',
-                direction: (this._dirSignState && this._dirSignState.direction) || 'right',
-                theme: (this._dirSignState && this._dirSignState.theme) || 'blue',
-                scale: 2
-            });
+            const addText = document.getElementById('add-sign-text');
+            if (!previewCanvas) return;
+
+            let rendered;
+            if (this._dirSignState && this._dirSignState.mode === 'additional') {
+                rendered = this.renderAdditionalSignCanvas({
+                    text: addText ? ((addText.value || '').trim() || '200m') : '200m',
+                    theme: this._dirSignState.addTheme || 'blue',
+                    scale: 2
+                });
+            } else {
+                if (!inputText) return;
+                rendered = this.renderDirectionSignCanvas({
+                    text: (inputText.value || '').trim() || 'CHAUDFONTAINE',
+                    distance: inputDist ? (inputDist.value || '').trim() : '',
+                    direction: (this._dirSignState && this._dirSignState.direction) || 'right',
+                    theme: (this._dirSignState && this._dirSignState.theme) || 'blue',
+                    scale: 2
+                });
+            }
             previewCanvas.width = rendered.width;
             previewCanvas.height = rendered.height;
             const ctx = previewCanvas.getContext('2d');
@@ -948,8 +1084,88 @@
             ctx.drawImage(rendered, 0, 0);
         }
 
+        // Génère un panneau additionnel belge (fond bleu #005B8D à coins arrondis, texte blanc gras sans bordure)
+        renderAdditionalSignCanvas({ text = '200m', theme = 'blue', scale = 3 } = {}) {
+            const THEMES = {
+                blue:   { bg: '#005B8D', text: '#FFFFFF', border: null },
+                white:  { bg: '#FFFFFF', text: '#111111', border: '#111111' },
+                yellow: { bg: '#FACC15', text: '#111111', border: '#111111' }
+            };
+            const pal = THEMES[theme] || THEMES.blue;
+            const lines = String(text || '200m')
+                .split(/\r?\n/)
+                .map(l => l.trim())
+                .filter(Boolean)
+                .slice(0, 2);
+            if (lines.length === 0) lines.push('200m');
+
+            const isTwoLines = lines.length > 1;
+            const fontSize = isTwoLines ? 42 : 66;
+            const font = `700 ${fontSize}px "Bahnschrift SemiCondensed", "DIN Condensed", "Arial Narrow", "Roboto Condensed", Arial, sans-serif`;
+
+            const measureCanvas = document.createElement('canvas');
+            const mCtx = measureCanvas.getContext('2d');
+            mCtx.font = font;
+            let maxLineW = 0;
+            for (const line of lines) {
+                const w = mCtx.measureText(line).width;
+                if (w > maxLineW) maxLineW = w;
+            }
+
+            const pad = 4;
+            const innerH = isTwoLines ? 116 : 84;
+            const innerW = Math.max(isTwoLines ? 220 : 210, Math.ceil(maxLineW + (isTwoLines ? 46 : 52)));
+            const W = innerW + pad * 2;
+            const H = innerH + pad * 2;
+            const radius = 14;
+
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(W * scale);
+            canvas.height = Math.round(H * scale);
+            const ctx = canvas.getContext('2d');
+            ctx.scale(scale, scale);
+
+            // Rectangle aux coins arrondis fidèle au panneau additionnel belge
+            const x = pad, y = pad, w = innerW, h = innerH;
+            ctx.beginPath();
+            ctx.moveTo(x + radius, y);
+            ctx.lineTo(x + w - radius, y);
+            ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+            ctx.lineTo(x + w, y + h - radius);
+            ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+            ctx.lineTo(x + radius, y + h);
+            ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+            ctx.lineTo(x, y + radius);
+            ctx.quadraticCurveTo(x, y, x + radius, y);
+            ctx.closePath();
+
+            ctx.fillStyle = pal.bg;
+            ctx.fill();
+            if (pal.border) {
+                ctx.lineWidth = 3;
+                ctx.strokeStyle = pal.border;
+                ctx.stroke();
+            }
+
+            // Typographie centrée grasse (style SNV belge)
+            ctx.font = font;
+            ctx.fillStyle = pal.text;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            if (isTwoLines) {
+                const lineGap = 48;
+                const centerY = H / 2 + 2;
+                ctx.fillText(lines[0], W / 2, centerY - lineGap / 2);
+                ctx.fillText(lines[1], W / 2, centerY + lineGap / 2);
+            } else {
+                ctx.fillText(lines[0], W / 2, H / 2 + 3);
+            }
+
+            return canvas;
+        }
+
         // Génère un panneau de direction belge F31 fidèle (double liseré, pointe fléchée arrondie, police condensée SNV)
-        renderDirectionSignCanvas({ text = 'Nivelles', distance = '', direction = 'right', theme = 'blue', scale = 3 } = {}) {
+        renderDirectionSignCanvas({ text = 'CHAUDFONTAINE', distance = '', direction = 'right', theme = 'blue', scale = 3 } = {}) {
             const THEMES = {
                 blue:   { outer: '#005B8D', mid: '#FFFFFF', bg: '#005B8D', text: '#FFFFFF' },
                 white:  { outer: '#111111', mid: '#FFFFFF', bg: '#FFFFFF', text: '#111111', innerStroke: '#111111' },

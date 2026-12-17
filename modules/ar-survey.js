@@ -1717,6 +1717,7 @@
                 }
 
                 this._updateSupportBanner();
+                window.PlanEditor.trackEvent?.('ar_vlaunch_handoff', { platform: 'ios-vlaunch' });
 
                 // Tenter le lancement immédiat (si Safari autorise la navigation top-level)
                 if (window.VLaunch && typeof window.VLaunch.launch === 'function') {
@@ -1808,7 +1809,7 @@
             }
             if (modal) {
                 modal.addEventListener('click', (e) => {
-                    if (e.target === modal) this.closeModal();
+                    if (window.PlanEditor.isGenuineBackdropClick ? window.PlanEditor.isGenuineBackdropClick(e, modal) : (e.target === modal)) this.closeModal();
                 });
             }
             if (btnStartAR) {
@@ -1857,7 +1858,13 @@
             if (btnPlacePt) btnPlacePt.addEventListener('click', () => this._captureCurrentHitPoint());
             if (btnAutoWidth) btnAutoWidth.addEventListener('click', () => this._finalizeCurrentVehicleWithDefaultWidth());
             if (btnCloseArea) btnCloseArea.addEventListener('click', () => this._commitCurrentArea());
-            if (btnNewZone) btnNewZone.addEventListener('click', () => this._startNewAnchorZone());
+            if (btnNewZone) btnNewZone.addEventListener('click', () => this._startNewAnchorZone('chained'));
+            const btnDriftChain = document.getElementById('ar-drift-btn-chain');
+            const btnDriftNew2 = document.getElementById('ar-drift-btn-new2');
+            const btnDriftContinue = document.getElementById('ar-drift-btn-continue');
+            if (btnDriftChain) btnDriftChain.addEventListener('click', () => this._startNewAnchorZone('chained'));
+            if (btnDriftNew2) btnDriftNew2.addEventListener('click', () => this._startNewAnchorZone('independent'));
+            if (btnDriftContinue) btnDriftContinue.addEventListener('click', () => this._allowDriftContinueInActiveZone());
             if (btnUndoPt) btnUndoPt.addEventListener('click', () => this._undoLastARPoint());
             if (btnFinishAR) btnFinishAR.addEventListener('click', () => this._finishARSession(true));
             if (btnExitAR) btnExitAR.addEventListener('click', () => this._finishARSession(false));
@@ -3455,7 +3462,17 @@
             return distanceXZ(mid, pt);
         }
 
-        _startNewAnchorZone() {
+        _allowDriftContinueInActiveZone() {
+            if (!this.capture) return;
+            const zone = this._getActiveCaptureZone();
+            if (!zone) return;
+            zone.driftOverride = true;
+            this.capture.driftBlocked = false;
+            this._flashARMessage(`⚠️ Mode libre activé (Zone ${zone.id}) — vous pouvez continuer au-delà de ${MAX_DRIFT_RADIUS_M} m.`);
+            this._updateARLiveTracking();
+        }
+
+        _startNewAnchorZone(mode = 'chained') {
             if (!this.capture) return;
             const zone = this._getActiveCaptureZone();
             if (!zone || zone.anchors.length < 2) return;
@@ -3477,12 +3494,53 @@
             this.capture.currentMarkingStart = null;
             const nextZoneId = this.capture.zones.length + 1;
             const rA = this.capture.nextAnchorNumber;
-            const rB = rA + 1;
-            this.capture.zones.push({ id: nextZoneId, anchors: [], vehicles: [], landmarks: [], areas: [], markings: [] });
-            this.capture.driftBlocked = false;
             const labelInput = document.getElementById('ar-hud-anchor-input');
             if (labelInput) labelInput.value = '';
-            this._flashARMessage(`📍 Zone ${nextZoneId} démarrée — posez les repères R${rA} et R${rB}`);
+
+            if (mode === 'chained') {
+                // Choisir le repère de la zone active le plus proche de la position actuelle (par défaut le 2e repère R2)
+                const curRef = this.lastHitPose || this.lastViewerPose || null;
+                let refAnchor = zone.anchors[1];
+                if (curRef) {
+                    const d0 = distanceXZ(zone.anchors[0], curRef);
+                    const d1 = distanceXZ(zone.anchors[1], curRef);
+                    if (d0 < d1) refAnchor = zone.anchors[0];
+                }
+                const inheritedAnchor = {
+                    id: refAnchor.id,
+                    label: refAnchor.label,
+                    x: refAnchor.x,
+                    y: refAnchor.y || 0,
+                    z: refAnchor.z,
+                    inherited: true
+                };
+                this.capture.zones.push({
+                    id: nextZoneId,
+                    chainedFromAnchorId: refAnchor.id,
+                    anchors: [inheritedAnchor],
+                    vehicles: [],
+                    landmarks: [],
+                    areas: [],
+                    markings: [],
+                    driftOverride: false
+                });
+                this.capture.driftBlocked = false;
+                this._flashARMessage(`🔗 Zone ${nextZoneId} chaînée sur ${refAnchor.id} — posez 1 seul nouveau repère (R${rA})`);
+            } else {
+                const rB = rA + 1;
+                this.capture.zones.push({
+                    id: nextZoneId,
+                    chainedFromAnchorId: null,
+                    anchors: [],
+                    vehicles: [],
+                    landmarks: [],
+                    areas: [],
+                    markings: [],
+                    driftOverride: false
+                });
+                this.capture.driftBlocked = false;
+                this._flashARMessage(`📍 Zone ${nextZoneId} démarrée — posez les repères R${rA} et R${rB}`);
+            }
             this._updateARHud();
         }
 
@@ -3515,41 +3573,68 @@
                 pill.textContent = 'Sol détecté ✓';
                 pill.className = 'ar-hud-pill locked';
 
-                // Contrôle anti-dérive ARCore : distance par rapport aux 2 repères de la zone active
+                // Contrôle anti-dérive AR : distance par rapport aux repères de la zone active
                 let blockedByDrift = false;
+                const driftText = document.getElementById('ar-drift-text');
+                const driftActions = document.getElementById('ar-drift-actions');
+                const btnDriftContinue = document.getElementById('ar-drift-btn-continue');
                 if (zone && zone.anchors.length === 2) {
                     const distFromZone = this._getDistanceFromActiveZoneCenter(this.lastHitPose);
                     const nextZoneNum = this.capture.zones.length + 1;
-                    if (distFromZone >= MAX_DRIFT_RADIUS_M && this.capture.currentVehiclePts.length === 0) {
+                    if (distFromZone >= MAX_DRIFT_RADIUS_M && !zone.driftOverride && this.capture.currentVehiclePts.length === 0) {
                         blockedByDrift = true;
                         if (driftBanner) {
                             driftBanner.className = 'ar-hud-drift-banner danger';
-                            driftBanner.textContent = `⚠️ Dérive AR (${formatM(distFromZone)} > ${MAX_DRIFT_RADIUS_M} m de la Zone ${zone.id}) : posez 2 nouveaux repères (Zone ${nextZoneNum}) avant de continuer.`;
                             driftBanner.style.display = 'block';
                         }
+                        if (driftText) {
+                            driftText.textContent = `⚠️ Éloignement (${formatM(distFromZone)} > ${MAX_DRIFT_RADIUS_M} m de la Zone ${zone.id}) : ajoutez 1 repère chaîné (recommandé), 2 repères ou continuez quand même.`;
+                        }
+                        if (driftActions) driftActions.style.display = 'flex';
+                        if (btnDriftContinue) btnDriftContinue.style.display = 'inline-block';
                         if (btnNewZone) {
                             btnNewZone.className = 'ar-hud-btn warn-action';
-                            btnNewZone.textContent = `📍 Démarrer Zone ${nextZoneNum}`;
+                            btnNewZone.textContent = `📍 +1 repère (Z${nextZoneNum})`;
+                        }
+                    } else if (distFromZone >= MAX_DRIFT_RADIUS_M && zone.driftOverride) {
+                        if (driftBanner) {
+                            driftBanner.className = 'ar-hud-drift-banner warn';
+                            driftBanner.style.display = 'block';
+                        }
+                        if (driftText) {
+                            driftText.textContent = `⚠️ Hors rayon ${MAX_DRIFT_RADIUS_M} m (${formatM(distFromZone)}) — mode libre actif (dérive AR possible).`;
+                        }
+                        if (driftActions) driftActions.style.display = 'flex';
+                        if (btnDriftContinue) btnDriftContinue.style.display = 'none';
+                        if (btnNewZone) {
+                            btnNewZone.className = 'ar-hud-btn warn-action';
+                            btnNewZone.textContent = `📍 +1 repère (Z${nextZoneNum})`;
                         }
                     } else if (distFromZone >= WARN_DRIFT_RADIUS_M) {
                         if (driftBanner) {
                             driftBanner.className = 'ar-hud-drift-banner warn';
-                            driftBanner.textContent = `⚠️ Éloignement : ${formatM(distFromZone)} des repères Zone ${zone.id} — créez la Zone ${nextZoneNum} avant ${MAX_DRIFT_RADIUS_M} m.`;
                             driftBanner.style.display = 'block';
                         }
+                        if (driftText) {
+                            driftText.textContent = `⚠️ Éloignement : ${formatM(distFromZone)} de la Zone ${zone.id} — ajoutez 1 repère avant ${MAX_DRIFT_RADIUS_M} m.`;
+                        }
+                        if (driftActions) driftActions.style.display = 'flex';
+                        if (btnDriftContinue) btnDriftContinue.style.display = 'none';
                         if (btnNewZone) {
                             btnNewZone.className = 'ar-hud-btn warn-action';
-                            btnNewZone.textContent = `📍 + Zone ${nextZoneNum}`;
+                            btnNewZone.textContent = `📍 +1 repère (Z${nextZoneNum})`;
                         }
                     } else {
                         if (driftBanner) driftBanner.style.display = 'none';
+                        if (driftActions) driftActions.style.display = 'none';
                         if (btnNewZone) {
                             btnNewZone.className = 'ar-hud-btn secondary';
-                            btnNewZone.textContent = '📍 + Nouvelle zone';
+                            btnNewZone.textContent = '📍 +1 repère';
                         }
                     }
                 } else if (driftBanner) {
                     driftBanner.style.display = 'none';
+                    if (driftActions) driftActions.style.display = 'none';
                 }
 
                 if (this.capture) this.capture.driftBlocked = blockedByDrift;
@@ -3558,7 +3643,7 @@
                 const isMarkingActive = Boolean(this.capture && this.capture.captureMode === 'marking' && zone && zone.anchors.length === 2);
                 const areaPtCount = (this.capture && this.capture.currentAreaPts) ? this.capture.currentAreaPts.length : 0;
                 if (blockedByDrift) {
-                    placeBtn.textContent = `⚠️ Trop loin (> ${MAX_DRIFT_RADIUS_M} m) — Démarrez la Zone ${this.capture.zones.length + 1}`;
+                    placeBtn.textContent = `⚠️ > ${MAX_DRIFT_RADIUS_M} m — Ajoutez +1 repère ou « Continuer ici »`;
                 } else if (isAreaActive) {
                     placeBtn.textContent = `⬠ Poser sommet ${areaPtCount + 1}`;
                 } else if (isMarkingActive) {
@@ -4023,7 +4108,12 @@
 
             // Phase ancrages (< 2 repères posés)
             if (zone.anchors.length < 2) {
-                if (zone.anchors.length === 1) {
+                if (zone.anchors.length === 1 && zone.anchors[0] && zone.anchors[0].inherited) {
+                    // Zone chaînée pas encore complétée : revenir à la zone précédente sans décrémenter nextAnchorNumber
+                    if (this.capture.zones.length > 1) {
+                        this.capture.zones.pop();
+                    }
+                } else if (zone.anchors.length === 1) {
                     const removed = zone.anchors.pop();
                     this.capture.nextAnchorNumber = Math.max(1, this.capture.nextAnchorNumber - 1);
                     const labelInput = document.getElementById('ar-hud-anchor-input');
@@ -4187,8 +4277,14 @@
                 if (stepEl) stepEl.textContent = `Zone ${zone.id} — Repère fixe R${nextAnchorNum} (1/2)`;
                 if (subEl) subEl.textContent = 'Visez un point fixe visible sur le plan (avaloir, taque d\'égout, coin de bordure, poteau…).';
             } else if (aCount === 1) {
-                if (stepEl) stepEl.textContent = `Zone ${zone.id} — Repère fixe R${nextAnchorNum} (2/2)`;
-                if (subEl) subEl.textContent = 'Visez un 2e point fixe éloigné (idéalement 5 à 15 m) également visible sur le plan.';
+                const isChainedZone = Boolean(zone.anchors[0] && zone.anchors[0].inherited);
+                if (isChainedZone) {
+                    if (stepEl) stepEl.textContent = `🔗 Zone ${zone.id} — +1 repère chaîné R${nextAnchorNum} (relié à ${zone.anchors[0].id})`;
+                    if (subEl) subEl.textContent = `Visez 1 seul point fixe visible sur le plan. Il sera automatiquement chaîné sur « ${zone.anchors[0].label} » (${zone.anchors[0].id}).`;
+                } else {
+                    if (stepEl) stepEl.textContent = `Zone ${zone.id} — Repère fixe R${nextAnchorNum} (2/2)`;
+                    if (subEl) subEl.textContent = 'Visez un 2e point fixe éloigné (idéalement 5 à 15 m) également visible sur le plan.';
+                }
             } else if (isGridMode && vPts.length === 0) {
                 if (stepEl) stepEl.textContent = `Zone ${zone.id} • Véhicule ${nextLetter} — Box 3D`;
                 if (subEl) subEl.textContent = 'Glissez ✥ pour déplacer la box, glissez ou tapez une pastille (↻, L, l, H, P) pour ajuster finement.';
@@ -4310,8 +4406,15 @@
                         const a2 = z.anchors[1];
                         return {
                             id: idx + 1,
+                            chainedFromAnchorId: z.chainedFromAnchorId || (a1.inherited ? (a1.id || null) : null),
                             anchors: [
-                                { id: a1.id || `R${idx * 2 + 1}`, label: a1.label || `Repère ${idx * 2 + 1}`, x: round4(a1.x), z: round4(a1.z) },
+                                {
+                                    id: a1.id || `R${idx * 2 + 1}`,
+                                    label: a1.label || `Repère ${idx * 2 + 1}`,
+                                    x: round4(a1.x),
+                                    z: round4(a1.z),
+                                    ...(a1.inherited ? { inherited: true } : {})
+                                },
                                 { id: a2.id || `R${idx * 2 + 2}`, label: a2.label || `Repère ${idx * 2 + 2}`, x: round4(a2.x), z: round4(a2.z) }
                             ],
                             anchorDistanceM: round3(distanceXZ(a1, a2)),
@@ -4543,7 +4646,9 @@
                 }
             });
             if (btnLater) btnLater.addEventListener('click', close);
-            overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+            overlay.addEventListener('click', (e) => {
+                if (window.PlanEditor.isGenuineBackdropClick ? window.PlanEditor.isGenuineBackdropClick(e, overlay) : (e.target === overlay)) close();
+            });
         }
 
         // ---------------------------------------------------------------------
@@ -4584,7 +4689,13 @@
                 const r1Num = idx * 2 + 1;
                 const r2Num = idx * 2 + 2;
                 const anchors = [
-                    { id: a1.id || `R${r1Num}`, label: a1.label || `Repère ${r1Num}`, x: Number(a1.x), z: Number(a1.z) },
+                    {
+                        id: a1.id || `R${r1Num}`,
+                        label: a1.label || `Repère ${r1Num}`,
+                        x: Number(a1.x),
+                        z: Number(a1.z),
+                        ...(a1.inherited ? { inherited: true } : {})
+                    },
                     { id: a2.id || `R${r2Num}`, label: a2.label || `Repère ${r2Num}`, x: Number(a2.x), z: Number(a2.z) }
                 ];
                 const vehicles = [];
@@ -4677,6 +4788,7 @@
                 if (vehicles.length === 0 && landmarks.length === 0 && areas.length === 0 && markings.length === 0) return null;
                 return {
                     id: idx + 1,
+                    chainedFromAnchorId: zRaw.chainedFromAnchorId || (a1.inherited ? (a1.id || anchors[0].id) : null),
                     anchors,
                     anchorDistanceM: round3(distanceXZ(anchors[0], anchors[1])),
                     vehicles,
@@ -4792,7 +4904,10 @@
                     targetContainer.className = 'ar-zone-block';
                     const hdr = document.createElement('div');
                     hdr.className = 'ar-zone-header';
-                    hdr.textContent = `Zone ${zIdx + 1} — Base ${z.anchors[0].id}↔${z.anchors[1].id} (${formatM(z.anchorDistanceM)})`;
+                    const chainBadge = (z.chainedFromAnchorId || (z.anchors[0] && z.anchors[0].inherited))
+                        ? ` • 🔗 chaînée sur ${z.anchors[0].id} (1 clic)`
+                        : '';
+                    hdr.textContent = `Zone ${zIdx + 1} — Base ${z.anchors[0].id}↔${z.anchors[1].id} (${formatM(z.anchorDistanceM)})${chainBadge}`;
                     targetContainer.appendChild(hdr);
                 }
 
@@ -5084,6 +5199,8 @@
                 zones,
                 zoneIdx: 0,
                 pts: [],
+                placedAnchorsById: {},
+                chainedPreFilled: false,
                 repositionIdx: -1,
                 draggingIdx: -1,
                 dragStart: null,
@@ -5102,12 +5219,30 @@
             this._updateAlignBannerStatus();
         }
 
+        _prefillChainedAnchorForCurrentZone() {
+            if (!this.alignState) return false;
+            const zone = this._getAlignActiveZone();
+            if (!zone || !Array.isArray(zone.anchors) || zone.anchors.length < 2) return false;
+            const refId = zone.chainedFromAnchorId || (zone.anchors[0] && zone.anchors[0].inherited ? zone.anchors[0].id : null);
+            if (!refId || !this.alignState.placedAnchorsById || !this.alignState.placedAnchorsById[refId]) {
+                this.alignState.chainedPreFilled = false;
+                return false;
+            }
+            const refPt = this.alignState.placedAnchorsById[refId];
+            this.alignState.pts = [{ x: refPt.x, y: refPt.y }];
+            this.alignState.chainedPreFilled = true;
+            this._drawAlignPreviewObjects();
+            return true;
+        }
+
         _resetPlanAlignmentPoints() {
             if (!this.alignState) return;
             this._clearAlignPreviewObjects();
             this.alignState.pts = [];
+            this.alignState.chainedPreFilled = false;
             this.alignState.repositionIdx = -1;
             this.alignState.draggingIdx = -1;
+            this._prefillChainedAnchorForCurrentZone();
             this._updateAlignBannerStatus();
         }
 
@@ -5361,7 +5496,11 @@
                 if (textEl) textEl.innerHTML = `<strong>${zonePrefix}Calage AR (1/2)</strong> : cliquez sur <strong>« ${escapeHtml(r1Label)} » (${escapeHtml(r1Id)})</strong> sur votre plan.`;
                 if (applyBtn) applyBtn.disabled = true;
             } else if (count === 1) {
-                if (textEl) textEl.innerHTML = `<strong>${zonePrefix}Calage AR (2/2)</strong> : cliquez sur <strong>« ${escapeHtml(r2Label)} » (${escapeHtml(r2Id)})</strong> sur votre plan (distance AR : ${formatM(zone.anchorDistanceM)}) — <em>cliquez ou glissez ${escapeHtml(r1Id)} pour l'ajuster</em>.`;
+                if (this.alignState.chainedPreFilled) {
+                    if (textEl) textEl.innerHTML = `🔗 <strong>${zonePrefix}Calage en 1 clic</strong> : cliquez sur <strong>« ${escapeHtml(r2Label)} » (${escapeHtml(r2Id)})</strong> sur votre plan (chaîné sur ${escapeHtml(r1Id)} déjà placé • distance AR : ${formatM(zone.anchorDistanceM)}) — <em>glissez ${escapeHtml(r1Id)} si besoin</em>.`;
+                } else {
+                    if (textEl) textEl.innerHTML = `<strong>${zonePrefix}Calage AR (2/2)</strong> : cliquez sur <strong>« ${escapeHtml(r2Label)} » (${escapeHtml(r2Id)})</strong> sur votre plan (distance AR : ${formatM(zone.anchorDistanceM)}) — <em>cliquez ou glissez ${escapeHtml(r1Id)} pour l'ajuster</em>.`;
+                }
                 if (applyBtn) applyBtn.disabled = true;
             } else {
                 const transform = this._getCurrentAlignmentTransform();
@@ -5456,15 +5595,26 @@
 
             console.log(`✅ [AR] Zone ${this.alignState.zoneIdx + 1} : ${placedCount} véhicule(s), ${placedLandmarks} repère(s), ${placedAreas} zone(s) et ${placedMarkings} marquage(s) placé(s) sur le plan.`);
             window.PlanEditor.trackEvent?.('ar_survey_applied', {
+                survey_platform: (this.currentSurvey && this.currentSurvey.platform) || 'unknown',
                 vehicles: placedCount,
                 landmarks: placedLandmarks,
                 areas: placedAreas,
                 markings: placedMarkings
             });
 
+            // Mémoriser les coordonnées plan des repères posés pour permettre le calage en 1 clic des zones chaînées suivantes
+            if (zone.anchors && zone.anchors[0] && zone.anchors[0].id && this.alignState.pts[0]) {
+                this.alignState.placedAnchorsById[zone.anchors[0].id] = { x: this.alignState.pts[0].x, y: this.alignState.pts[0].y };
+            }
+            if (zone.anchors && zone.anchors[1] && zone.anchors[1].id && this.alignState.pts[1]) {
+                this.alignState.placedAnchorsById[zone.anchors[1].id] = { x: this.alignState.pts[1].x, y: this.alignState.pts[1].y };
+            }
+
             if (hasNextZone) {
                 this.alignState.zoneIdx += 1;
                 this.alignState.pts = [];
+                this.alignState.chainedPreFilled = false;
+                this._prefillChainedAnchorForCurrentZone();
                 this._updateAlignBannerStatus();
             } else {
                 this.cancelPlanAlignment();

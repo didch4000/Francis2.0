@@ -1416,7 +1416,8 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
     color: #fff;
     border-color: #38bdf8;
 }
-.dir-sign-color-btn {
+.dir-sign-color-btn,
+.add-sign-color-btn {
     padding: 6px 10px;
     border-radius: 6px;
     border: 2px solid transparent;
@@ -1425,9 +1426,82 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
     cursor: pointer;
     opacity: 0.85;
 }
-.dir-sign-color-btn.active {
+.dir-sign-color-btn.active,
+.add-sign-color-btn.active {
     opacity: 1;
     box-shadow: 0 0 0 2px #38bdf8;
+}
+.sign-gen-tabs {
+    display: flex;
+    gap: 6px;
+}
+.sign-gen-tab {
+    padding: 6px 12px;
+    border-radius: 6px;
+    border: 1px solid #555;
+    background: #2f3540;
+    color: #cbd5e1;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.sign-gen-tab.active {
+    background: #005B8D;
+    border-color: #38bdf8;
+    color: #ffffff;
+}
+.sign-gen-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.dir-sign-field textarea {
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid #555;
+    background: #1e293b;
+    color: #fff;
+    font-size: 14px;
+    font-family: inherit;
+    resize: vertical;
+}
+.dir-sign-field textarea:focus {
+    outline: none;
+    border-color: #38bdf8;
+}
+.add-sign-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.add-sign-preset-btn {
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid #475569;
+    background: #273244;
+    color: #e2e8f0;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.add-sign-preset-btn:hover {
+    background: #005B8D;
+    border-color: #38bdf8;
+    color: #fff;
+}
+.signs-section-heading {
+    grid-column: 1 / -1;
+    margin-top: 10px;
+    padding: 8px 4px 4px 4px;
+    border-top: 1px solid #555;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #e2e8f0;
+    letter-spacing: 0.02em;
+    text-align: left;
+}
+.sign-item.icon-item {
+    background-color: #4a4a4a;
 }
 .dir-sign-actions {
     display: flex;
@@ -1702,7 +1776,7 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
 }
 .layer-item {
     flex-shrink: 0; 
-    width: 340px; 
+    width: 365px; 
     height: 126px;
     box-sizing: border-box;
     display: flex; 
@@ -1718,7 +1792,7 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
 .layer-item.active { border-color: #007acc; }
 
 .layer-preview {
-    width: 180px; 
+    width: 160px; 
     height: 100%; 
     flex-shrink: 0; 
     background-color: white;
@@ -1777,6 +1851,27 @@ html body div.toolbar div.permanent-tools#project-tools button#btn-save-project:
     font-size: 0.8em; 
     color: #aaa;
     margin-top: 2px;
+}
+.white-background-control {
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 8px;
+    width: 100%;
+    font-size: 11.5px;
+    color: #e2e8f0;
+    margin-top: 2px;
+}
+.white-background-control .drawing-bg-opt {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.white-background-control input[type="checkbox"] {
+    margin: 0;
+    cursor: pointer;
 }
 .opacity-control input[type="range"] { 
     width: 100%; 
@@ -4266,6 +4361,40 @@ body.fullscreen-active .layers-panel.hidden {
     background: rgba(220, 38, 38, 0.92);
     color: #ffffff;
     border: 1px solid rgba(254, 202, 202, 0.6);
+}
+.ar-drift-text {
+    line-height: 1.35;
+}
+.ar-drift-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 7px;
+}
+.ar-drift-btn {
+    flex: 1 1 auto;
+    min-height: 32px;
+    padding: 5px 9px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 700;
+    border: none;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.ar-drift-btn.primary {
+    background: #22c55e;
+    color: #052e16;
+}
+.ar-drift-btn.secondary {
+    background: rgba(15, 23, 42, 0.82);
+    color: #f8fafc;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+}
+.ar-drift-btn.ghost {
+    background: rgba(255, 255, 255, 0.16);
+    color: inherit;
+    border: 1px solid rgba(255, 255, 255, 0.35);
 }
 
 .ar-hud-btn.warn-action {

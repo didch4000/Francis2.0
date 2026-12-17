@@ -246,11 +246,13 @@
             layer.visible = layerData.visible !== false;
             layer.opacity = layerData.opacity !== undefined ? layerData.opacity : 1;
 
-            // 🟦 NOUVEAU : Restaurer le fond blanc pour le calque de dessin
+            // 🟦 / 📐 Restaurer le fond blanc et/ou millimétré pour le calque de dessin
             layer.hasWhiteBackground = layerData.hasWhiteBackground || false;
-            if (layer.hasWhiteBackground && layer.wrapper) {
+            layer.hasMillimeterBackground = layerData.hasMillimeterBackground || false;
+            if (this.layerManager && typeof this.layerManager.applyDrawingLayerBackground === 'function') {
+                this.layerManager.applyDrawingLayerBackground(layer);
+            } else if (layer.hasWhiteBackground && layer.wrapper) {
                 layer.wrapper.style.backgroundColor = 'white';
-                console.log('🟦 Fond blanc restauré pour le calque:', layer.name);
             }
 
             // Appliquer l'opacité visuellement
@@ -313,6 +315,21 @@
             
             return new Promise((resolve) => {
                 layer.fabricCanvas.loadFromJSON(canvasState, () => {
+                    // Verrouiller les lignes pointillées de cotes/projections contre tout déplacement (y compris anciens projets .fpj)
+                    layer.fabricCanvas.getObjects().forEach(obj => {
+                        if (obj && obj.isProjectionElement && (obj.projectionRole === 'line' || obj.type === 'line')) {
+                            obj.set({
+                                selectable: true,
+                                evented: true,
+                                lockMovementX: true,
+                                lockMovementY: true,
+                                lockScalingX: true,
+                                lockScalingY: true,
+                                lockRotation: true,
+                                hasControls: false
+                            });
+                        }
+                    });
                     layer.fabricCanvas.renderAll();
                     console.log(`📦 Objets restaurés pour le calque: ${layer.name}`);
                     resolve();

@@ -15,7 +15,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
     <!-- Ajout de la bibliothèque jsPDF -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=20261217-1">
+    <link rel="stylesheet" href="style.css?v=20261217-6">
     <!-- Variant Launch SDK (WebXR AR sur iPhone via App Clip — palier gratuit 3 000 vues/mois)
          IMPORTANT : le script n'est JAMAIS chargé sur PC, Android ni en navigation Safari normale.
          Il est injecté ici UNIQUEMENT sur iOS lorsque la page est ouverte via l'App Clip pour un relevé AR (?ar_ios=1). -->
@@ -511,7 +511,7 @@
                         <path d="M10,6.5 L85,6.5 Q87.2,6.5 89,8 L97,15.5 Q98.5,17 97,18.5 L89,26 Q87.2,27.5 85,27.5 L10,27.5 Q6.5,27.5 6.5,24 L6.5,10 Q6.5,6.5 10,6.5 Z" fill="#005B8D"/>
                         <text x="48" y="21.5" text-anchor="middle" fill="#FFFFFF" font-family="Arial Narrow, Arial, sans-serif" font-weight="700" font-size="13">Direction</text>
                     </svg>
-                    <span>Créer un panneau de direction (F31)</span>
+                    <span>Générateur de panneaux</span>
                 </button>
                 <a href="https://securotheque.wallonie.be/equipements/signalisation-c/verticale/signaux" target="_blank" rel="noopener noreferrer" id="btn-download-more-signs" class="signs-download-more-btn" title="Trouvez le panneau voulu et effectuez un clic bouton droit pour l'enregistrer sur votre ordinateur. Cliquez sur le bouton + ci dessous pour l'ajouter au plan.">
                     <span>🌐 Télécharger plus de panneaux</span>
@@ -521,41 +521,76 @@
             <div id="direction-sign-builder" class="direction-sign-builder" style="display: none;">
                 <div class="dir-sign-top-row">
                     <button type="button" id="btn-back-to-signs-grid" class="dir-sign-back-btn">← Retour aux panneaux</button>
-                    <span class="dir-sign-subtitle">Panneau de direction belge (F31 / F29 / F33 / F35)</span>
+                    <div class="sign-gen-tabs" role="tablist">
+                        <button type="button" class="sign-gen-tab active" data-gen-mode="direction">➡️ Direction (F31)</button>
+                        <button type="button" class="sign-gen-tab" data-gen-mode="additional">🟦 Additionnel</button>
+                    </div>
                 </div>
                 <div class="dir-sign-preview-box">
                     <canvas id="dir-sign-preview-canvas" width="600" height="160"></canvas>
                 </div>
                 <div class="dir-sign-form">
-                    <div class="dir-sign-field-row">
-                        <div class="dir-sign-field" style="flex: 2;">
-                            <label for="dir-sign-text">Localité / Destination</label>
-                            <input type="text" id="dir-sign-text" value="Nivelles" maxlength="36" placeholder="Ex. Nivelles, Liège, Centre...">
-                        </div>
-                        <div class="dir-sign-field" style="flex: 0.9;">
-                            <label for="dir-sign-distance">Distance (km)</label>
-                            <input type="text" id="dir-sign-distance" value="12" maxlength="6" placeholder="Ex. 12">
-                        </div>
-                    </div>
-                    <div class="dir-sign-field-row">
-                        <div class="dir-sign-field">
-                            <label>Orientation de la flèche</label>
-                            <div class="dir-sign-dir-group">
-                                <button type="button" class="dir-sign-dir-btn" data-dir="left">← Gauche</button>
-                                <button type="button" class="dir-sign-dir-btn active" data-dir="right">Droite →</button>
+                    <!-- Champs Panneau de direction -->
+                    <div id="sign-gen-direction-fields" class="sign-gen-fields">
+                        <div class="dir-sign-field-row">
+                            <div class="dir-sign-field" style="flex: 2;">
+                                <label for="dir-sign-text">Localité / Destination</label>
+                                <input type="text" id="dir-sign-text" value="CHAUDFONTAINE" maxlength="36" placeholder="Ex. CHAUDFONTAINE, Liège, Centre...">
+                            </div>
+                            <div class="dir-sign-field" style="flex: 0.9;">
+                                <label for="dir-sign-distance">Distance (km)</label>
+                                <input type="text" id="dir-sign-distance" value="12" maxlength="6" placeholder="Ex. 12">
                             </div>
                         </div>
-                        <div class="dir-sign-field">
-                            <label>Code couleur belge</label>
-                            <div class="dir-sign-color-group">
-                                <button type="button" class="dir-sign-color-btn active" data-theme="blue" title="Bleu — Route ordinaire (F31)" style="background:#005B8D;color:#fff;">Bleu</button>
-                                <button type="button" class="dir-sign-color-btn" data-theme="white" title="Blanc — Destination locale / quartier" style="background:#ffffff;color:#111;border:1px solid #999;">Blanc</button>
-                                <button type="button" class="dir-sign-color-btn" data-theme="green" title="Vert — Autoroute" style="background:#007A3D;color:#fff;">Vert</button>
-                                <button type="button" class="dir-sign-color-btn" data-theme="orange" title="Orange — Déviation" style="background:#F28C00;color:#111;">Orange</button>
-                                <button type="button" class="dir-sign-color-btn" data-theme="brown" title="Brun — Touristique" style="background:#6B3E26;color:#fff;">Brun</button>
+                        <div class="dir-sign-field-row">
+                            <div class="dir-sign-field">
+                                <label>Orientation de la flèche</label>
+                                <div class="dir-sign-dir-group">
+                                    <button type="button" class="dir-sign-dir-btn" data-dir="left">← Gauche</button>
+                                    <button type="button" class="dir-sign-dir-btn active" data-dir="right">Droite →</button>
+                                </div>
+                            </div>
+                            <div class="dir-sign-field">
+                                <label>Code couleur belge</label>
+                                <div class="dir-sign-color-group">
+                                    <button type="button" class="dir-sign-color-btn active" data-theme="blue" title="Bleu — Route ordinaire (F31)" style="background:#005B8D;color:#fff;">Bleu</button>
+                                    <button type="button" class="dir-sign-color-btn" data-theme="white" title="Blanc — Destination locale / quartier" style="background:#ffffff;color:#111;border:1px solid #999;">Blanc</button>
+                                    <button type="button" class="dir-sign-color-btn" data-theme="green" title="Vert — Autoroute" style="background:#007A3D;color:#fff;">Vert</button>
+                                    <button type="button" class="dir-sign-color-btn" data-theme="orange" title="Orange — Déviation" style="background:#F28C00;color:#111;">Orange</button>
+                                    <button type="button" class="dir-sign-color-btn" data-theme="brown" title="Brun — Touristique" style="background:#6B3E26;color:#fff;">Brun</button>
+                                </div>
                             </div>
                         </div>
                     </div>
+
+                    <!-- Champs Panneau additionnel -->
+                    <div id="sign-gen-additional-fields" class="sign-gen-fields" style="display: none;">
+                        <div class="dir-sign-field-row">
+                            <div class="dir-sign-field" style="flex: 1;">
+                                <label for="add-sign-text">Texte du panneau additionnel (1 ou 2 lignes)</label>
+                                <textarea id="add-sign-text" rows="2" maxlength="60" placeholder="Ex. 200m, ↑ 500m ↑, EXCEPTÉ RIVERAINS...">200m</textarea>
+                            </div>
+                        </div>
+                        <div class="add-sign-presets">
+                            <button type="button" class="add-sign-preset-btn" data-preset="200m">200m</button>
+                            <button type="button" class="add-sign-preset-btn" data-preset="150m">150m</button>
+                            <button type="button" class="add-sign-preset-btn" data-preset="↑ 500m ↑">↑ 500m ↑</button>
+                            <button type="button" class="add-sign-preset-btn" data-preset="3,5 t">3,5 t</button>
+                            <button type="button" class="add-sign-preset-btn" data-preset="EXCEPTÉ&#10;RIVERAINS">EXCEPTÉ RIVERAINS</button>
+                            <button type="button" class="add-sign-preset-btn" data-preset="7h - 19h">7h - 19h</button>
+                        </div>
+                        <div class="dir-sign-field-row">
+                            <div class="dir-sign-field">
+                                <label>Couleur du panneau additionnel</label>
+                                <div class="dir-sign-color-group">
+                                    <button type="button" class="add-sign-color-btn active" data-add-theme="blue" title="Bleu belge réglementaire (#005B8D)" style="background:#005B8D;color:#fff;">Bleu (standard)</button>
+                                    <button type="button" class="add-sign-color-btn" data-add-theme="white" title="Fond blanc / texte noir" style="background:#ffffff;color:#111;border:1px solid #999;">Blanc</button>
+                                    <button type="button" class="add-sign-color-btn" data-add-theme="yellow" title="Fond jaune / texte noir (chantier)" style="background:#FACC15;color:#111;">Jaune</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
                     <div class="dir-sign-actions">
                         <button type="button" id="btn-add-direction-sign" class="dir-sign-submit-btn">✓ Ajouter ce panneau sur le plan</button>
                     </div>
@@ -1335,7 +1370,14 @@
                     <button type="button" id="ar-lowlight-dismiss-btn" class="ar-lowlight-close" title="Fermer ce rappel">✕</button>
                 </div>
             </div>
-            <div id="ar-hud-drift-banner" class="ar-hud-drift-banner" style="display: none;"></div>
+            <div id="ar-hud-drift-banner" class="ar-hud-drift-banner" style="display: none;">
+                <div id="ar-drift-text" class="ar-drift-text"></div>
+                <div id="ar-drift-actions" class="ar-drift-actions" style="display: none;">
+                    <button type="button" id="ar-drift-btn-chain" class="ar-drift-btn primary">📍 +1 repère (chaîné)</button>
+                    <button type="button" id="ar-drift-btn-new2" class="ar-drift-btn secondary">📍 +2 repères</button>
+                    <button type="button" id="ar-drift-btn-continue" class="ar-drift-btn ghost">⚠️ Continuer ici</button>
+                </div>
+            </div>
             <div id="ar-hud-summary" class="ar-hud-summary">Zone 1 • Repères : 0/2 • Véhicules : 0</div>
         </div>
 
@@ -1377,7 +1419,7 @@
                 <button type="button" id="ar-hud-autowidth-btn" class="ar-hud-btn secondary" style="display: none;">Largeur 1,80 m</button>
                 <button type="button" id="ar-hud-closearea-btn" class="ar-hud-btn area-close" style="display: none;">✓ Fermer la zone</button>
                 <button type="button" id="ar-hud-closemarking-btn" class="ar-hud-btn area-close" style="display: none;">✓ Valider marquage</button>
-                <button type="button" id="ar-hud-newzone-btn" class="ar-hud-btn secondary" style="display: none;">📍 + Nouvelle zone</button>
+                <button type="button" id="ar-hud-newzone-btn" class="ar-hud-btn secondary" style="display: none;">📍 +1 repère</button>
                 <button type="button" id="ar-hud-finish-btn" class="ar-hud-btn success" disabled>✓ Terminer</button>
             </div>
             <button type="button" id="ar-hud-place-btn" class="ar-hud-btn capture" disabled>📍 Poser le point</button>
@@ -1462,15 +1504,44 @@
     <script>
         // Namespace global pour éviter les conflits
         window.PlanEditor = window.PlanEditor || {};
+        // Empêche la fermeture involontaire d'une modale lorsqu'une sélection de texte déborde sur l'arrière-plan
+        window.PlanEditor._lastPointerDownTarget = null;
+        window.addEventListener('mousedown', function(e) { window.PlanEditor._lastPointerDownTarget = e.target; }, true);
+        window.addEventListener('touchstart', function(e) { window.PlanEditor._lastPointerDownTarget = e.target; }, { capture: true, passive: true });
+        window.PlanEditor.isGenuineBackdropClick = function(e, modalEl) {
+            return Boolean(e && modalEl && e.target === modalEl && window.PlanEditor._lastPointerDownTarget === modalEl);
+        };
+        // Détection du support (ios | android | desktop) pour les compteurs anonymes Umami
+        window.PlanEditor.getDevicePlatform = function() {
+            try {
+                var ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+                if (/iPhone|iPad|iPod/i.test(ua) || (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+                    return 'ios';
+                }
+                if (/Android/i.test(ua)) {
+                    return 'android';
+                }
+                return 'desktop';
+            } catch (e) {
+                return 'desktop';
+            }
+        };
         // Helper d'événements anonymes Umami (sans cookies, aucune donnée personnelle transmise)
+        // Enrichit automatiquement chaque compteur avec le support utilisé (os: 'ios' | 'android' | 'desktop', device: 'phone' | 'tablet' | 'desktop')
         window.PlanEditor.trackEvent = function(eventName, data) {
             try {
                 if (window.umami && typeof window.umami.track === 'function') {
-                    if (data && typeof data === 'object') {
-                        window.umami.track(eventName, data);
-                    } else {
-                        window.umami.track(eventName);
+                    var payload = {
+                        os: window.PlanEditor.getDevicePlatform(),
+                        device: window.PlanEditor.deviceType || 'unknown'
+                    };
+                    if (window.PlanEditor._isIOSARLaunch) {
+                        payload.runtime = 'vlaunch-appclip';
                     }
+                    if (data && typeof data === 'object') {
+                        Object.assign(payload, data);
+                    }
+                    window.umami.track(eventName, payload);
                 }
             } catch (e) { /* silencieux si bloqué ou hors-ligne */ }
         };
@@ -1478,22 +1549,22 @@
     </script>
     
     <!-- 2. Ensuite les modules dans l'ordre de dépendance -->
-    <script src="modules/state.js?v=20261213-1"></script>
-    <script src="modules/layers.js?v=20261211-1"></script>
+    <script src="modules/state.js?v=20261217-2"></script>
+    <script src="modules/layers.js?v=20261217-2"></script>
     <script src="modules/shape-selection.js?v=20261130-2"></script>
     <script src="modules/canvas.js?v=20261214-2"></script>
     <script src="modules/tools.js?v=20261216-1"></script>
-    <script src="modules/project.js?v=20261217-1"></script>
-    <script src="modules/ui.js?v=20261217-1"></script>
-    <script src="modules/export.js?v=20261217-1"></script>
+    <script src="modules/project.js?v=20261217-4"></script>
+    <script src="modules/ui.js?v=20261217-7"></script>
+    <script src="modules/export.js?v=20261217-4"></script>
     <script src="modules/walonmap.js?v=20261216-1"></script>
-    <script src="modules/events.js?v=20261217-1"></script>
-	<script src="modules/projections.js?v=20261213-3"></script>
+    <script src="modules/events.js?v=20261217-3"></script>
+	<script src="modules/projections.js?v=20261217-1"></script>
     <script src="modules/layer-transform.js?v=20260916-3"></script>
     <!-- 2bis. Mode guidé (primo-utilisateurs) -->
     <script src="modules/guide.js?v=20261215-2"></script>
     <!-- 2bis-ar. Relevé véhicules en Réalité Augmentée (WebXR Android & iPhone via Variant Launch) -->
-    <script src="modules/ar-survey.js?v=20261217-1"></script>
+    <script src="modules/ar-survey.js?v=20261217-4"></script>
     <!-- 3. Enfin l'initialisation -->
     <script src="app.js?v=20261217-1"></script>
 </body>
