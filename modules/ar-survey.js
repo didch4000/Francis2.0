@@ -1852,6 +1852,7 @@
             const btnCloseMarking = document.getElementById('ar-hud-closemarking-btn');
             const btnNewZone = document.getElementById('ar-hud-newzone-btn');
             const btnUndoPt = document.getElementById('ar-hud-undo-btn');
+            const btnRedoPt = document.getElementById('ar-hud-redo-btn');
             const btnFinishAR = document.getElementById('ar-hud-finish-btn');
             const btnExitAR = document.getElementById('ar-hud-exit-btn');
 
@@ -1866,6 +1867,7 @@
             if (btnDriftNew2) btnDriftNew2.addEventListener('click', () => this._startNewAnchorZone('independent'));
             if (btnDriftContinue) btnDriftContinue.addEventListener('click', () => this._allowDriftContinueInActiveZone());
             if (btnUndoPt) btnUndoPt.addEventListener('click', () => this._undoLastARPoint());
+            if (btnRedoPt) btnRedoPt.addEventListener('click', () => this._redoLastARPoint());
             if (btnFinishAR) btnFinishAR.addEventListener('click', () => this._finishARSession(true));
             if (btnExitAR) btnExitAR.addEventListener('click', () => this._finishARSession(false));
 
@@ -2216,6 +2218,7 @@
                 nextAreaNumber: 1,      // Z1, Z2, ...
                 nextMarkingNumber: 1,   // M1, M2, ...
                 driftBlocked: false,
+                redoStack: [],
                 gps: null
             };
             this.lastViewerPose = null;
@@ -2245,13 +2248,38 @@
                     await gl.makeXRCompatible();
                 }
 
-                const sessionInit = {
-                    requiredFeatures: ['hit-test'],
-                    optionalFeatures: ['dom-overlay', 'local-floor', 'light-estimation', 'camera-access'],
-                    domOverlay: { root: overlayEl }
-                };
+                const sessionConfigs = [
+                    {
+                        requiredFeatures: ['hit-test'],
+                        optionalFeatures: ['dom-overlay', 'local-floor', 'light-estimation', 'camera-access'],
+                        domOverlay: { root: overlayEl }
+                    },
+                    {
+                        requiredFeatures: ['hit-test'],
+                        optionalFeatures: ['dom-overlay'],
+                        domOverlay: { root: overlayEl }
+                    },
+                    {
+                        requiredFeatures: ['hit-test']
+                    }
+                ];
 
-                const session = await navigator.xr.requestSession('immersive-ar', sessionInit);
+                let session = null;
+                let lastSessionErr = null;
+                for (const cfg of sessionConfigs) {
+                    try {
+                        session = await navigator.xr.requestSession('immersive-ar', cfg);
+                        break;
+                    } catch (cfgErr) {
+                        lastSessionErr = cfgErr;
+                        const isNotSupported = cfgErr && (
+                            cfgErr.name === 'NotSupportedError' ||
+                            /not supported/i.test(cfgErr.message || '')
+                        );
+                        if (!isNotSupported) throw cfgErr;
+                    }
+                }
+                if (!session) throw lastSessionErr || new Error('The specified session configuration is not supported');
                 this.xrSession = session;
                 this.gl = gl;
                 this.renderer = new MinimalARRenderer(gl);
@@ -2306,7 +2334,20 @@
                 session.requestAnimationFrame((t, frame) => this._onXRFrame(t, frame));
             } catch (err) {
                 console.error('❌ [AR] Impossible de démarrer la session WebXR:', err);
-                alert('Impossible de démarrer la session AR : ' + (err && err.message ? err.message : err));
+                const rawMsg = (err && err.message) ? err.message : String(err);
+                const isNotSupported = (err && err.name === 'NotSupportedError') || /not supported/i.test(rawMsg);
+                if (isNotSupported && !this._isIOS) {
+                    alert(
+                        'Impossible de démarrer la session AR sur cet appareil.\n\n' +
+                        'Causes possibles :\n' +
+                        '1. Si vous venez d\'installer « Services Google Play pour la RA » (ARCore), fermez complètement Chrome (et rouvrez-le) avant de réessayer.\n' +
+                        '2. Vérifiez que l\'accès à la caméra est autorisé pour ce site dans Chrome.\n' +
+                        '3. Cet appareil (notamment certaines tablettes Android) n\'est peut-être pas officiellement certifié ARCore par Google : même si le service s\'installe, la réalité augmentée WebXR reste bloquée par le matériel.\n\n' +
+                        'Détail technique : ' + rawMsg
+                    );
+                } else {
+                    alert('Impossible de démarrer la session AR : ' + rawMsg);
+                }
                 this._onXRSessionEnded();
             }
         }
@@ -3573,30 +3614,41 @@
                 pill.textContent = 'Sol détecté ✓';
                 pill.className = 'ar-hud-pill locked';
 
-                // Contrôle anti-dérive AR : distance par rapport aux repères de la zone active
+                // Contrôle anti-dérive AR : distance par rapport aux ancrages de la zone active
                 let blockedByDrift = false;
+                let isZoneTooWide = false;
                 const driftText = document.getElementById('ar-drift-text');
                 const driftActions = document.getElementById('ar-drift-actions');
                 const btnDriftContinue = document.getElementById('ar-drift-btn-continue');
+                const canShowNewAnchorBtn = Boolean(
+                    zone &&
+                    zone.anchors.length === 2 &&
+                    this.capture &&
+                    this.capture.currentVehiclePts.length === 0 &&
+                    (!this.capture.currentAreaPts || this.capture.currentAreaPts.length === 0)
+                );
                 if (zone && zone.anchors.length === 2) {
                     const distFromZone = this._getDistanceFromActiveZoneCenter(this.lastHitPose);
                     const nextZoneNum = this.capture.zones.length + 1;
                     if (distFromZone >= MAX_DRIFT_RADIUS_M && !zone.driftOverride && this.capture.currentVehiclePts.length === 0) {
                         blockedByDrift = true;
+                        isZoneTooWide = true;
                         if (driftBanner) {
                             driftBanner.className = 'ar-hud-drift-banner danger';
                             driftBanner.style.display = 'block';
                         }
                         if (driftText) {
-                            driftText.textContent = `⚠️ Éloignement (${formatM(distFromZone)} > ${MAX_DRIFT_RADIUS_M} m de la Zone ${zone.id}) : ajoutez 1 repère chaîné (recommandé), 2 repères ou continuez quand même.`;
+                            driftText.textContent = `⚠️ Éloignement (${formatM(distFromZone)} > ${MAX_DRIFT_RADIUS_M} m de la Zone ${zone.id}) : ajoutez 1 ancrage chaîné (recommandé), 2 ancrages ou continuez quand même.`;
                         }
                         if (driftActions) driftActions.style.display = 'flex';
                         if (btnDriftContinue) btnDriftContinue.style.display = 'inline-block';
                         if (btnNewZone) {
                             btnNewZone.className = 'ar-hud-btn warn-action';
-                            btnNewZone.textContent = `📍 +1 repère (Z${nextZoneNum})`;
+                            btnNewZone.textContent = `📍 +1 ancrage (Z${nextZoneNum})`;
+                            btnNewZone.style.display = canShowNewAnchorBtn ? 'inline-block' : 'none';
                         }
                     } else if (distFromZone >= MAX_DRIFT_RADIUS_M && zone.driftOverride) {
+                        isZoneTooWide = true;
                         if (driftBanner) {
                             driftBanner.className = 'ar-hud-drift-banner warn';
                             driftBanner.style.display = 'block';
@@ -3608,36 +3660,42 @@
                         if (btnDriftContinue) btnDriftContinue.style.display = 'none';
                         if (btnNewZone) {
                             btnNewZone.className = 'ar-hud-btn warn-action';
-                            btnNewZone.textContent = `📍 +1 repère (Z${nextZoneNum})`;
+                            btnNewZone.textContent = `📍 +1 ancrage (Z${nextZoneNum})`;
+                            btnNewZone.style.display = canShowNewAnchorBtn ? 'inline-block' : 'none';
                         }
                     } else if (distFromZone >= WARN_DRIFT_RADIUS_M) {
+                        isZoneTooWide = true;
                         if (driftBanner) {
                             driftBanner.className = 'ar-hud-drift-banner warn';
                             driftBanner.style.display = 'block';
                         }
                         if (driftText) {
-                            driftText.textContent = `⚠️ Éloignement : ${formatM(distFromZone)} de la Zone ${zone.id} — ajoutez 1 repère avant ${MAX_DRIFT_RADIUS_M} m.`;
+                            driftText.textContent = `⚠️ Zone étendue (${formatM(distFromZone)} de la Zone ${zone.id}) — ajoutez 1 ancrage avant ${MAX_DRIFT_RADIUS_M} m.`;
                         }
                         if (driftActions) driftActions.style.display = 'flex';
                         if (btnDriftContinue) btnDriftContinue.style.display = 'none';
                         if (btnNewZone) {
                             btnNewZone.className = 'ar-hud-btn warn-action';
-                            btnNewZone.textContent = `📍 +1 repère (Z${nextZoneNum})`;
+                            btnNewZone.textContent = `📍 +1 ancrage (Z${nextZoneNum})`;
+                            btnNewZone.style.display = canShowNewAnchorBtn ? 'inline-block' : 'none';
                         }
                     } else {
                         if (driftBanner) driftBanner.style.display = 'none';
                         if (driftActions) driftActions.style.display = 'none';
                         if (btnNewZone) {
-                            btnNewZone.className = 'ar-hud-btn secondary';
-                            btnNewZone.textContent = '📍 +1 repère';
+                            btnNewZone.style.display = 'none';
                         }
                     }
-                } else if (driftBanner) {
-                    driftBanner.style.display = 'none';
+                } else {
+                    if (driftBanner) driftBanner.style.display = 'none';
                     if (driftActions) driftActions.style.display = 'none';
+                    if (btnNewZone) btnNewZone.style.display = 'none';
                 }
 
-                if (this.capture) this.capture.driftBlocked = blockedByDrift;
+                if (this.capture) {
+                    this.capture.driftBlocked = blockedByDrift;
+                    this.capture.zoneTooWide = isZoneTooWide;
+                }
                 placeBtn.disabled = blockedByDrift;
                 const isAreaActive = Boolean(this.capture && this.capture.captureMode === 'area' && zone && zone.anchors.length === 2);
                 const isMarkingActive = Boolean(this.capture && this.capture.captureMode === 'marking' && zone && zone.anchors.length === 2);
@@ -3744,6 +3802,9 @@
             if (!this.capture) return;
             const zone = this._getActiveCaptureZone();
             if (!zone) return;
+            if (Array.isArray(this.capture.redoStack) && this.capture.redoStack.length > 0) {
+                this.capture.redoStack = [];
+            }
 
             // Étape 2-grid : Validation du Gabarit 3D bleu à distance (pas besoin de hit-test au sol)
             if (zone.anchors.length === 2 && this.capture.captureMode === 'grid') {
@@ -3787,7 +3848,7 @@
                 const anchorNum = this.capture.nextAnchorNumber++;
                 const labelInput = document.getElementById('ar-hud-anchor-input');
                 const customLabel = labelInput ? labelInput.value.trim() : '';
-                const finalLabel = customLabel || `Repère ${anchorNum}`;
+                const finalLabel = customLabel || `Ancrage ${anchorNum}`;
                 zone.anchors.push({
                     id: `R${anchorNum}`,
                     label: finalLabel,
@@ -4101,10 +4162,128 @@
             }
         }
 
+        _getUndoTargetLabel() {
+            if (!this.capture) return '';
+            const zone = this._getActiveCaptureZone();
+            if (!zone) return '';
+
+            if (zone.anchors.length < 2) {
+                if (zone.anchors.length === 1 && zone.anchors[0] && zone.anchors[0].inherited) {
+                    return this.capture.zones.length > 1 ? `Zone ${zone.id}` : '';
+                }
+                if (zone.anchors.length === 1) {
+                    const a = zone.anchors[0];
+                    return (a && a.label) ? a.label : `Ancrage ${a && a.id ? a.id : 1}`;
+                }
+                if (this.capture.zones.length > 1) {
+                    return `Zone ${zone.id}`;
+                }
+                return '';
+            }
+
+            const mode = this.capture.captureMode || 'vehicle';
+            if (mode === 'marking') {
+                const parts = this.capture.currentMarkingParts || [];
+                if (this.capture.currentMarkingStart && !this.capture.currentMarkingStart.fromChain) {
+                    return 'Départ marquage';
+                }
+                if (parts.length > 0) {
+                    return `Segment ${parts.length}`;
+                }
+                if (Array.isArray(zone.markings) && zone.markings.length > 0) {
+                    const last = zone.markings[zone.markings.length - 1];
+                    return (last && last.label) ? last.label : `Marquage ${zone.markings.length}`;
+                }
+                return '';
+            }
+            if (mode === 'area') {
+                if (this.capture.currentAreaPts && this.capture.currentAreaPts.length > 0) {
+                    return `Point zone ${this.capture.currentAreaPts.length}`;
+                }
+                if (Array.isArray(zone.areas) && zone.areas.length > 0) {
+                    const last = zone.areas[zone.areas.length - 1];
+                    return (last && last.label) ? last.label : `Zone sol ${zone.areas.length}`;
+                }
+                return '';
+            }
+            if (mode === 'landmark') {
+                if (Array.isArray(zone.landmarks) && zone.landmarks.length > 0) {
+                    const last = zone.landmarks[zone.landmarks.length - 1];
+                    return (last && last.label) ? last.label : `Point ${zone.landmarks.length}`;
+                }
+                return '';
+            }
+            if (this.capture.currentVehiclePts && this.capture.currentVehiclePts.length > 0) {
+                return this.capture.currentVehiclePts.length === 1 ? 'Pt arrière' : 'Pt avant';
+            }
+            if (Array.isArray(zone.vehicles) && zone.vehicles.length > 0) {
+                const last = zone.vehicles[zone.vehicles.length - 1];
+                return `Véhicule ${last && last.letter ? last.letter : ''}`.trim();
+            }
+            return '';
+        }
+
+        _snapshotCaptureForRedo(label) {
+            if (!this.capture) return null;
+            try {
+                return {
+                    label: label || 'Élément',
+                    state: JSON.parse(JSON.stringify({
+                        zones: this.capture.zones,
+                        history: this.capture.history,
+                        currentVehiclePts: this.capture.currentVehiclePts,
+                        currentAreaPts: this.capture.currentAreaPts,
+                        currentMarkingParts: this.capture.currentMarkingParts,
+                        currentMarkingStart: this.capture.currentMarkingStart,
+                        currentMarkingChained: this.capture.currentMarkingChained,
+                        captureMode: this.capture.captureMode,
+                        nextLetterCode: this.capture.nextLetterCode,
+                        nextAnchorNumber: this.capture.nextAnchorNumber,
+                        nextLandmarkNumber: this.capture.nextLandmarkNumber,
+                        nextAreaNumber: this.capture.nextAreaNumber,
+                        nextMarkingNumber: this.capture.nextMarkingNumber
+                    }))
+                };
+            } catch (e) {
+                return null;
+            }
+        }
+
+        _redoLastARPoint() {
+            if (!this.capture || !Array.isArray(this.capture.redoStack) || this.capture.redoStack.length === 0) return;
+            const entry = this.capture.redoStack.pop();
+            if (!entry || !entry.state) return;
+            const s = entry.state;
+            this.capture.zones = s.zones;
+            this.capture.history = s.history;
+            this.capture.currentVehiclePts = s.currentVehiclePts;
+            this.capture.currentAreaPts = s.currentAreaPts;
+            this.capture.currentMarkingParts = s.currentMarkingParts;
+            this.capture.currentMarkingStart = s.currentMarkingStart;
+            this.capture.currentMarkingChained = s.currentMarkingChained;
+            this.capture.captureMode = s.captureMode;
+            this.capture.nextLetterCode = s.nextLetterCode;
+            this.capture.nextAnchorNumber = s.nextAnchorNumber;
+            this.capture.nextLandmarkNumber = s.nextLandmarkNumber;
+            this.capture.nextAreaNumber = s.nextAreaNumber;
+            this.capture.nextMarkingNumber = s.nextMarkingNumber;
+            this._flashARMessage(`↪ Rétabli : ${entry.label}`);
+            this._updateARHud();
+        }
+
         _undoLastARPoint() {
             if (!this.capture) return;
             const zone = this._getActiveCaptureZone();
             if (!zone) return;
+
+            const targetLabel = this._getUndoTargetLabel();
+            if (!targetLabel) return;
+            const snap = this._snapshotCaptureForRedo(targetLabel);
+            if (snap) {
+                if (!Array.isArray(this.capture.redoStack)) this.capture.redoStack = [];
+                this.capture.redoStack.push(snap);
+                if (this.capture.redoStack.length > 20) this.capture.redoStack.shift();
+            }
 
             // Phase ancrages (< 2 repères posés)
             if (zone.anchors.length < 2) {
@@ -4117,7 +4296,7 @@
                     const removed = zone.anchors.pop();
                     this.capture.nextAnchorNumber = Math.max(1, this.capture.nextAnchorNumber - 1);
                     const labelInput = document.getElementById('ar-hud-anchor-input');
-                    if (labelInput && removed && removed.label && !/^Repère \d+$/.test(removed.label)) {
+                    if (labelInput && removed && removed.label && !/^(Ancrage|Repère) \d+$/.test(removed.label)) {
                         labelInput.value = removed.label;
                     }
                 } else if (this.capture.zones.length > 1) {
@@ -4347,7 +4526,7 @@
                 btnCloseMarking.style.display = (aCount === 2 && isMarkingMode && markingParts.length >= 1) ? 'inline-block' : 'none';
             }
             if (btnNewZone) {
-                btnNewZone.style.display = (aCount === 2 && vPts.length === 0 && areaPts.length === 0) ? 'inline-block' : 'none';
+                btnNewZone.style.display = (aCount === 2 && vPts.length === 0 && areaPts.length === 0 && Boolean(this.capture.zoneTooWide)) ? 'inline-block' : 'none';
             }
 
             const totalVehicles = this._getTotalCapturedVehicles();
@@ -4361,19 +4540,19 @@
                 (z.markings && z.markings.length >= 1)
             )) || (aCount === 2 && markingParts.length >= 1);
             if (btnUndo) {
-                let canUndo = false;
-                if (aCount < 2) {
-                    canUndo = aCount === 1 || (aCount === 0 && this.capture.zones.length > 1);
-                } else if (isMarkingMode) {
-                    canUndo = hasMarkingInProgress || (Array.isArray(zone.markings) && zone.markings.length > 0);
-                } else if (isAreaMode) {
-                    canUndo = areaPts.length > 0 || (Array.isArray(zone.areas) && zone.areas.length > 0);
-                } else if (isLandmarkMode) {
-                    canUndo = Array.isArray(zone.landmarks) && zone.landmarks.length > 0;
-                } else {
-                    canUndo = vPts.length > 0 || (Array.isArray(zone.vehicles) && zone.vehicles.length > 0);
-                }
-                btnUndo.disabled = !canUndo;
+                const undoLabel = this._getUndoTargetLabel();
+                btnUndo.disabled = !undoLabel;
+                const undoSub = document.getElementById('ar-hud-undo-sub');
+                if (undoSub) undoSub.textContent = undoLabel;
+            }
+            const btnRedo = document.getElementById('ar-hud-redo-btn');
+            if (btnRedo) {
+                const redoStack = Array.isArray(this.capture.redoStack) ? this.capture.redoStack : [];
+                const hasRedo = redoStack.length > 0;
+                btnRedo.style.display = hasRedo ? 'inline-flex' : 'none';
+                btnRedo.disabled = !hasRedo;
+                const redoSub = document.getElementById('ar-hud-redo-sub');
+                if (redoSub) redoSub.textContent = hasRedo ? (redoStack[redoStack.length - 1].label || '') : '';
             }
             if (btnFinish) {
                 btnFinish.disabled = !hasValidZone;
@@ -4410,12 +4589,12 @@
                             anchors: [
                                 {
                                     id: a1.id || `R${idx * 2 + 1}`,
-                                    label: a1.label || `Repère ${idx * 2 + 1}`,
+                                    label: a1.label || `Ancrage ${idx * 2 + 1}`,
                                     x: round4(a1.x),
                                     z: round4(a1.z),
                                     ...(a1.inherited ? { inherited: true } : {})
                                 },
-                                { id: a2.id || `R${idx * 2 + 2}`, label: a2.label || `Repère ${idx * 2 + 2}`, x: round4(a2.x), z: round4(a2.z) }
+                                { id: a2.id || `R${idx * 2 + 2}`, label: a2.label || `Ancrage ${idx * 2 + 2}`, x: round4(a2.x), z: round4(a2.z) }
                             ],
                             anchorDistanceM: round3(distanceXZ(a1, a2)),
                             vehicles: z.vehicles.map(v => ({
@@ -4691,12 +4870,12 @@
                 const anchors = [
                     {
                         id: a1.id || `R${r1Num}`,
-                        label: a1.label || `Repère ${r1Num}`,
+                        label: a1.label || `Ancrage ${r1Num}`,
                         x: Number(a1.x),
                         z: Number(a1.z),
                         ...(a1.inherited ? { inherited: true } : {})
                     },
-                    { id: a2.id || `R${r2Num}`, label: a2.label || `Repère ${r2Num}`, x: Number(a2.x), z: Number(a2.z) }
+                    { id: a2.id || `R${r2Num}`, label: a2.label || `Ancrage ${r2Num}`, x: Number(a2.x), z: Number(a2.z) }
                 ];
                 const vehicles = [];
                 if (Array.isArray(zRaw.vehicles)) {
@@ -4923,11 +5102,11 @@
                     inp.type = 'text';
                     inp.className = 'ar-anchor-input';
                     inp.maxLength = 50;
-                    inp.value = a.label || `Repère ${zIdx * 2 + aIdx + 1}`;
-                    inp.placeholder = `Nom du Repère ${zIdx * 2 + aIdx + 1}`;
-                    inp.title = 'Renommer ce repère pour le retrouver facilement sur le plan';
+                    inp.value = a.label || `Ancrage ${zIdx * 2 + aIdx + 1}`;
+                    inp.placeholder = `Nom de l'Ancrage ${zIdx * 2 + aIdx + 1}`;
+                    inp.title = 'Renommer cet ancrage pour le retrouver facilement sur le plan';
                     inp.addEventListener('input', (e) => {
-                        z.anchors[aIdx].label = e.target.value.trim() || `Repère ${zIdx * 2 + aIdx + 1}`;
+                        z.anchors[aIdx].label = e.target.value.trim() || `Ancrage ${zIdx * 2 + aIdx + 1}`;
                     });
                     row.appendChild(badge);
                     row.appendChild(inp);
@@ -5301,7 +5480,7 @@
                 });
                 const anchorObj = zone.anchors[idx];
                 const anchorId = (anchorObj && anchorObj.id) || `R${this.alignState.zoneIdx * 2 + idx + 1}`;
-                const anchorName = (anchorObj && anchorObj.label && !/^Repère \d+$/.test(anchorObj.label))
+                const anchorName = (anchorObj && anchorObj.label && !/^(Ancrage|Repère) \d+$/.test(anchorObj.label))
                     ? `${anchorId} — ${anchorObj.label}`
                     : anchorId;
                 const label = new fabric.Text(anchorName, {
@@ -5475,8 +5654,8 @@
             const zonePrefix = totalZones > 1 ? `Zone ${zNum}/${totalZones} — ` : '';
             const a1 = zone.anchors[0];
             const a2 = zone.anchors[1];
-            const r1Label = (a1 && a1.label) || 'Repère 1';
-            const r2Label = (a2 && a2.label) || 'Repère 2';
+            const r1Label = (a1 && a1.label) || 'Ancrage 1';
+            const r2Label = (a2 && a2.label) || 'Ancrage 2';
             const r1Id = (a1 && a1.id) || `R${zNum * 2 - 1}`;
             const r2Id = (a2 && a2.id) || `R${zNum * 2}`;
 

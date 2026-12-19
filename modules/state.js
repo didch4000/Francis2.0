@@ -39,6 +39,7 @@
             // Configuration
             this.fabricPropertiesToInclude = [
                 'isBaseline', 'isZeroPoint', 'isProjectionElement', 'isLandmark', 'isLandmarkLabel', 'landmarkName', 'landmarkLabelForId', 'isVehicle',
+                'objectCaching', 'vehicleStyle', 'vehicleModel', 'vehicleBodyColor', 'isVehicleBodyImage', 'isVehicleLetter', 'isVehicleCornerBracket',
                 'isMeasurement', 'isScaleBar', 'isControlPoint', 'isStriped', 'stripeAngle',
                 'stripeColor', 'stripeThickness', 'originalColor', 'id', 'measureId', 'projectionId',
                 'projectionVehicleId', 'projectionLandmarkId', 'projectionCorner', 'projectionRole',

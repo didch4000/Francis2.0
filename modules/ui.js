@@ -852,7 +852,7 @@
 
             const ICON_NAMES = new Set([
                 'Turnleft', 'Turnright', 'Straight', 'MultiLeft', 'MultiRight',
-                'Human', 'Velo', 'Vespa', 'Moto', 'Avaloir', "Taque d'égout"
+                'Human', 'Velo', 'Vespa', 'Moto', 'Avaloir', "Taque d'égout", 'FeuTri'
             ]);
             const HIDDEN_SIGN_NAMES = new Set([
                 'E9', 'A1c', 'A1d', 'A15', 'A21', 'A23', 'A25', 'A31',
@@ -1286,14 +1286,13 @@
                 popover.id = 'signs-hover-preview';
                 popover.className = 'signs-hover-preview';
                 popover.setAttribute('role', 'region');
-                popover.setAttribute('aria-label', 'Aperçu des panneaux disponibles');
+                popover.setAttribute('aria-label', 'Panneaux / Icônes');
                 popover.innerHTML = `
                     <div class="signs-preview-header">
-                        <span>Panneaux disponibles</span>
-                        <span class="signs-preview-count" id="signs-preview-count"></span>
+                        <span>Panneaux / Icônes</span>
                     </div>
                     <div class="signs-preview-grid" id="signs-preview-grid"></div>
-                    <button type="button" class="signs-preview-more" id="signs-preview-more-btn">Voir tous les panneaux →</button>
+                    <button type="button" class="signs-preview-more" id="signs-preview-more-btn">Plus de choix</button>
                 `;
                 document.body.appendChild(popover);
             }
@@ -1400,21 +1399,10 @@
 
         populateSignsHoverPreview() {
             const grid = document.getElementById('signs-preview-grid');
-            const countEl = document.getElementById('signs-preview-count');
-            const moreBtn = document.getElementById('signs-preview-more-btn');
             if (!grid) return;
 
             const allSigns = Array.isArray(this.state.signsData) ? this.state.signsData : [];
             grid.innerHTML = '';
-
-            if (countEl) {
-                countEl.textContent = allSigns.length > 0 ? `${allSigns.length} panneaux` : '';
-            }
-            if (moreBtn) {
-                moreBtn.textContent = allSigns.length > 0
-                    ? `Voir tous les panneaux (${allSigns.length}) →`
-                    : 'Ouvrir les panneaux →';
-            }
 
             if (allSigns.length === 0) return;
 
@@ -1498,7 +1486,6 @@
             vehicleWidthInput.value = '1.8';
             vehicleLengthInput.value = '4.5';
             vehicleLetterInput.value = nextVehicleLetter;
-            vehicleColorInput.value = '#000000';
             vehicleThicknessInput.value = '2';
             vehicleThicknessDisplay.textContent = '2px';
             if (vehicleDashedInput) vehicleDashedInput.checked = false;
@@ -1508,6 +1495,16 @@
             if (vehicleAbscissaInput) vehicleAbscissaInput.value = '';
             if (vehicleOrdinateInput) vehicleOrdinateInput.value = '';
 
+            if (!this._lastVehicleStyle) this._lastVehicleStyle = 'classic';
+            if (!this._lastClassicVehicleColor) this._lastClassicVehicleColor = '#000000';
+            if (!this._lastRealisticVehicleColor) this._lastRealisticVehicleColor = '#ffffff';
+            if (!this._lastVehicleModelId) this._lastVehicleModelId = 'bmw_x1';
+
+            const modelSearch = document.getElementById('vehicle-model-search');
+            if (modelSearch) modelSearch.value = '';
+            this.populateVehicleModelSelect('');
+
+            this.applyVehicleModalStyle(this._lastVehicleStyle, nextVehicleLetter);
             this.updateVehicleCoordsInfographic('br', nextVehicleLetter);
 
             vehicleModal.style.display = 'block';
@@ -1516,6 +1513,229 @@
             vehicleWidthInput.focus();
 
             console.log('✅ Modal véhicule affichée');
+        }
+
+        populateVehicleModelSelect(filterQuery = '') {
+            const selectEl = document.getElementById('vehicle-model-select');
+            if (!selectEl) return;
+            const tools = window.PlanEditor && window.PlanEditor.instances && window.PlanEditor.instances.toolsManager;
+            const catalog = (tools && typeof tools.getRealisticCarCatalog === 'function')
+                ? tools.getRealisticCarCatalog()
+                : (Array.isArray(window.REALISTIC_CAR_CATALOG) ? window.REALISTIC_CAR_CATALOG : []);
+
+            const normQuery = String(filterQuery || '').trim().toLowerCase()
+                .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+            const filtered = normQuery
+                ? catalog.filter(item => {
+                    const hay = `${item.brand || ''} ${item.model || ''} ${item.label || ''}`.toLowerCase()
+                        .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+                    return hay.includes(normQuery);
+                })
+                : catalog;
+
+            selectEl.innerHTML = '';
+            if (filtered.length === 0) {
+                const emptyOpt = document.createElement('option');
+                emptyOpt.value = '';
+                emptyOpt.textContent = 'Aucun modèle trouvé';
+                emptyOpt.disabled = true;
+                selectEl.appendChild(emptyOpt);
+                return;
+            }
+
+            const byBrand = new Map();
+            filtered.forEach(item => {
+                const b = item.brand || 'Autre';
+                if (!byBrand.has(b)) byBrand.set(b, []);
+                byBrand.get(b).push(item);
+            });
+
+            byBrand.forEach((items, brand) => {
+                const group = document.createElement('optgroup');
+                group.label = brand;
+                items.forEach(item => {
+                    const opt = document.createElement('option');
+                    opt.value = item.id;
+                    const lenTxt = Number(item.lengthM || 4.4).toFixed(2).replace('.', ',');
+                    const widTxt = Number(item.widthM || 1.8).toFixed(2).replace('.', ',');
+                    opt.textContent = `${item.label || (brand + ' ' + item.model)} (${lenTxt} × ${widTxt} m)`;
+                    group.appendChild(opt);
+                });
+                selectEl.appendChild(group);
+            });
+
+            const currentExists = filtered.some(i => i.id === this._lastVehicleModelId);
+            const targetId = currentExists ? this._lastVehicleModelId : filtered[0].id;
+            selectEl.value = targetId;
+            if (!currentExists && normQuery) {
+                this.selectVehicleModel(targetId, this._lastVehicleStyle === 'realistic');
+            }
+        }
+
+        selectVehicleModel(modelId, fillDimensions = true) {
+            if (!modelId) return;
+            const tools = window.PlanEditor && window.PlanEditor.instances && window.PlanEditor.instances.toolsManager;
+            const meta = (tools && typeof tools.getRealisticCarMeta === 'function')
+                ? tools.getRealisticCarMeta(modelId)
+                : null;
+            if (!meta) return;
+
+            this._lastVehicleModelId = meta.id;
+            const selectEl = document.getElementById('vehicle-model-select');
+            if (selectEl && selectEl.value !== meta.id) {
+                selectEl.value = meta.id;
+            }
+
+            if (fillDimensions) {
+                const widthInput = document.getElementById('vehicle-width-input');
+                const lengthInput = document.getElementById('vehicle-length-input');
+                if (widthInput && Number.isFinite(meta.widthM)) {
+                    widthInput.value = Number(meta.widthM).toFixed(2);
+                }
+                if (lengthInput && Number.isFinite(meta.lengthM)) {
+                    lengthInput.value = Number(meta.lengthM).toFixed(2);
+                }
+            }
+
+            const letterInp = document.getElementById('vehicle-letter-input');
+            const letter = (letterInp && letterInp.value.trim().toUpperCase()) || 'A';
+            this.updateVehicleRealisticPreview(this._lastRealisticVehicleColor || '#ffffff', letter, meta.id);
+        }
+
+        applyVehicleModalStyle(style = 'classic', letterOverride = null) {
+            const normalized = style === 'realistic' ? 'realistic' : 'classic';
+            this._lastVehicleStyle = normalized;
+            const isRealistic = normalized === 'realistic';
+
+            const classicBtn = document.getElementById('vehicle-style-classic-btn');
+            const realisticBtn = document.getElementById('vehicle-style-realistic-btn');
+            const modelGroup = document.getElementById('vehicle-model-group');
+            const colorGroup = document.getElementById('vehicle-color-group');
+            const colorLabel = document.getElementById('vehicle-color-label');
+            const colorInput = document.getElementById('vehicle-color-input');
+            const colorPresets = document.getElementById('vehicle-color-presets');
+            const thicknessGroup = document.getElementById('vehicle-thickness-group');
+            const dashedGroup = document.getElementById('vehicle-dashed-group');
+            const letterInput = document.getElementById('vehicle-letter-input');
+
+            if (classicBtn) classicBtn.classList.toggle('active', !isRealistic);
+            if (realisticBtn) realisticBtn.classList.toggle('active', isRealistic);
+            if (modelGroup) modelGroup.style.display = isRealistic ? 'block' : 'none';
+            if (colorGroup) colorGroup.style.display = 'flex';
+            if (colorLabel) colorLabel.textContent = isRealistic ? 'Couleur carrosserie :' : 'Couleur :';
+            if (thicknessGroup) thicknessGroup.style.display = isRealistic ? 'none' : 'flex';
+            if (dashedGroup) dashedGroup.style.display = isRealistic ? 'none' : 'flex';
+
+            const targetColor = isRealistic
+                ? (this._lastRealisticVehicleColor || '#ffffff')
+                : (this._lastClassicVehicleColor || '#000000');
+            if (colorInput) colorInput.value = targetColor;
+
+            const modelId = this._lastVehicleModelId || 'bmw_x1';
+            if (isRealistic) {
+                this.selectVehicleModel(modelId, true);
+            } else {
+                const widthInput = document.getElementById('vehicle-width-input');
+                const lengthInput = document.getElementById('vehicle-length-input');
+                if (widthInput) widthInput.value = '1.8';
+                if (lengthInput) lengthInput.value = '4.5';
+                const letter = (letterOverride !== null ? letterOverride : (letterInput ? letterInput.value : 'A')).trim().toUpperCase() || 'A';
+                this.updateVehicleRealisticPreview(this._lastRealisticVehicleColor || '#ffffff', letter, modelId);
+            }
+        }
+
+        syncVehicleColorPresets(hexColor) {
+            const colorPresets = document.getElementById('vehicle-color-presets');
+            if (!colorPresets) return;
+            const norm = String(hexColor || '#ffffff').toLowerCase();
+            let matchedName = null;
+            colorPresets.querySelectorAll('.vehicle-color-chip[data-color]').forEach(btn => {
+                const isMatch = (btn.dataset.color || '').toLowerCase() === norm;
+                btn.classList.toggle('active', isMatch);
+                if (isMatch) matchedName = btn.dataset.name || null;
+            });
+            const customBtn = document.getElementById('vehicle-color-custom-btn');
+            const customInput = document.getElementById('vehicle-color-custom-input');
+            const customDot = document.getElementById('vehicle-color-custom-dot');
+            if (customInput && /^#[0-9a-f]{6}$/.test(norm)) {
+                customInput.value = norm;
+            }
+            if (customBtn) {
+                customBtn.classList.toggle('active', !matchedName);
+            }
+            if (customDot) {
+                customDot.style.background = matchedName
+                    ? 'conic-gradient(#ef4444, #eab308, #22c55e, #3b82f6, #a855f7, #ef4444)'
+                    : norm;
+            }
+            const badgeDot = document.getElementById('vehicle-color-badge-dot');
+            const badgeName = document.getElementById('vehicle-color-badge-name');
+            if (badgeDot) badgeDot.style.background = norm;
+            if (badgeName) badgeName.textContent = matchedName || `Personnalisée (${norm.toUpperCase()})`;
+        }
+
+        updateVehicleRealisticPreview(colorHex = '#ffffff', letter = 'A', modelIdOverride = null) {
+            const previewCanvas = document.getElementById('vehicle-realistic-preview');
+            if (!previewCanvas) return;
+            const ctx = previewCanvas.getContext('2d');
+            if (!ctx) return;
+
+            const modelId = modelIdOverride || this._lastVehicleModelId || 'bmw_x1';
+            const tools = window.PlanEditor && window.PlanEditor.instances && window.PlanEditor.instances.toolsManager;
+            const recolored = tools && typeof tools.renderRealisticCarCanvas === 'function'
+                ? tools.renderRealisticCarCanvas(colorHex, modelId)
+                : null;
+
+            ctx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+            if (!recolored) {
+                ctx.save();
+                ctx.fillStyle = '#94a3b8';
+                ctx.font = '11px Arial, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('Chargement…', previewCanvas.width / 2, previewCanvas.height / 2);
+                ctx.restore();
+                if (tools && typeof tools.ensureRealisticCarLoaded === 'function') {
+                    tools.ensureRealisticCarLoaded(modelId).then((img) => {
+                        if (!img) return;
+                        if ((this._lastVehicleModelId || 'bmw_x1') !== modelId) return;
+                        const letterInp = document.getElementById('vehicle-letter-input');
+                        this.updateVehicleRealisticPreview(
+                            this._lastRealisticVehicleColor || '#ffffff',
+                            (letterInp && letterInp.value.trim().toUpperCase()) || 'A',
+                            modelId
+                        );
+                    });
+                }
+                return;
+            }
+
+            const pad = 4;
+            const maxW = previewCanvas.width - pad * 2;
+            const maxH = previewCanvas.height - pad * 2;
+            const scale = Math.min(maxW / recolored.width, maxH / recolored.height);
+            const drawW = recolored.width * scale;
+            const drawH = recolored.height * scale;
+            const dx = (previewCanvas.width - drawW) / 2;
+            const dy = (previewCanvas.height - drawH) / 2;
+            ctx.drawImage(recolored, dx, dy, drawW, drawH);
+
+            // Afficher la lettre sur le toit dans l'aperçu
+            const meta = tools && typeof tools.getRealisticCarMeta === 'function'
+                ? tools.getRealisticCarMeta(modelId)
+                : null;
+            const roofRatio = (meta && meta.roofCenterXRatio) ? meta.roofCenterXRatio : 0.44;
+            const textColor = tools && typeof tools.getRoofLetterColor === 'function'
+                ? tools.getRoofLetterColor(recolored, roofRatio, colorHex)
+                : '#111827';
+            ctx.save();
+            ctx.fillStyle = textColor;
+            ctx.font = 'bold 14px Arial, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText((letter || 'A').toUpperCase(), dx + drawW * roofRatio, dy + drawH / 2);
+            ctx.restore();
         }
 
         updateVehicleCoordsInfographic(cornerKey = 'br', letter = null) {

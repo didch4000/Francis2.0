@@ -649,7 +649,21 @@
                 'isScaleBar': 5
             };
 
+            const realisticVehicleIds = new Set(
+                canvas.getObjects()
+                    .filter(o => o && o.isVehicle && o.vehicleStyle === 'realistic' && o.id)
+                    .map(o => o.id)
+            );
+
             const getZ = (obj) => {
+                // Option 4 : pour les véhicules icône réaliste, les lignes pointillées de cote passent sous le véhicule
+                // (les textes d'abscisse/ordonnée restent au premier plan à z = 5)
+                if (obj.isProjectionElement &&
+                    obj.projectionRole === 'line' &&
+                    obj.projectionVehicleId &&
+                    realisticVehicleIds.has(obj.projectionVehicleId)) {
+                    return 2.5;
+                }
                 for (const key in zOrder) {
                     if (obj[key]) return zOrder[key];
                 }

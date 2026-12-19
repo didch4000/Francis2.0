@@ -1424,6 +1424,8 @@ finishDrawing(canvas, endPoint, saveCurrentState) {
         createTextZone(canvas, pointer, saveCurrentState) {
             console.log('DEBUG: Début de createTextZone');
             const colorPicker = document.getElementById('color-picker-text');
+            const fontFamilySelector = document.getElementById('font-family-selector');
+            const defaultFontFamily = (fontFamilySelector && fontFamilySelector.value) ? fontFamilySelector.value : 'Courier New';
             
             try {
                 const text = new fabric.Textbox('Ecris ici', {
@@ -1432,7 +1434,7 @@ finishDrawing(canvas, endPoint, saveCurrentState) {
                     width: 150,
                     fontSize: 20,
                     fill: colorPicker.value,
-                    fontFamily: 'sans-serif',
+                    fontFamily: defaultFontFamily,
                     padding: 10,
                     originX: 'left',
                     originY: 'top',
@@ -2244,7 +2246,7 @@ setupSelectionEvents(canvas) {
                 const fontUnderlineBtn = document.getElementById('font-underline-btn');
                 const colorPickerText = document.getElementById('color-picker-text');
                 
-                if (fontFamilySelector) fontFamilySelector.value = textObject.fontFamily || 'Arial';
+                if (fontFamilySelector) fontFamilySelector.value = textObject.fontFamily || 'Courier New';
                 if (fontSizeSelector) fontSizeSelector.value = textObject.fontSize || 20;
                 if (fontBoldBtn) fontBoldBtn.classList.toggle('active', textObject.fontWeight === 'bold');
                 if (fontItalicBtn) fontItalicBtn.classList.toggle('active', textObject.fontStyle === 'italic');

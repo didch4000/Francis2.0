@@ -388,6 +388,17 @@
 
         // Rafraîchir l'interface après chargement
         refreshInterface() {
+            // Basculer directement sur le calque dessin (ou, à défaut, le premier calque visible)
+            const drawingLayer = this.state.layers.find(l => l.type === 'drawing');
+            const targetLayer = drawingLayer || this.state.layers.find(l => l.visible);
+            if (targetLayer) {
+                if (this.layerManager && typeof this.layerManager.selectLayer === 'function') {
+                    this.layerManager.selectLayer(targetLayer.id);
+                } else {
+                    this.state.setActiveLayer(targetLayer.id);
+                }
+            }
+
             // Remettre à jour tous les panneaux et contrôles
             document.dispatchEvent(new CustomEvent('update-layers-panel'));
             document.dispatchEvent(new CustomEvent('update-zoom-display'));
@@ -398,12 +409,6 @@
             setTimeout(() => {
                 this.enforceLayerOrdering();
             }, 200);
-            
-            // Réactiver le premier calque visible
-            const firstVisibleLayer = this.state.layers.find(l => l.visible);
-            if (firstVisibleLayer) {
-                this.state.setActiveLayer(firstVisibleLayer.id);
-            }
         }
 
         // Fonctions utilitaires

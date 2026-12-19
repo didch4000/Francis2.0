@@ -10,6 +10,10 @@
             this.canvasManager = canvasManager;
             this.lastUsedTool = null; // Garde en mémoire le dernier outil utilisé
             this.projectEventsAttached = false; // Flag pour éviter les attachements multiples
+            this._realisticCarBaseImages = {};
+            this._realisticCarLoadPromises = {};
+            this._realisticCarCache = new Map();
+            this.preloadRealisticCarAssets();
             this.setupEventListeners();
         }
 
@@ -558,20 +562,263 @@
             return modified;
         }
 
+        getRealisticCarCatalog() {
+            if (Array.isArray(window.REALISTIC_CAR_CATALOG) && window.REALISTIC_CAR_CATALOG.length > 0) {
+                return window.REALISTIC_CAR_CATALOG;
+            }
+            if (window.REALISTIC_CAR_ASSETS && window.REALISTIC_CAR_ASSETS.car_default) {
+                const d = window.REALISTIC_CAR_ASSETS.car_default;
+                return [{
+                    id: 'bmw_x1',
+                    brand: 'BMW',
+                    model: 'X1',
+                    label: 'BMW X1',
+                    width: d.width,
+                    height: d.height,
+                    bodyWidthRatio: d.bodyWidthRatio || 0.8843,
+                    roofCenterXRatio: d.roofCenterXRatio || 0.44,
+                    lengthM: 4.50,
+                    widthM: 1.85,
+                    script: null
+                }];
+            }
+            return [];
+        }
+
+        getRealisticCarMeta(modelKey = 'bmw_x1') {
+            const catalog = this.getRealisticCarCatalog();
+            if (catalog.length === 0) return null;
+            const normalized = (!modelKey || modelKey === 'car_default') ? 'bmw_x1' : modelKey;
+            return catalog.find(c => c.id === normalized) || catalog.find(c => c.id === 'bmw_x1') || catalog[0];
+        }
+
+        preloadRealisticCarAssets() {
+            // Précharger uniquement le modèle par défaut (bmw_x1) en arrière-plan pour un aperçu instantané
+            const def = this.getRealisticCarMeta('bmw_x1');
+            if (def) {
+                this.ensureRealisticCarLoaded(def.id).catch(() => {});
+            }
+        }
+
+        ensureRealisticCarLoaded(modelKey = 'bmw_x1') {
+            const meta = this.getRealisticCarMeta(modelKey);
+            if (!meta) return Promise.resolve(null);
+            const id = meta.id;
+
+            const existing = this._realisticCarBaseImages[id];
+            if (existing && existing.complete && existing.naturalWidth > 0) {
+                return Promise.resolve(existing);
+            }
+            if (this._realisticCarLoadPromises[id]) {
+                return this._realisticCarLoadPromises[id];
+            }
+
+            const decodeFromDataUrl = (dataUrl) => new Promise((resolve) => {
+                const img = new Image();
+                img.onload = () => {
+                    this._realisticCarBaseImages[id] = img;
+                    document.dispatchEvent(new CustomEvent('realistic-car-asset-ready', { detail: { model: id } }));
+                    resolve(img);
+                };
+                img.onerror = () => resolve(null);
+                img.src = dataUrl;
+            });
+
+            const existingDataUrl = (window.REALISTIC_CAR_DATA && window.REALISTIC_CAR_DATA[id]) ||
+                (id === 'bmw_x1' && window.REALISTIC_CAR_ASSETS && window.REALISTIC_CAR_ASSETS.car_default && window.REALISTIC_CAR_ASSETS.car_default.dataUrl);
+            if (existingDataUrl) {
+                const p = decodeFromDataUrl(existingDataUrl).finally(() => {
+                    delete this._realisticCarLoadPromises[id];
+                });
+                this._realisticCarLoadPromises[id] = p;
+                return p;
+            }
+
+            if (!meta.script) return Promise.resolve(null);
+
+            const loadPromise = new Promise((resolve) => {
+                const script = document.createElement('script');
+                script.src = meta.script + '?v=20261219-1';
+                script.async = true;
+                script.onload = () => {
+                    const url = window.REALISTIC_CAR_DATA && window.REALISTIC_CAR_DATA[id];
+                    if (!url) {
+                        resolve(null);
+                        return;
+                    }
+                    decodeFromDataUrl(url).then(resolve);
+                };
+                script.onerror = () => {
+                    console.warn('⚠️ Impossible de charger le véhicule réaliste:', meta.script);
+                    resolve(null);
+                };
+                document.head.appendChild(script);
+            }).finally(() => {
+                delete this._realisticCarLoadPromises[id];
+            });
+
+            this._realisticCarLoadPromises[id] = loadPromise;
+            return loadPromise;
+        }
+
+        _parseHexColor(hexColor) {
+            const clean = String(hexColor || '#ffffff').trim().replace(/^#/, '');
+            const full = clean.length === 3
+                ? clean.split('').map(c => c + c).join('')
+                : clean;
+            if (!/^[0-9a-fA-F]{6}$/.test(full)) {
+                return { r: 255, g: 255, b: 255 };
+            }
+            return {
+                r: parseInt(full.slice(0, 2), 16),
+                g: parseInt(full.slice(2, 4), 16),
+                b: parseInt(full.slice(4, 6), 16)
+            };
+        }
+
+        getContrastTextColor(hexColor) {
+            const { r, g, b } = this._parseHexColor(hexColor);
+            const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+            return lum > 0.55 ? '#111827' : '#ffffff';
+        }
+
+        getRoofLetterColor(recoloredCanvas, roofCenterXRatio = 0.44, fallbackHex = '#ffffff') {
+            if (recoloredCanvas && recoloredCanvas.width > 0 && recoloredCanvas.height > 0) {
+                try {
+                    const ctx = recoloredCanvas.getContext('2d', { willReadFrequently: true });
+                    const sx = Math.max(0, Math.min(recoloredCanvas.width - 1, Math.round(recoloredCanvas.width * roofCenterXRatio)));
+                    const sy = Math.round(recoloredCanvas.height / 2);
+                    const p = ctx.getImageData(sx, sy, 1, 1).data;
+                    if (p[3] > 20) {
+                        const lum = (0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2]) / 255;
+                        return lum > 0.50 ? '#111827' : '#ffffff';
+                    }
+                } catch (e) { /* repli */ }
+            }
+            return this.getContrastTextColor(fallbackHex);
+        }
+
+        getProjectionColorForVehicleBody(hexColor) {
+            const { r, g, b } = this._parseHexColor(hexColor);
+            const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+            // Si la carrosserie est très claire (blanc, gris clair, jaune pâle), garder des cotes sombres lisibles
+            return lum > 0.72 ? '#1e293b' : (hexColor || '#1e293b');
+        }
+
+        renderRealisticCarCanvas(colorHex = '#ffffff', modelKey = 'bmw_x1') {
+            const meta = this.getRealisticCarMeta(modelKey);
+            if (!meta) return null;
+            const id = meta.id;
+
+            const normalizedHex = /^#[0-9a-fA-F]{6}$/.test(String(colorHex || ''))
+                ? String(colorHex).toLowerCase()
+                : '#ffffff';
+            const cacheKey = `${id}:${normalizedHex}`;
+            if (this._realisticCarCache.has(cacheKey)) {
+                return this._realisticCarCache.get(cacheKey);
+            }
+
+            const baseImg = this._realisticCarBaseImages[id];
+            if (!baseImg || !baseImg.complete || !baseImg.naturalWidth) {
+                this.ensureRealisticCarLoaded(id).catch(() => {});
+                return null;
+            }
+
+            const w = baseImg.naturalWidth || meta.width;
+            const h = baseImg.naturalHeight || meta.height;
+            const off = document.createElement('canvas');
+            off.width = w;
+            off.height = h;
+            const ctx = off.getContext('2d', { willReadFrequently: true });
+            ctx.drawImage(baseImg, 0, 0, w, h);
+
+            // Blanc pur : image d'origine intacte (inutile de toucher les pixels)
+            if (normalizedHex !== '#ffffff') {
+                const { r: tr, g: tg, b: tb } = this._parseHexColor(normalizedHex);
+                const tLum = 0.299 * tr + 0.587 * tg + 0.114 * tb;
+                const isDarkPaint = tLum < 45;
+                const darkFactor = isDarkPaint ? (45 - tLum) / 45 : 0;
+
+                const imgData = ctx.getImageData(0, 0, w, h);
+                const d = imgData.data;
+                for (let i = 0; i < d.length; i += 4) {
+                    const a = d[i + 3];
+                    if (a < 8) continue;
+
+                    const r = d[i];
+                    const g = d[i + 1];
+                    const b = d[i + 2];
+
+                    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+                    if (lum <= 72) continue; // Vitres, pneus et contours sombres intacts
+
+                    const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+                    const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+                    const chroma = maxC - minC;
+                    if (chroma >= 55) continue; // Feux arrière rouges intacts
+
+                    const lumFactor = lum >= 120 ? 1 : (lum - 72) / 48;
+                    const chromaFactor = chroma <= 25 ? 1 : (55 - chroma) / 30;
+                    const weight = lumFactor * chromaFactor;
+                    if (weight <= 0) continue;
+
+                    const shade = lum / 255;
+                    let pr = tr * shade;
+                    let pg = tg * shade;
+                    let pb = tb * shade;
+
+                    // Pour les teintes très foncées (noir, bleu nuit), conserver les nervures du capot et le contraste avec les vitres
+                    if (isDarkPaint) {
+                        const lift = darkFactor * (6 + 18 * Math.pow(shade, 2.5));
+                        pr = Math.min(255, pr + lift);
+                        pg = Math.min(255, pg + lift * 1.04);
+                        pb = Math.min(255, pb + lift * 1.12);
+                    }
+
+                    d[i] = Math.round(r + (pr - r) * weight);
+                    d[i + 1] = Math.round(g + (pg - g) * weight);
+                    d[i + 2] = Math.round(b + (pb - b) * weight);
+                }
+                ctx.putImageData(imgData, 0, 0);
+            }
+
+            if (this._realisticCarCache.size >= 40) {
+                const firstKey = this._realisticCarCache.keys().next().value;
+                this._realisticCarCache.delete(firstKey);
+            }
+            this._realisticCarCache.set(cacheKey, off);
+            return off;
+        }
+
         syncVehicleOptionsUI(vehicle) {
             if (!vehicle || !vehicle.isVehicle) return;
             const colorInput = document.getElementById('color-picker-vehicle');
             const dashedInput = document.getElementById('vehicle-dashed-checkbox');
+            const dashedWrap = document.getElementById('vehicle-dashed-wrap');
+            const toolbarSwatches = document.getElementById('vehicle-toolbar-swatches');
             const letterInput = document.getElementById('vehicle-options-letter-input');
             const objs = typeof vehicle.getObjects === 'function' ? vehicle.getObjects() : [];
+            const isRealistic = vehicle.vehicleStyle === 'realistic';
             const body = objs.find(o => o.type === 'rect') || objs[0];
-            const letterObj = objs.find(o => o.type === 'text' || o.type === 'i-text' || o.type === 'textbox');
+            const letterObj = objs.find(o => o.isVehicleLetter || o.type === 'text' || o.type === 'i-text' || o.type === 'textbox');
 
             if (colorInput) {
-                const col = vehicle.originalColor || (body && body.stroke) || '#000000';
-                colorInput.value = /^#[0-9a-fA-F]{6}$/.test(col) ? col : '#000000';
+                const col = isRealistic
+                    ? (vehicle.vehicleBodyColor || '#ffffff')
+                    : (vehicle.originalColor || (body && body.stroke) || '#000000');
+                colorInput.value = /^#[0-9a-fA-F]{6}$/.test(col) ? col : (isRealistic ? '#ffffff' : '#000000');
             }
-            if (dashedInput) {
+            if (dashedWrap) {
+                dashedWrap.style.display = isRealistic ? 'none' : 'inline-flex';
+            }
+            if (toolbarSwatches) {
+                toolbarSwatches.style.display = isRealistic ? 'inline-flex' : 'none';
+                const currentBodyCol = (vehicle.vehicleBodyColor || '#ffffff').toLowerCase();
+                toolbarSwatches.querySelectorAll('.vehicle-toolbar-swatch').forEach(btn => {
+                    btn.classList.toggle('active', (btn.dataset.color || '').toLowerCase() === currentBodyCol);
+                });
+            }
+            if (dashedInput && !isRealistic) {
                 dashedInput.checked = Boolean(body && Array.isArray(body.strokeDashArray) && body.strokeDashArray.length > 0);
             }
             if (letterInput && letterObj) {
@@ -586,26 +833,76 @@
             if (!activeObject || !activeObject.isVehicle) return false;
 
             const objs = typeof activeObject.getObjects === 'function' ? activeObject.getObjects() : [];
-            objs.forEach(child => {
-                if (child.type === 'text' || child.type === 'i-text' || child.type === 'textbox') {
-                    if (changes.color !== undefined) child.set('fill', changes.color);
-                    if (changes.letter !== undefined) child.set('text', changes.letter);
-                } else {
-                    if (changes.color !== undefined) child.set('stroke', changes.color);
-                    if (changes.dashed !== undefined) {
-                        child.set('strokeDashArray', changes.dashed ? [10, 5] : null);
+            const isRealistic = activeObject.vehicleStyle === 'realistic';
+
+            if (isRealistic) {
+                if (changes.color !== undefined) {
+                    const modelKey = activeObject.vehicleModel || 'bmw_x1';
+                    const recoloredCanvas = this.renderRealisticCarCanvas(changes.color, modelKey);
+                    if (!recoloredCanvas) {
+                        // Modèle chargé depuis un .fpj pas encore décodé dans cette session : charger puis réappliquer
+                        this.ensureRealisticCarLoaded(modelKey).then((img) => {
+                            if (img) this.updateSelectedVehicle(changes, options);
+                        });
+                        return false;
+                    }
+                    const imgChild = objs.find(o => o.isVehicleBodyImage || o.type === 'image');
+                    if (imgChild && typeof imgChild.setElement === 'function') {
+                        imgChild.setElement(recoloredCanvas);
+                        imgChild.dirty = true;
+                    }
+                    const letterChild = objs.find(o => o.isVehicleLetter || o.type === 'text' || o.type === 'i-text' || o.type === 'textbox');
+                    if (letterChild) {
+                        const meta = this.getRealisticCarMeta(modelKey);
+                        const roofRatio = (meta && meta.roofCenterXRatio) ? meta.roofCenterXRatio : 0.44;
+                        letterChild.set('fill', this.getRoofLetterColor(recoloredCanvas, roofRatio, changes.color));
+                    }
+                    activeObject.vehicleBodyColor = changes.color;
+                    activeObject.originalColor = this.getProjectionColorForVehicleBody(changes.color);
+                    const bracketChild = objs.find(o => o.isVehicleCornerBracket);
+                    if (bracketChild) {
+                        bracketChild.set('stroke', activeObject.originalColor);
+                    }
+                    const colorInput = document.getElementById('color-picker-vehicle');
+                    if (colorInput && /^#[0-9a-fA-F]{6}$/.test(changes.color)) {
+                        colorInput.value = changes.color;
+                    }
+                    const toolbarSwatches = document.getElementById('vehicle-toolbar-swatches');
+                    if (toolbarSwatches) {
+                        toolbarSwatches.querySelectorAll('.vehicle-toolbar-swatch').forEach(btn => {
+                            btn.classList.toggle('active', (btn.dataset.color || '').toLowerCase() === changes.color.toLowerCase());
+                        });
                     }
                 }
-            });
+                if (changes.letter !== undefined) {
+                    const letterChild = objs.find(o => o.isVehicleLetter || o.type === 'text' || o.type === 'i-text' || o.type === 'textbox');
+                    if (letterChild) letterChild.set('text', changes.letter);
+                }
+            } else {
+                objs.forEach(child => {
+                    if (child.type === 'text' || child.type === 'i-text' || child.type === 'textbox') {
+                        if (changes.color !== undefined) child.set('fill', changes.color);
+                        if (changes.letter !== undefined) child.set('text', changes.letter);
+                    } else {
+                        if (changes.color !== undefined) child.set('stroke', changes.color);
+                        if (changes.dashed !== undefined) {
+                            child.set('strokeDashArray', changes.dashed ? [10, 5] : null);
+                        }
+                    }
+                });
 
-            if (changes.color !== undefined) {
-                activeObject.originalColor = changes.color;
+                if (changes.color !== undefined) {
+                    activeObject.originalColor = changes.color;
+                }
             }
             activeObject.dirty = true;
             canvas.requestRenderAll();
 
             if (options.saveHistory !== false && this.layerManager && this.layerManager.undoRedoManager) {
                 this.layerManager.undoRedoManager.saveState(canvas, this.state.getActiveLayer());
+                if (changes.color !== undefined) {
+                    document.dispatchEvent(new CustomEvent('update-all-projections'));
+                }
                 document.dispatchEvent(new CustomEvent('update-layers-panel'));
             }
             return true;
@@ -3308,8 +3605,10 @@ debugCursor() {
             return true;
         }
 
-        addCarToCanvas(widthM, lengthM, letter, color = '#000000', thickness = 2, dashed = false, cornerCoords = null, explicitPlacement = null) {
-            console.log('🚗 DEBUT addCarToCanvas - widthM:', widthM, 'lengthM:', lengthM, 'letter:', letter, 'color:', color, 'thickness:', thickness, 'dashed:', dashed, 'cornerCoords:', cornerCoords, 'explicitPlacement:', explicitPlacement);
+        addCarToCanvas(widthM, lengthM, letter, color = '#000000', thickness = 2, dashed = false, cornerCoords = null, explicitPlacement = null, options = null) {
+            const vehicleStyle = (options && options.style === 'realistic') ? 'realistic' : 'classic';
+            const vehicleModel = (options && options.model) ? options.model : 'car_default';
+            console.log('🚗 DEBUT addCarToCanvas - style:', vehicleStyle, 'widthM:', widthM, 'lengthM:', lengthM, 'letter:', letter, 'color:', color, 'thickness:', thickness, 'dashed:', dashed, 'cornerCoords:', cornerCoords, 'explicitPlacement:', explicitPlacement);
             let targetLayer = this.state.getActiveLayer();
             if (explicitPlacement) {
                 const drawingLayer = this.state.layers.find(l => l.name === this.state.DRAWING_LAYER_NAME);
@@ -3323,34 +3622,6 @@ debugCursor() {
                 return;
             }
             console.log('✅ Canvas actif trouvé:', canvas.id || 'canvas principal');
-
-            // CORRECTION: Soustraire l'épaisseur du trait pour que la dimension VISUELLE (trait inclus) soit exacte
-            const widthPx = Math.max(4, (widthM * 100 * this.state.scaleInfo.ratio) - thickness);
-            const lengthPx = Math.max(4, (lengthM * 100 * this.state.scaleInfo.ratio) - thickness);
-
-            const commonProps = {
-                stroke: color,
-                strokeWidth: thickness,
-                originX: 'left',
-                originY: 'top',
-                ...(dashed ? { strokeDashArray: [10, 5] } : {})
-            };
-            const vehicleId = 'vehicle_' + Date.now();
-
-            const vehicleBody = new fabric.Rect({ width: lengthPx, height: widthPx, fill: 'rgba(255,255,255,1.0)', ...commonProps });
-            const windshield = new fabric.Line([lengthPx * (2/3), 0, lengthPx * (2/3), widthPx], commonProps);
-            const frontLeft = new fabric.Line([lengthPx * (2/3), 0, lengthPx, widthPx/2], commonProps);
-            const frontRight = new fabric.Line([lengthPx * (2/3), widthPx, lengthPx, widthPx/2], commonProps);
-            
-            const letterText = new fabric.Text(letter, {
-                fontSize: widthPx * 0.5,
-                fill: color,
-                backgroundColor: 'rgba(255,255,255,1.0)',
-                left: lengthPx * 0.15,
-                top: widthPx / 2,
-                originX: 'center',
-                originY: 'center'
-            });
 
             const baseline = canvas.getObjects().find(o => o.isBaseline);
             const zeroPoint = canvas.getObjects().find(o => o.isZeroPoint);
@@ -3370,18 +3641,133 @@ debugCursor() {
             const position = explicitPlacement
                 ? { x: explicitPlacement.centerX, y: explicitPlacement.centerY, angle: explicitPlacement.angle || 0 }
                 : this.calculateVehiclePosition(canvas);
-            
-            const car = new fabric.Group([vehicleBody, windshield, frontLeft, frontRight, letterText], {
-                left: position.x,
-                top: position.y,
-                originX: explicitPlacement ? 'center' : 'left',
-                originY: explicitPlacement ? 'center' : 'top',
-                angle: useExplicitCoords ? 0 : position.angle,
-                isVehicle: true,
-                originalColor: color,
-                id: vehicleId,
-                suppressedCorners: []
-            });
+
+            const vehicleId = 'vehicle_' + Date.now();
+            let car = null;
+
+            if (vehicleStyle === 'realistic') {
+                const asset = this.getRealisticCarMeta(vehicleModel);
+                const resolvedModelId = asset ? asset.id : 'bmw_x1';
+                const recoloredCanvas = this.renderRealisticCarCanvas(color, resolvedModelId);
+                if (asset && recoloredCanvas) {
+                    const widthPx = Math.max(8, widthM * 100 * this.state.scaleInfo.ratio);
+                    const lengthPx = Math.max(8, lengthM * 100 * this.state.scaleInfo.ratio);
+                    const bodyRatio = asset.bodyWidthRatio || 0.8843;
+                    const displayHeightPx = widthPx / bodyRatio; // Largeur carrosserie hors rétroviseurs = widthPx exact
+                    const roofOffsetX = ((asset.roofCenterXRatio || 0.44) - 0.5) * lengthPx;
+
+                    const projColor = this.getProjectionColorForVehicleBody(color);
+                    const armX = Math.max(5, Math.min(lengthPx * 0.14, widthPx * 0.34));
+                    const armY = Math.max(5, widthPx * 0.24);
+                    const bracketStrokeW = Math.max(1.2, Math.min(2.0, widthPx * 0.03));
+                    const bracketPathStr =
+                        `M 0 ${armY} L 0 0 L ${armX} 0 ` +
+                        `M ${lengthPx - armX} 0 L ${lengthPx} 0 L ${lengthPx} ${armY} ` +
+                        `M ${lengthPx} ${widthPx - armY} L ${lengthPx} ${widthPx} L ${lengthPx - armX} ${widthPx} ` +
+                        `M ${armX} ${widthPx} L 0 ${widthPx} L 0 ${widthPx - armY}`;
+                    const cornerBrackets = new fabric.Path(bracketPathStr, {
+                        left: 0,
+                        top: 0,
+                        originX: 'center',
+                        originY: 'center',
+                        fill: '',
+                        stroke: projColor,
+                        strokeWidth: bracketStrokeW,
+                        strokeLineCap: 'square',
+                        strokeLineJoin: 'miter',
+                        opacity: 0.78,
+                        isVehicleCornerBracket: true
+                    });
+
+                    const carImg = new fabric.Image(recoloredCanvas, {
+                        left: 0,
+                        top: 0,
+                        originX: 'center',
+                        originY: 'center',
+                        scaleX: lengthPx / recoloredCanvas.width,
+                        scaleY: displayHeightPx / recoloredCanvas.height,
+                        isVehicleBodyImage: true
+                    });
+
+                    const roofRatio = asset.roofCenterXRatio || 0.44;
+                    const letterText = new fabric.Text(letter, {
+                        fontSize: Math.max(10, widthPx * 0.44),
+                        fontWeight: 'bold',
+                        fontFamily: 'Arial, sans-serif',
+                        fill: this.getRoofLetterColor(recoloredCanvas, roofRatio, color),
+                        left: roofOffsetX,
+                        top: 0,
+                        originX: 'center',
+                        originY: 'center',
+                        isVehicleLetter: true
+                    });
+
+                    // isAlreadyGrouped = true + objectCaching = false :
+                    // la boîte du groupe (et donc les cotes/projections aCoords) reste strictement
+                    // calée sur la carrosserie (lengthPx x widthPx), pendant que les rétroviseurs dépassent librement
+                    car = new fabric.Group([cornerBrackets, carImg, letterText], {
+                        left: position.x,
+                        top: position.y,
+                        width: lengthPx,
+                        height: widthPx,
+                        originX: explicitPlacement ? 'center' : 'left',
+                        originY: explicitPlacement ? 'center' : 'top',
+                        angle: useExplicitCoords ? 0 : position.angle,
+                        objectCaching: false,
+                        isVehicle: true,
+                        vehicleStyle: 'realistic',
+                        vehicleModel: resolvedModelId,
+                        vehicleBodyColor: color,
+                        originalColor: projColor,
+                        id: vehicleId,
+                        suppressedCorners: []
+                    }, true);
+                }
+            }
+
+            if (!car) {
+                // Schéma classique (rectangle + pare-brise + flèche avant)
+                // CORRECTION: Soustraire l'épaisseur du trait pour que la dimension VISUELLE (trait inclus) soit exacte
+                const widthPx = Math.max(4, (widthM * 100 * this.state.scaleInfo.ratio) - thickness);
+                const lengthPx = Math.max(4, (lengthM * 100 * this.state.scaleInfo.ratio) - thickness);
+
+                const commonProps = {
+                    stroke: color,
+                    strokeWidth: thickness,
+                    originX: 'left',
+                    originY: 'top',
+                    ...(dashed ? { strokeDashArray: [10, 5] } : {})
+                };
+
+                const vehicleBody = new fabric.Rect({ width: lengthPx, height: widthPx, fill: 'rgba(255,255,255,1.0)', ...commonProps });
+                const windshield = new fabric.Line([lengthPx * (2/3), 0, lengthPx * (2/3), widthPx], commonProps);
+                const frontLeft = new fabric.Line([lengthPx * (2/3), 0, lengthPx, widthPx/2], commonProps);
+                const frontRight = new fabric.Line([lengthPx * (2/3), widthPx, lengthPx, widthPx/2], commonProps);
+                
+                const letterText = new fabric.Text(letter, {
+                    fontSize: widthPx * 0.5,
+                    fill: color,
+                    backgroundColor: 'rgba(255,255,255,1.0)',
+                    left: lengthPx * 0.15,
+                    top: widthPx / 2,
+                    originX: 'center',
+                    originY: 'center',
+                    isVehicleLetter: true
+                });
+
+                car = new fabric.Group([vehicleBody, windshield, frontLeft, frontRight, letterText], {
+                    left: position.x,
+                    top: position.y,
+                    originX: explicitPlacement ? 'center' : 'left',
+                    originY: explicitPlacement ? 'center' : 'top',
+                    angle: useExplicitCoords ? 0 : position.angle,
+                    isVehicle: true,
+                    vehicleStyle: 'classic',
+                    originalColor: color,
+                    id: vehicleId,
+                    suppressedCorners: []
+                });
+            }
 
             if (explicitPlacement && typeof car.getPointByOrigin === 'function') {
                 car.setCoords();

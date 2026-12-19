@@ -596,8 +596,11 @@
             // Passe 2 : Encart Zoom Collision haute résolution (AVEC les cotes telles que disposées par l'utilisateur)
             let zoomExportData = null;
             if (collisionZoom) {
+                const useZoomMillimeterGrid = typeof collisionZoom.includeMillimeterGrid === 'boolean'
+                    ? collisionZoom.includeMillimeterGrid
+                    : useVectorMillimeterGrid;
                 let zoomBaseCanvas = null;
-                if (useVectorMillimeterGrid && !millimeterHasWhiteBg) {
+                if (useZoomMillimeterGrid && !millimeterHasWhiteBg) {
                     zoomBaseCanvas = await this._renderCompositeCanvas({
                         exportWidth,
                         exportHeight,
@@ -617,7 +620,7 @@
                     hideProjections: false,
                     cropRect: collisionZoom.rect,
                     scaleMultiplier: 3,
-                    layerSliceMode: useVectorMillimeterGrid ? 'fromDrawing' : 'all'
+                    layerSliceMode: useZoomMillimeterGrid ? 'fromDrawing' : 'all'
                 });
                 zoomExportData = {
                     canvas: zoomCanvas,
@@ -625,7 +628,8 @@
                     rect: collisionZoom.rect,
                     requestedScale: collisionZoom.scale || 'auto',
                     legendAnnex: Boolean(collisionZoom.legendAnnex),
-                    zoomOnExtraPage: Boolean(collisionZoom.zoomOnExtraPage)
+                    zoomOnExtraPage: Boolean(collisionZoom.zoomOnExtraPage),
+                    useMillimeterGrid: useZoomMillimeterGrid
                 };
             }
 
@@ -1670,6 +1674,8 @@
                 unit: 'mm',
                 format: formatCfg.paperFormat || 'a4'
             });
+            // Police par défaut du PDF : Courier (équivalent Courier New)
+            doc.setFont('courier', 'normal');
 
             const pageWidth = doc.internal.pageSize.getWidth();
             const pageHeight = doc.internal.pageSize.getHeight();
@@ -1777,14 +1783,15 @@
 
                 const imgX = innerX + (innerW - drawW) / 2;
                 const imgY = innerY + (innerH - drawH) / 2;
-                if (useVectorMillimeterGrid) {
+                const zoomUseMm = Boolean(zoomExportData && zoomExportData.useMillimeterGrid);
+                if (zoomUseMm) {
                     if (zoomExportData.baseCanvas && !millimeterHasWhiteBg) {
                         const baseImgData = sliceToDataUrl(zoomExportData.baseCanvas, true);
                         doc.addImage(baseImgData, 'PNG', imgX, imgY, drawW, drawH);
                     }
                     this._drawMillimeterGridPDF(doc, imgX, imgY, drawW, drawH, 0, millimeterHasWhiteBg);
                 }
-                const finalImgData = sliceToDataUrl(zCanvas, !useVectorMillimeterGrid);
+                const finalImgData = sliceToDataUrl(zCanvas, !zoomUseMm);
                 doc.addImage(finalImgData, 'PNG', imgX, imgY, drawW, drawH);
 
                 // Double filet sobre (filet intérieur gris fin + filet extérieur noir)

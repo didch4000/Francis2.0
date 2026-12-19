@@ -15,7 +15,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
     <!-- Ajout de la bibliothèque jsPDF -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=20261217-6">
+    <link rel="stylesheet" href="style.css?v=20261219-4">
     <!-- Variant Launch SDK (WebXR AR sur iPhone via App Clip — palier gratuit 3 000 vues/mois)
          IMPORTANT : le script n'est JAMAIS chargé sur PC, Android ni en navigation Safari normale.
          Il est injecté ici UNIQUEMENT sur iOS lorsque la page est ouverte via l'App Clip pour un relevé AR (?ar_ios=1). -->
@@ -106,7 +106,7 @@
             </div>
             <div class="tool-group" id="object-tools">
                 <strong>Ajouter Objet :</strong>
-                <button id="btn-add-signs" title="Ajouter un Panneau">🚦</button>
+                <button id="btn-add-signs" title="Cliquez ici pour ajouter un panneau ou une icône">🚦</button>
                 <button id="btn-add-car" title="Ajouter Voiture">🚗</button>
                 <button id="btn-ar-survey" title="Relevé de véhicules en Réalité Augmentée — Android & iPhone (WebXR)">📱AR</button>
                 <button id="btn-add-arrow" title="Ajouter Flèche">➡️</button>
@@ -215,8 +215,10 @@
                 <strong>Véhicule :</strong>
                 <label for="color-picker-vehicle">Couleur:</label>
                 <input type="color" id="color-picker-vehicle" value="#000000">
-                <label for="vehicle-dashed-checkbox">Pointillés:</label>
-                <input type="checkbox" id="vehicle-dashed-checkbox">
+                <span id="vehicle-dashed-wrap" style="display: inline-flex; align-items: center; gap: 4px;">
+                    <label for="vehicle-dashed-checkbox">Pointillés:</label>
+                    <input type="checkbox" id="vehicle-dashed-checkbox">
+                </span>
                 <label for="vehicle-options-letter-input">Lettre:</label>
                 <input type="text" id="vehicle-options-letter-input" maxlength="4" style="width: 44px; text-align: center; font-weight: bold;" value="A">
             </div>
@@ -225,12 +227,12 @@
                 <label for="color-picker-text">Couleur:</label> <input type="color" id="color-picker-text" value="#000000">
                 <label for="font-family-selector">Police:</label>
                 <select id="font-family-selector">
-                    <option value="Arial" selected>Arial</option>
+                    <option value="Courier New" selected>Courier New</option>
+                    <option value="Arial">Arial</option>
                     <option value="Times New Roman">Times New Roman</option>
                     <option value="Helvetica">Helvetica</option>
                     <option value="Georgia">Georgia</option>
                     <option value="Verdana">Verdana</option>
-                    <option value="Courier New">Courier New</option>
                 </select>
                 <label for="font-size-selector">Taille:</label>
                 <select id="font-size-selector">
@@ -693,8 +695,37 @@
             </header>
             <main class="modal-body">
                 <p>Configurez les propriétés du véhicule.</p>
+                <div class="vehicle-style-picker" id="vehicle-style-picker" role="radiogroup" aria-label="Style de véhicule">
+                    <button type="button" class="vehicle-style-card active" data-style="classic" id="vehicle-style-classic-btn">
+                        <span class="vehicle-style-preview">
+                            <svg width="92" height="44" viewBox="0 0 92 44" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                                <rect x="4" y="6" width="84" height="32" fill="#ffffff" stroke="#111827" stroke-width="2"/>
+                                <line x1="60" y1="6" x2="60" y2="38" stroke="#111827" stroke-width="2"/>
+                                <line x1="60" y1="6" x2="88" y2="22" stroke="#111827" stroke-width="2"/>
+                                <line x1="60" y1="38" x2="88" y2="22" stroke="#111827" stroke-width="2"/>
+                                <text x="20" y="27" text-anchor="middle" fill="#111827" font-size="14" font-weight="bold" font-family="Arial, sans-serif">A</text>
+                            </svg>
+                        </span>
+                        <span class="vehicle-style-label">Schéma classique</span>
+                    </button>
+                    <button type="button" class="vehicle-style-card" data-style="realistic" id="vehicle-style-realistic-btn">
+                        <span class="vehicle-style-preview">
+                            <canvas id="vehicle-realistic-preview" width="110" height="58"></canvas>
+                        </span>
+                        <span class="vehicle-style-label">Icône réaliste</span>
+                    </button>
+                </div>
+                <div class="vehicle-model-picker" id="vehicle-model-group" style="display: none;">
+                    <div class="vehicle-model-row">
+                        <label for="vehicle-model-select">Modèle :</label>
+                        <div class="vehicle-model-controls">
+                            <input type="search" id="vehicle-model-search" placeholder="Filtrer (ex. Golf, 208, XC60, Clio…)" autocomplete="off">
+                            <select id="vehicle-model-select" aria-label="Choisir un modèle de véhicule"></select>
+                        </div>
+                    </div>
+                </div>
                 <div class="form-group">
-                    <label for="vehicle-width-input">Largeur :</label>
+                    <label for="vehicle-width-input">Largeur (hors rétro) :</label>
                     <input type="number" id="vehicle-width-input" value="1.8" step="0.1" placeholder="ex: 1.8">
                     <span>m</span>
                 </div>
@@ -707,16 +738,16 @@
                     <label for="vehicle-letter-input">Lettre d'identification :</label>
                     <input type="text" id="vehicle-letter-input" maxlength="1" placeholder="A" value="A">
                 </div>
-                <div class="form-group">
-                    <label for="vehicle-color-input">Couleur :</label>
+                <div class="form-group" id="vehicle-color-group">
+                    <label for="vehicle-color-input" id="vehicle-color-label">Couleur :</label>
                     <input type="color" id="vehicle-color-input" value="#000000">
                 </div>
-                <div class="form-group">
+                <div class="form-group" id="vehicle-thickness-group">
                     <label for="vehicle-thickness-input">Épaisseur du trait :</label>
                     <input type="range" id="vehicle-thickness-input" min="1" max="10" value="2">
                     <span id="vehicle-thickness-display">2px</span>
                 </div>
-                <div class="form-group">
+                <div class="form-group" id="vehicle-dashed-group">
                     <label style="display: flex; align-items: center; gap: 10px;">
                         <input type="checkbox" id="vehicle-dashed-input" style="width: auto;">
                         <span>Trait pointillé</span>
@@ -973,6 +1004,10 @@
                                     <option value="150">1:150</option>
                                     <option value="200">1:200</option>
                                 </select>
+                            </label>
+                            <label class="pdf-exact-scale-label" style="width: 100%;" title="Ajoute un quadrillage papier millimétré vectoriel exact (1 mm imprimé) dans l'encart de zoom">
+                                <input type="checkbox" id="pdf-collision-zoom-mm-checkbox">
+                                📐 Inclure le quadrillage papier millimétré (1 mm) dans le zoom
                             </label>
                             <div id="pdf-collision-zoom-status" class="pdf-collision-zoom-status">Aucune zone sélectionnée (ligne de base obligatoire).</div>
                             <label id="pdf-legend-annex-row" class="pdf-exact-scale-label" style="display: none; width: 100%; color: #fde68a;">
@@ -1373,8 +1408,8 @@
             <div id="ar-hud-drift-banner" class="ar-hud-drift-banner" style="display: none;">
                 <div id="ar-drift-text" class="ar-drift-text"></div>
                 <div id="ar-drift-actions" class="ar-drift-actions" style="display: none;">
-                    <button type="button" id="ar-drift-btn-chain" class="ar-drift-btn primary">📍 +1 repère (chaîné)</button>
-                    <button type="button" id="ar-drift-btn-new2" class="ar-drift-btn secondary">📍 +2 repères</button>
+                    <button type="button" id="ar-drift-btn-chain" class="ar-drift-btn primary">📍 +1 ancrage (chaîné)</button>
+                    <button type="button" id="ar-drift-btn-new2" class="ar-drift-btn secondary">📍 +2 ancrages</button>
                     <button type="button" id="ar-drift-btn-continue" class="ar-drift-btn ghost">⚠️ Continuer ici</button>
                 </div>
             </div>
@@ -1415,11 +1450,18 @@
                 <button type="button" id="ar-hud-night-btn" class="ar-hud-mini-btn night" title="Activer / désactiver le mode contraste nuit">🌙 Nuit</button>
             </div>
             <div class="ar-hud-btn-row">
-                <button type="button" id="ar-hud-undo-btn" class="ar-hud-btn secondary">↩ Annuler</button>
+                <button type="button" id="ar-hud-undo-btn" class="ar-hud-btn secondary ar-hud-btn-stacked">
+                    <span class="ar-hud-btn-main">↩ Enlever</span>
+                    <span class="ar-hud-btn-sub" id="ar-hud-undo-sub"></span>
+                </button>
+                <button type="button" id="ar-hud-redo-btn" class="ar-hud-btn secondary ar-hud-btn-stacked" style="display: none;" title="Rétablir le dernier élément enlevé">
+                    <span class="ar-hud-btn-main">↪ Remettre</span>
+                    <span class="ar-hud-btn-sub" id="ar-hud-redo-sub"></span>
+                </button>
                 <button type="button" id="ar-hud-autowidth-btn" class="ar-hud-btn secondary" style="display: none;">Largeur 1,80 m</button>
                 <button type="button" id="ar-hud-closearea-btn" class="ar-hud-btn area-close" style="display: none;">✓ Fermer la zone</button>
                 <button type="button" id="ar-hud-closemarking-btn" class="ar-hud-btn area-close" style="display: none;">✓ Valider marquage</button>
-                <button type="button" id="ar-hud-newzone-btn" class="ar-hud-btn secondary" style="display: none;">📍 +1 repère</button>
+                <button type="button" id="ar-hud-newzone-btn" class="ar-hud-btn secondary" style="display: none;">📍 +1 ancrage</button>
                 <button type="button" id="ar-hud-finish-btn" class="ar-hud-btn success" disabled>✓ Terminer</button>
             </div>
             <button type="button" id="ar-hud-place-btn" class="ar-hud-btn capture" disabled>📍 Poser le point</button>
@@ -1549,22 +1591,23 @@
     </script>
     
     <!-- 2. Ensuite les modules dans l'ordre de dépendance -->
-    <script src="modules/state.js?v=20261217-2"></script>
+    <script src="vehicles/catalog.js?v=20261219-2"></script>
+    <script src="modules/state.js?v=20261219-2"></script>
     <script src="modules/layers.js?v=20261217-2"></script>
     <script src="modules/shape-selection.js?v=20261130-2"></script>
-    <script src="modules/canvas.js?v=20261214-2"></script>
-    <script src="modules/tools.js?v=20261216-1"></script>
-    <script src="modules/project.js?v=20261217-4"></script>
-    <script src="modules/ui.js?v=20261217-7"></script>
-    <script src="modules/export.js?v=20261217-4"></script>
+    <script src="modules/canvas.js?v=20261218-1"></script>
+    <script src="modules/tools.js?v=20261219-3"></script>
+    <script src="modules/project.js?v=20261219-1"></script>
+    <script src="modules/ui.js?v=20261219-6"></script>
+    <script src="modules/export.js?v=20261219-1"></script>
     <script src="modules/walonmap.js?v=20261216-1"></script>
-    <script src="modules/events.js?v=20261217-3"></script>
-	<script src="modules/projections.js?v=20261217-1"></script>
+    <script src="modules/events.js?v=20261219-5"></script>
+	<script src="modules/projections.js?v=20261219-1"></script>
     <script src="modules/layer-transform.js?v=20260916-3"></script>
     <!-- 2bis. Mode guidé (primo-utilisateurs) -->
     <script src="modules/guide.js?v=20261215-2"></script>
     <!-- 2bis-ar. Relevé véhicules en Réalité Augmentée (WebXR Android & iPhone via Variant Launch) -->
-    <script src="modules/ar-survey.js?v=20261217-4"></script>
+    <script src="modules/ar-survey.js?v=20261219-1"></script>
     <!-- 3. Enfin l'initialisation -->
     <script src="app.js?v=20261217-1"></script>
 </body>

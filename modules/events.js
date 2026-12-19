@@ -681,6 +681,17 @@
                     this.toolsManager?.updateSelectedVehicle({ color: colorPickerVehicle.value }, { saveHistory: true });
                 });
             }
+            const vehicleToolbarSwatches = document.getElementById('vehicle-toolbar-swatches');
+            if (vehicleToolbarSwatches) {
+                vehicleToolbarSwatches.querySelectorAll('.vehicle-toolbar-swatch').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        const hex = btn.dataset.color;
+                        if (hex) {
+                            this.toolsManager?.updateSelectedVehicle({ color: hex }, { saveHistory: true });
+                        }
+                    });
+                });
+            }
             if (vehicleDashedCheckbox) {
                 vehicleDashedCheckbox.addEventListener('change', () => {
                     this.toolsManager?.updateSelectedVehicle({ dashed: vehicleDashedCheckbox.checked }, { saveHistory: true });
@@ -3625,7 +3636,7 @@ handleLoadingStateChange(isLoading) {
                 }
             };
 
-            const handleSubmit = () => {
+            const handleSubmit = async () => {
                 if (handleSubmit._isExecuting) return;
                 handleSubmit._isExecuting = true;
 
@@ -3673,7 +3684,29 @@ handleLoadingStateChange(isLoading) {
 
                 let addedCar = null;
                 try {
-                    addedCar = this.toolsManager.addCarToCanvas(widthM, lengthM, letter, color, thickness, dashed, cornerCoords);
+                    const selectedStyle = this.uiManager._lastVehicleStyle === 'realistic' ? 'realistic' : 'classic';
+                    const modelSelectEl = document.getElementById('vehicle-model-select');
+                    const selectedModel = (modelSelectEl && modelSelectEl.value) || this.uiManager._lastVehicleModelId || 'bmw_x1';
+                    if (selectedStyle === 'realistic') {
+                        this.uiManager._lastRealisticVehicleColor = color;
+                        this.uiManager._lastVehicleModelId = selectedModel;
+                        if (typeof this.toolsManager.ensureRealisticCarLoaded === 'function') {
+                            await this.toolsManager.ensureRealisticCarLoaded(selectedModel);
+                        }
+                    } else {
+                        this.uiManager._lastClassicVehicleColor = color;
+                    }
+                    addedCar = this.toolsManager.addCarToCanvas(
+                        widthM,
+                        lengthM,
+                        letter,
+                        color,
+                        thickness,
+                        dashed,
+                        cornerCoords,
+                        null,
+                        { style: selectedStyle, model: selectedModel }
+                    );
                 } catch (error) {
                     console.error('❌ Erreur lors de l\'ajout du véhicule:', error);
                 } finally {
@@ -3694,6 +3727,46 @@ handleLoadingStateChange(isLoading) {
             if (vehicleAbscissaInput) vehicleAbscissaInput.onkeydown = handleKeyDown;
             if (vehicleOrdinateInput) vehicleOrdinateInput.onkeydown = handleKeyDown;
 
+            const classicStyleBtn = document.getElementById('vehicle-style-classic-btn');
+            const realisticStyleBtn = document.getElementById('vehicle-style-realistic-btn');
+            const modelSearchInput = document.getElementById('vehicle-model-search');
+            const modelSelectEl = document.getElementById('vehicle-model-select');
+            const colorPresetsEl = document.getElementById('vehicle-color-presets');
+
+            if (classicStyleBtn) {
+                classicStyleBtn.onclick = () => {
+                    this.uiManager.applyVehicleModalStyle('classic', vehicleLetterInput.value);
+                };
+            }
+            if (realisticStyleBtn) {
+                realisticStyleBtn.onclick = () => {
+                    this.uiManager.applyVehicleModalStyle('realistic', vehicleLetterInput.value);
+                };
+            }
+            if (modelSearchInput) {
+                modelSearchInput.oninput = () => {
+                    this.uiManager.populateVehicleModelSelect(modelSearchInput.value);
+                };
+            }
+            if (modelSelectEl) {
+                modelSelectEl.onchange = () => {
+                    this.uiManager.selectVehicleModel(modelSelectEl.value, true);
+                };
+            }
+            if (vehicleColorInput) {
+                const syncModalColor = () => {
+                    const col = vehicleColorInput.value;
+                    if (this.uiManager._lastVehicleStyle === 'realistic') {
+                        this.uiManager._lastRealisticVehicleColor = col;
+                        this.uiManager.updateVehicleRealisticPreview(col, vehicleLetterInput.value.trim().toUpperCase() || 'A');
+                    } else {
+                        this.uiManager._lastClassicVehicleColor = col;
+                    }
+                };
+                vehicleColorInput.oninput = syncModalColor;
+                vehicleColorInput.onchange = syncModalColor;
+            }
+
             vehicleThicknessInput.oninput = () => {
                 vehicleThicknessDisplay.textContent = vehicleThicknessInput.value + 'px';
             };
@@ -3702,6 +3775,10 @@ handleLoadingStateChange(isLoading) {
                 const l = vehicleLetterInput.value.trim().toUpperCase() || 'A';
                 this.uiManager.updateVehicleCoordsInfographic(
                     vehicleCornerSelect ? vehicleCornerSelect.value : 'br',
+                    l
+                );
+                this.uiManager.updateVehicleRealisticPreview(
+                    this.uiManager._lastRealisticVehicleColor || '#ffffff',
                     l
                 );
             };
@@ -3835,6 +3912,7 @@ handleLoadingStateChange(isLoading) {
             const zoomControls = document.getElementById('pdf-collision-zoom-controls');
             const zoomPickBtn = document.getElementById('btn-select-collision-zoom-area');
             const zoomScaleSelect = document.getElementById('pdf-collision-zoom-scale');
+            const zoomMmCheckbox = document.getElementById('pdf-collision-zoom-mm-checkbox');
             const zoomStatus = document.getElementById('pdf-collision-zoom-status');
             const legendAnnexRow = document.getElementById('pdf-legend-annex-row');
             const legendAnnexCheckbox = document.getElementById('pdf-legend-annex-checkbox');
@@ -3955,6 +4033,10 @@ handleLoadingStateChange(isLoading) {
                 );
             };
 
+            if (zoomMmCheckbox) {
+                const drawingLayer = this.state.layers.find(l => l.name === this.state.DRAWING_LAYER_NAME);
+                zoomMmCheckbox.checked = Boolean(drawingLayer && drawingLayer.hasMillimeterBackground);
+            }
             if (zoomCheckbox) {
                 zoomCheckbox.checked = false;
                 if (zoomControls) zoomControls.style.display = 'none';
@@ -4100,7 +4182,8 @@ handleLoadingStateChange(isLoading) {
                             rect: this.exportManager.pendingCollisionZoomRect,
                             scale: this.exportManager.pendingCollisionZoomScale || (zoomScaleSelect ? zoomScaleSelect.value : 'auto'),
                             legendAnnex: Boolean(legendAnnexCheckbox && legendAnnexCheckbox.checked),
-                            zoomOnExtraPage: Boolean(this.exportManager.pendingCollisionZoomExtraPage)
+                            zoomOnExtraPage: Boolean(this.exportManager.pendingCollisionZoomExtraPage),
+                            includeMillimeterGrid: Boolean(zoomMmCheckbox && zoomMmCheckbox.checked)
                         }
                         : null
                 };
