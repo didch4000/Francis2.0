@@ -2712,6 +2712,43 @@
             if (navMap) navMap.addEventListener('click', () => triggerReal('btn-toggle-webview'));
             if (navAr) navAr.addEventListener('click', () => triggerReal('btn-ar-survey'));
 
+            // Nettoyage du paramètre temporaire ?_r=... après un rechargement forcé
+            try {
+                const currentUrl = new URL(window.location.href);
+                if (currentUrl.searchParams.has('_r')) {
+                    currentUrl.searchParams.delete('_r');
+                    window.history.replaceState(null, '', currentUrl.toString());
+                }
+            } catch (_) { /* ignoré */ }
+
+            // Bouton mobile de rechargement forcé (contourne le cache HTTP en mode plein écran PWA)
+            const btnReload = document.getElementById('mobile-btn-reload');
+            if (btnReload) {
+                btnReload.addEventListener('click', async (e) => {
+                    e.stopPropagation();
+                    const hasPlan = Boolean(this.state && Array.isArray(this.state.layers) && this.state.layers.length > 0);
+                    if (hasPlan) {
+                        const ok = window.confirm(
+                            'Recharger l\'application pour récupérer la dernière version ?\n\nPensez à sauvegarder votre projet en cours si nécessaire.'
+                        );
+                        if (!ok) return;
+                    }
+                    try {
+                        if ('caches' in window && window.caches && typeof window.caches.keys === 'function') {
+                            const keys = await window.caches.keys();
+                            await Promise.all(keys.map((k) => window.caches.delete(k)));
+                        }
+                    } catch (_) { /* ignoré */ }
+                    try {
+                        const nextUrl = new URL(window.location.href);
+                        nextUrl.searchParams.set('_r', String(Date.now()));
+                        window.location.replace(nextUrl.toString());
+                    } catch (_) {
+                        window.location.reload();
+                    }
+                });
+            }
+
             // Synchroniser l'état disabled des boutons mobiles (Sauvegarder + Calques tant qu'aucun plan n'est chargé)
             const realSave = document.getElementById('btn-save-project');
             const syncMobileBtns = () => {
