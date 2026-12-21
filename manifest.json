@@ -4,14 +4,13 @@
   "description": "Éditeur de plans d'accident et relevé terrain en Réalité Augmentée",
   "start_url": "./",
   "scope": "./",
-  "display": "fullscreen",
-  "display_override": ["fullscreen", "standalone"],
+  "display": "standalone",
   "orientation": "any",
   "background_color": "#0f172a",
   "theme_color": "#1e293b",
   "icons": [
     {
-      "src": "logo.jpg?v=20261221-101512",
+      "src": "logo.jpg?v=20261221-103508",
       "sizes": "1024x1024",
       "type": "image/jpeg",
       "purpose": "any maskable"

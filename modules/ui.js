@@ -2878,50 +2878,9 @@
                 document.addEventListener(evt, syncFsBtn);
             });
             syncFsBtn();
-
-            // Ne pas attacher d'écouteurs globaux si l'API Fullscreen n'existe pas (ex. Safari iPhone)
-            if (!hasNativeFullscreenApi) return;
-
-            // Ne forcer le plein écran automatique que sur smartphone ou mode mobile
-            const shouldForceFullscreen = () => (
-                deviceType === 'phone' || document.body.classList.contains('ui-mode-mobile')
-            );
-
-            if (!shouldForceFullscreen() || isFullscreenActive()) return;
-
-            // Tentative immédiate au démarrage (fonctionne en PWA / WebView autorisée)
-            requestNativeFullscreen().then((ok) => {
-                syncFsBtn();
-                if (ok) return;
-
-                // Sinon, les navigateurs mobiles exigent un geste utilisateur :
-                // on active le plein écran automatiquement dès le tout premier toucher/clic.
-                const onFirstGesture = (ev) => {
-                    if (!shouldForceFullscreen() || isFullscreenActive()) {
-                        cleanup();
-                        return;
-                    }
-                    // Ne pas interférer si l'utilisateur clique directement sur le bouton plein écran
-                    if (btnMobileFs && ev && ev.target && btnMobileFs.contains(ev.target)) {
-                        cleanup();
-                        return;
-                    }
-                    requestNativeFullscreen().then((entered) => {
-                        syncFsBtn();
-                        if (entered) cleanup();
-                    });
-                };
-
-                const cleanup = () => {
-                    window.removeEventListener('pointerdown', onFirstGesture, true);
-                    window.removeEventListener('touchstart', onFirstGesture, true);
-                    window.removeEventListener('click', onFirstGesture, true);
-                };
-
-                window.addEventListener('pointerdown', onFirstGesture, { capture: true, passive: true });
-                window.addEventListener('touchstart', onFirstGesture, { capture: true, passive: true });
-                window.addEventListener('click', onFirstGesture, { capture: true, passive: true });
-            });
+            // Plein écran automatique désactivé : évite la bannière système Android/Chrome
+            // (« Faites glisser depuis le haut pour quitter le plein écran ») au lancement.
+            // Le bouton manuel #mobile-btn-fullscreen reste disponible si besoin.
         }
     }
 
