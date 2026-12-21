@@ -92,7 +92,7 @@
         // ✅ CORRECTION : Filtrage amélioré pour inclure les objets guides temporaires
         const filteredObjects = state.objects.filter(obj => {
             // Identifier les éléments de l'application qui doivent toujours être conservés
-            const isAppElement = obj.isBaseline || obj.isZeroPoint ||
+            const isAppElement = obj.isBaseline || obj.isBaselineLabel || obj.isZeroPoint ||
                                 obj.isProjectionElement || obj.isMeasurement ||
                                 obj.isScaleBar || obj.isLandmark || obj.isVehicle;
 
@@ -221,7 +221,7 @@
         // ✅ CORRECTION : Filtrage amélioré (cohérent avec performSave)
         const filteredObjects = state.objects.filter(obj => {
             // Identifier les éléments de l'application qui doivent toujours être conservés
-            const isAppElement = obj.isBaseline || obj.isZeroPoint ||
+            const isAppElement = obj.isBaseline || obj.isBaselineLabel || obj.isZeroPoint ||
                                 obj.isProjectionElement || obj.isMeasurement ||
                                 obj.isScaleBar || obj.isLandmark || obj.isVehicle;
 

@@ -14,6 +14,7 @@
         if (!obj) return true;
         return !!(
             obj.isBaseline ||
+            obj.isBaselineLabel ||
             obj.isZeroPoint ||
             obj.isProjectionElement ||
             obj.isLandmark ||

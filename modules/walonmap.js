@@ -140,6 +140,12 @@
             url: `${ARCGIS}/MOBILITE/RES_ROUTIER_REGIONAL/MapServer/export`,
             layers: 'show:0,1,2',
             maxScale: 260
+        },
+        poteaux: {
+            label: 'Poteaux',
+            url: `${ARCGIS}/MOBILITE/ECLAIR_PUB/MapServer/0/query`,
+            secondaryUrl: `${ARCGIS}/MOBILITE/RES_ROUTIER_POT_ECL/MapServer/0/query`,
+            poteaux: true
         }
     };
 
@@ -634,6 +640,12 @@
             if (bornesCb) {
                 bornesCb.addEventListener('change', (e) => {
                     this.toggleOverlay('bornes', e.target.checked);
+                });
+            }
+            const poteauxCb = document.getElementById('webview-layer-poteaux');
+            if (poteauxCb) {
+                poteauxCb.addEventListener('change', (e) => {
+                    this.toggleOverlay('poteaux', e.target.checked);
                 });
             }
             document.getElementById('btn-webview-picc-menu').addEventListener('click', () => {
@@ -1153,6 +1165,9 @@
         // Service limité en très grand zoom (fond SPW, blanc au-delà du 1:250) :
         // rendu demandé à la limite puis agrandi au format demandé.
         async fetchExportImage(layer, bbox, outW, outH, signal) {
+            if (layer.def.poteaux) {
+                return this.fetchPoteauxOverlay(layer, bbox, outW, outH, signal);
+            }
             if (LB08_SERVICES.has(layer.def.url)) {
                 return this.fetchReprojectedLb08(layer, bbox, outW, outH, signal);
             }
@@ -1179,6 +1194,131 @@
                     await new Promise(r => setTimeout(r, 700));
                 }
             }
+        }
+
+        // Couche vectorielle des poteaux d'éclairage SPW :
+        // combine ECLAIR_PUB (inventaire LUWA, ~83 000 poteaux dont les autoroutes,
+        // coordonnées Lambert 72 dans XCOORD/YCOORD et libellé dans ID) et
+        // RES_ROUTIER_POT_ECL (~43 000 poteaux complémentaires sur routes nationales,
+        // géométrie 31370 et libellé dans NUMERO_EQUIP).
+        async fetchPoteauxOverlay(layer, bbox, outW, outH, signal) {
+            const out = document.createElement('canvas');
+            out.width = outW;
+            out.height = outH;
+            const spanX = bbox.xmax - bbox.xmin;
+            const spanY = bbox.ymax - bbox.ymin;
+            if (!(spanX > 0) || !(spanY > 0)) return await this.canvasToUrl(out);
+
+            const denom = spanX * PX_PER_CM * 100 / outW;
+            if (denom > 15000) return await this.canvasToUrl(out);
+
+            const geomStr = `${bbox.xmin},${bbox.ymin},${bbox.xmax},${bbox.ymax}`;
+            const fetchJsonWithRetry = async (url) => {
+                for (let attempt = 1; ; attempt++) {
+                    try {
+                        const resp = await fetch(url, signal ? { signal } : undefined);
+                        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                        const json = await resp.json();
+                        if (json && json.error) throw new Error(json.error.message || 'ArcGIS query error');
+                        return json;
+                    } catch (e) {
+                        if ((signal && signal.aborted) || attempt >= 2) throw e;
+                        await new Promise(r => setTimeout(r, 700));
+                    }
+                }
+            };
+
+            // 1. ECLAIR_PUB (attention : ce service rejette resultRecordCount et
+            // renvoie les coordonnées Lambert 72 dans les attributs XCOORD/YCOORD)
+            const eclairParams = new URLSearchParams({
+                geometry: geomStr,
+                geometryType: 'esriGeometryEnvelope',
+                inSR: '31370',
+                spatialRel: 'esriSpatialRelIntersects',
+                outFields: 'ID,XCOORD,YCOORD',
+                returnGeometry: 'false',
+                f: 'json'
+            });
+            // 2. RES_ROUTIER_POT_ECL (complément sur certaines routes nationales)
+            const potParams = new URLSearchParams({
+                geometry: geomStr,
+                geometryType: 'esriGeometryEnvelope',
+                inSR: '31370',
+                outSR: '31370',
+                spatialRel: 'esriSpatialRelIntersects',
+                outFields: 'NUMERO_EQUIP',
+                returnGeometry: 'true',
+                resultRecordCount: '1000',
+                f: 'json'
+            });
+
+            const [eclairRes, potRes] = await Promise.all([
+                fetchJsonWithRetry(`${layer.def.url}?${eclairParams.toString()}`).catch(() => null),
+                layer.def.secondaryUrl
+                    ? fetchJsonWithRetry(`${layer.def.secondaryUrl}?${potParams.toString()}`).catch(() => null)
+                    : Promise.resolve(null)
+            ]);
+
+            const poles = [];
+            if (eclairRes && Array.isArray(eclairRes.features)) {
+                for (const f of eclairRes.features) {
+                    const a = f && f.attributes;
+                    if (!a) continue;
+                    const x = Number(a.XCOORD);
+                    const y = Number(a.YCOORD);
+                    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+                    poles.push({ x, y, label: a.ID ? String(a.ID).trim() : '' });
+                }
+            }
+            if (potRes && Array.isArray(potRes.features)) {
+                for (const f of potRes.features) {
+                    const g = f && f.geometry;
+                    if (!g || !Number.isFinite(g.x) || !Number.isFinite(g.y)) continue;
+                    // Éviter les doublons à moins de 3 m d'un poteau déjà présent dans ECLAIR_PUB
+                    const isDup = poles.some(p => Math.abs(p.x - g.x) < 3 && Math.abs(p.y - g.y) < 3);
+                    if (isDup) continue;
+                    const num = f.attributes && f.attributes.NUMERO_EQUIP
+                        ? String(f.attributes.NUMERO_EQUIP).trim()
+                        : '';
+                    poles.push({ x: g.x, y: g.y, label: num });
+                }
+            }
+
+            if (poles.length === 0) return await this.canvasToUrl(out);
+
+            const ctx = out.getContext('2d');
+            const showLabels = denom <= 5000;
+            const radius = showLabels ? 4 : 3;
+
+            if (showLabels) {
+                ctx.font = 'bold 11px Arial, sans-serif';
+                ctx.textBaseline = 'middle';
+                ctx.textAlign = 'left';
+                ctx.lineJoin = 'round';
+            }
+
+            for (const p of poles) {
+                const px = ((p.x - bbox.xmin) / spanX) * outW;
+                const py = ((bbox.ymax - p.y) / spanY) * outH;
+
+                ctx.beginPath();
+                ctx.arc(px, py, radius, 0, Math.PI * 2);
+                ctx.fillStyle = '#f59e0b';
+                ctx.fill();
+                ctx.lineWidth = 1.5;
+                ctx.strokeStyle = '#1e293b';
+                ctx.stroke();
+
+                if (showLabels && p.label) {
+                    ctx.lineWidth = 3;
+                    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+                    ctx.strokeText(p.label, px + radius + 3, py);
+                    ctx.fillStyle = '#0f172a';
+                    ctx.fillText(p.label, px + radius + 3, py);
+                }
+            }
+
+            return await this.canvasToUrl(out);
         }
 
         // Couche native LB08 (PICC, léger) : demandée en EPSG:3812 (rendu natif
@@ -2346,9 +2486,10 @@
                 : basemap;
             const wantPicc = this.piccLeaves && this.piccLeaves.size > 0;
             const wantBornes = this.activeOverlays.has('bornes');
+            const wantPoteaux = this.activeOverlays.has('poteaux');
 
             try {
-                const [fondUrl, piccUrl, bornesUrl] = await Promise.all([
+                const [fondUrl, piccUrl, bornesUrl, poteauxUrl] = await Promise.all([
                     activePreviewBase.def.wmts
                         ? this.renderIgnLayer(source.bbox, source.fetchedW, source.fetchedH)
                         : this.fetchExportImage(activePreviewBase, source.bbox, source.fetchedW, source.fetchedH),
@@ -2367,6 +2508,14 @@
                                 console.warn('🌍 [WALONMAP] Bornes km indisponibles pour la preview:', e);
                                 return null;
                             })
+                        : Promise.resolve(null),
+                    wantPoteaux
+                        ? this.fetchExportImage({ id: 'ovl:poteaux', def: OVERLAYS.poteaux },
+                            source.bbox, source.fetchedW, source.fetchedH)
+                            .catch(e => {
+                                console.warn('🌍 [WALONMAP] Poteaux indisponibles pour la preview:', e);
+                                return null;
+                            })
                         : Promise.resolve(null)
                 ]);
                 if (!this.previewAlive(pv, seq)) return;
@@ -2374,15 +2523,17 @@
                 // Canvas d'affichage tourné aux dimensions exactes inflW × inflH :
                 // couvre toujours 100 % de la largeur et de la hauteur du cadre + réserve
                 // de panoramique, même pour une ligne de base verticale (rotation ≈ 90°).
-                const drawRotated = async (url, extraOverlayUrl = null) => {
+                const drawRotated = async (url, extraOverlayUrls = []) => {
                     const { canvas, ctx } = this.frameRotatedCanvas(inflatedRect, pv.rotation);
                     ctx.drawImage(await this.loadImg(url), source.offsetX, source.offsetY, source.width, source.height);
-                    if (extraOverlayUrl) {
-                        ctx.drawImage(await this.loadImg(extraOverlayUrl), source.offsetX, source.offsetY, source.width, source.height);
+                    for (const extraUrl of extraOverlayUrls) {
+                        if (extraUrl) {
+                            ctx.drawImage(await this.loadImg(extraUrl), source.offsetX, source.offsetY, source.width, source.height);
+                        }
                     }
                     return canvas;
                 };
-                const fondCanvas = await drawRotated(fondUrl, bornesUrl);
+                const fondCanvas = await drawRotated(fondUrl, [bornesUrl, poteauxUrl]);
                 if (!this.previewAlive(pv, seq)) return;
                 const piccCanvas = piccUrl ? await drawRotated(piccUrl) : null;
                 if (!this.previewAlive(pv, seq)) return;
@@ -2989,12 +3140,13 @@
                 const rawBasemap = this.getActiveLayers().find(l => l.isBasemap);
                 const basemap = (this.activeBasemap === 'ortho') ? chosenOrthoLayer : rawBasemap;
 
-                // Lancer en parallèle le fond, l'orthophoto choisie (Vue du ciel), le PICC et les bornes
+                // Lancer en parallèle le fond, l'orthophoto choisie (Vue du ciel), le PICC, les bornes et les poteaux
                 const wantPicc = this.piccLeaves && this.piccLeaves.size > 0;
                 const wantBornes = this.activeOverlays.has('bornes');
+                const wantPoteaux = this.activeOverlays.has('poteaux');
                 const wantSeparateOrtho = this.activeBasemap !== 'ortho';
 
-                const [fondUrl, orthoUrl, piccUrl, bornesUrl] = await Promise.all([
+                const [fondUrl, orthoUrl, piccUrl, bornesUrl, poteauxUrl] = await Promise.all([
                     basemap.def.wmts
                         ? this.renderIgnLayer(source.bbox, source.fetchedW, source.fetchedH)
                         : this.fetchExportImage(basemap, source.bbox, source.fetchedW, source.fetchedH),
@@ -3018,6 +3170,13 @@
                                 console.warn('🌍 [WALONMAP] Bornes km non chargées pour l\'import:', e);
                                 return null;
                             })
+                        : Promise.resolve(null),
+                    wantPoteaux
+                        ? this.fetchExportImage({ id: 'ovl:poteaux', def: OVERLAYS.poteaux }, source.bbox, source.fetchedW, source.fetchedH)
+                            .catch(e => {
+                                console.warn('🌍 [WALONMAP] Poteaux non chargés pour l\'import:', e);
+                                return null;
+                            })
                         : Promise.resolve(null)
                 ]);
                 if (!this.previewAlive(pv, seq)) return;
@@ -3031,6 +3190,11 @@
                     const bornesImg = await this.loadImg(bornesUrl);
                     if (!this.previewAlive(pv, seq)) return;
                     fond.ctx.drawImage(bornesImg, source.offsetX, source.offsetY, source.width, source.height);
+                }
+                if (poteauxUrl) {
+                    const poteauxImg = await this.loadImg(poteauxUrl);
+                    if (!this.previewAlive(pv, seq)) return;
+                    fond.ctx.drawImage(poteauxImg, source.offsetX, source.offsetY, source.width, source.height);
                 }
 
                 // bbox = rect droit du cadre : sa largeur monde divisée par la

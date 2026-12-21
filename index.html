@@ -105,8 +105,9 @@
                 <button type="button" id="btn-tablet-switch-mode" class="tablet-only-switch" title="Passer en version Mobile (Relevé AR)">📱</button>
             </div>
             <div class="tool-group" id="object-tools">
-                <strong>Ajouter Objet :</strong>
+                <strong>Ajouter :</strong>
                 <button id="btn-add-signs" title="Cliquez ici pour ajouter un panneau ou une icône">🚦</button>
+                <button id="btn-baseline" class="tool" title="Dessiner Ligne de Base">LB</button>
                 <button id="btn-add-car" title="Ajouter Voiture">🚗</button>
                 <button id="btn-ar-survey" title="Relevé de véhicules en Réalité Augmentée — Android & iPhone (WebXR)">📱AR</button>
                 <button id="btn-add-arrow" title="Ajouter Flèche">➡️</button>
@@ -121,7 +122,6 @@
 </button>
                 <button id="btn-yield" class="tool" title="Dessiner Céder le Passage">▽</button>
                 <button id="btn-fill" class="tool" title="Remplir une zone fermée">🎨</button>
-                <button id="btn-baseline" class="tool" title="Dessiner Ligne de Base">LB</button>
                 <button id="btn-skid-mark" class="tool" title="Dessiner Trace de Freinage">
     <svg width="20" height="14" viewBox="0 0 20 14" xmlns="http://www.w3.org/2000/svg">
         <!-- Trace de freinage gauche -->
@@ -215,6 +215,15 @@
                 <strong>Véhicule :</strong>
                 <label for="color-picker-vehicle">Couleur:</label>
                 <input type="color" id="color-picker-vehicle" value="#000000">
+                <label for="vehicle-style-selector">Style:</label>
+                <select id="vehicle-style-selector" title="Style d'icône du véhicule">
+                    <option value="classic">Schéma classique</option>
+                    <option value="realistic">Icône réaliste</option>
+                </select>
+                <span id="vehicle-model-wrap" style="display: none; align-items: center; gap: 4px;">
+                    <label for="vehicle-options-model-selector">Modèle:</label>
+                    <select id="vehicle-options-model-selector" title="Modèle de véhicule réaliste" style="max-width: 220px;"></select>
+                </span>
                 <span id="vehicle-dashed-wrap" style="display: inline-flex; align-items: center; gap: 4px;">
                     <label for="vehicle-dashed-checkbox">Pointillés:</label>
                     <input type="checkbox" id="vehicle-dashed-checkbox">
@@ -347,6 +356,9 @@
                         </span>
                         <label class="webview-layer-toggle" title="Bornes kilométriques et hectométriques du réseau routier régional SPW (visibles dès le 1:50 000)">
                             <input type="checkbox" id="webview-layer-bornes"> Bornes km
+                        </label>
+                        <label class="webview-layer-toggle" title="Numéros de poteaux d'éclairage SPW — disponibles uniquement sur autoroute et certaines routes nationales (visibles dès le 1:15 000)">
+                            <input type="checkbox" id="webview-layer-poteaux"> Poteaux
                         </label>
                     </span>
                     <span class="webview-actions">
@@ -936,6 +948,18 @@
                     <input type="checkbox" class="scale-position-checkbox" data-position="none">
                     <span>Sans échelle</span>
                 </label>
+                <div id="png-compass-row" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding: 8px 10px; border: 1px solid #ccc; border-radius: 5px;">
+                    <label id="png-compass-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                        <input type="checkbox" id="png-compass-checkbox">
+                        <span>🧭 Rose des vents (Nord)</span>
+                    </label>
+                    <select id="png-compass-position-select" style="display: none;">
+                        <option value="top-right" selected>Haut à droite</option>
+                        <option value="top-left">Haut à gauche</option>
+                        <option value="bottom-right">Bas à droite</option>
+                        <option value="bottom-left">Bas à gauche</option>
+                    </select>
+                </div>
                 <div style="display: flex; gap: 10px; margin-top: 15px;">
                     <button id="submit-scale-position-btn" class="submit-button" style="flex: 1;">Valider</button>
                     <button id="cancel-scale-position-btn" class="cancel-button" style="flex: 1;">Annuler</button>
@@ -965,6 +989,18 @@
                             <option value="top-left">Haut à gauche</option>
                             <option value="top-right">Haut à droite</option>
                             <option value="none">Sans échelle</option>
+                        </select>
+                    </div>
+                    <div id="pdf-compass-row" class="pdf-print-options-row" style="margin-bottom: 6px;">
+                        <label class="pdf-exact-scale-label" id="pdf-compass-label" title="Ajoute une rose des vents orientée selon le Nord du plan importé depuis WalonMap">
+                            <input type="checkbox" id="pdf-compass-checkbox">
+                            🧭 Rose des vents (Nord)
+                        </label>
+                        <select id="pdf-compass-position-select" style="display: none;">
+                            <option value="top-right" selected>Haut à droite</option>
+                            <option value="top-left">Haut à gauche</option>
+                            <option value="bottom-right">Bas à droite</option>
+                            <option value="bottom-left">Bas à gauche</option>
                         </select>
                     </div>
                     <div class="pdf-print-options-row">

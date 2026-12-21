@@ -299,6 +299,9 @@
             if (this.state.scaleInfo.ratio > 0 && scalePosition !== 'none') {
                 this.drawScaleBar(tempCtx, tempCanvas, scalePosition);
             }
+            if (pngOptions && pngOptions.compassRose && this.state.geoReference && this.state.geoReference.bbox) {
+                this.drawCompassRose(tempCtx, tempCanvas, pngOptions.compassRose.position || 'top-right', scalePosition);
+            }
 
             this.downloadCanvas(tempCanvas, 'plan_export.png');
             window.PlanEditor.trackEvent?.('export_png', { exclude_aerial: excludeAerial });
@@ -637,6 +640,11 @@
             if (this.state.scaleInfo.ratio > 0 && scalePosition !== 'none') {
                 const tempCtx = tempCanvas.getContext('2d');
                 this.drawScaleBarForPDF(tempCtx, tempCanvas, scalePosition, layout.effectiveDenominator);
+            }
+            // Rose des vents (Nord WalonMap)
+            if (pdfOptions && pdfOptions.compassRose && this.state.geoReference && this.state.geoReference.bbox) {
+                const tempCtx = tempCanvas.getContext('2d');
+                this.drawCompassRose(tempCtx, tempCanvas, pdfOptions.compassRose.position || 'top-right', scalePosition);
             }
 
             // Génération du PDF
@@ -1659,6 +1667,170 @@
                 ctx.font = '12px sans-serif';
                 ctx.fillText(scaleText, x, y + 18);
             }
+        }
+
+        // Calcule l'angle horaire (radians) vers le Nord sur le plan exporté (WalonMap uniquement)
+        getWalonMapNorthAngleRad() {
+            const geoRef = this.state && this.state.geoReference;
+            if (!geoRef || !geoRef.bbox) return null;
+            let northRad = Number(geoRef.rotationRad) || 0;
+            const bgLayer = this.state.layers.find(l => l.name === 'Image de fond');
+            if (bgLayer && bgLayer.fabricCanvas) {
+                const bgImg = bgLayer.fabricCanvas.getObjects().find(o => o.type === 'image');
+                if (bgImg && Number.isFinite(bgImg.angle) && bgImg.angle !== 0) {
+                    northRad += (bgImg.angle * Math.PI) / 180;
+                }
+            }
+            return northRad;
+        }
+
+        // Dessine une rose des vents indiquant le Nord selon l'orientation du plan WalonMap
+        drawCompassRose(ctx, canvas, position = 'top-right', scalePosition = 'none') {
+            const northRad = this.getWalonMapNorthAngleRad();
+            if (northRad === null) return;
+
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.globalAlpha = 1.0;
+
+            const minDim = Math.min(canvas.width, canvas.height);
+            const r = Math.max(24, Math.min(42, Math.round(minDim * 0.042)));
+            const badgeR = r + 14;
+            const margin = 18;
+            // Éviter tout chevauchement si la barre d'échelle est dans le même coin
+            const sameCornerAsScale = scalePosition && scalePosition !== 'none' && scalePosition === position;
+            const verticalOffset = sameCornerAsScale ? 64 : 0;
+
+            let cx, cy;
+            switch (position) {
+                case 'top-left':
+                    cx = margin + badgeR;
+                    cy = margin + badgeR + verticalOffset;
+                    break;
+                case 'bottom-left':
+                    cx = margin + badgeR;
+                    cy = canvas.height - margin - badgeR - verticalOffset;
+                    break;
+                case 'bottom-right':
+                    cx = canvas.width - margin - badgeR;
+                    cy = canvas.height - margin - badgeR - verticalOffset;
+                    break;
+                case 'top-right':
+                default:
+                    cx = canvas.width - margin - badgeR;
+                    cy = margin + badgeR + verticalOffset;
+                    break;
+            }
+
+            // Pastille de fond blanche semi-opaque pour lisibilité sur orthophoto et fond clair
+            ctx.beginPath();
+            ctx.arc(cx, cy, badgeR, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.90)';
+            ctx.fill();
+            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = 'rgba(30, 41, 59, 0.45)';
+            ctx.stroke();
+
+            ctx.translate(cx, cy);
+            ctx.rotate(northRad);
+
+            // Cercle intérieur discret
+            ctx.beginPath();
+            ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2);
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = 'rgba(100, 116, 139, 0.55)';
+            ctx.stroke();
+
+            // 4 pointes intercardinales (NE, SE, SO, NO)
+            const minorLen = r * 0.58;
+            const minorHalfW = r * 0.12;
+            for (let i = 0; i < 4; i++) {
+                ctx.save();
+                ctx.rotate((i * Math.PI) / 2 + Math.PI / 4);
+                ctx.beginPath();
+                ctx.moveTo(0, -minorLen);
+                ctx.lineTo(minorHalfW, 0);
+                ctx.lineTo(0, 0);
+                ctx.closePath();
+                ctx.fillStyle = '#94a3b8';
+                ctx.fill();
+
+                ctx.beginPath();
+                ctx.moveTo(0, -minorLen);
+                ctx.lineTo(-minorHalfW, 0);
+                ctx.lineTo(0, 0);
+                ctx.closePath();
+                ctx.fillStyle = '#e2e8f0';
+                ctx.fill();
+                ctx.lineWidth = 0.8;
+                ctx.strokeStyle = '#475569';
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            // 4 pointes cardinales (Nord en rouge vif, E/S/O en ardoise/blanc)
+            const majorLen = r * 0.94;
+            const majorHalfW = r * 0.2;
+            for (let i = 0; i < 4; i++) {
+                const isNorth = i === 0;
+                ctx.save();
+                ctx.rotate((i * Math.PI) / 2);
+
+                // Demi-pointe droite
+                ctx.beginPath();
+                ctx.moveTo(0, -majorLen);
+                ctx.lineTo(majorHalfW, 0);
+                ctx.lineTo(0, 0);
+                ctx.closePath();
+                ctx.fillStyle = isNorth ? '#dc2626' : '#1e293b';
+                ctx.fill();
+
+                // Demi-pointe gauche
+                ctx.beginPath();
+                ctx.moveTo(0, -majorLen);
+                ctx.lineTo(-majorHalfW, 0);
+                ctx.lineTo(0, 0);
+                ctx.closePath();
+                ctx.fillStyle = isNorth ? '#991b1b' : '#ffffff';
+                ctx.fill();
+                ctx.lineWidth = 1;
+                ctx.strokeStyle = isNorth ? '#7f1d1d' : '#1e293b';
+                ctx.stroke();
+
+                ctx.restore();
+            }
+
+            // Pivot central
+            ctx.beginPath();
+            ctx.arc(0, 0, Math.max(2.5, r * 0.09), 0, Math.PI * 2);
+            ctx.fillStyle = '#1e293b';
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(0, 0, Math.max(1.2, r * 0.04), 0, Math.PI * 2);
+            ctx.fillStyle = '#ffffff';
+            ctx.fill();
+
+            // Lettres cardinales (toujours droites à la lecture grâce à la contre-rotation)
+            const labelDist = r + 7;
+            const labels = [
+                { text: 'N', x: 0, y: -labelDist, color: '#dc2626', font: `bold ${Math.max(11, Math.round(r * 0.36))}px sans-serif` },
+                { text: 'E', x: labelDist, y: 0, color: '#334155', font: `bold ${Math.max(9, Math.round(r * 0.28))}px sans-serif` },
+                { text: 'S', x: 0, y: labelDist, color: '#334155', font: `bold ${Math.max(9, Math.round(r * 0.28))}px sans-serif` },
+                { text: 'O', x: -labelDist, y: 0, color: '#334155', font: `bold ${Math.max(9, Math.round(r * 0.28))}px sans-serif` }
+            ];
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            for (const lbl of labels) {
+                ctx.save();
+                ctx.translate(lbl.x, lbl.y);
+                ctx.rotate(-northRad);
+                ctx.font = lbl.font;
+                ctx.fillStyle = lbl.color;
+                ctx.fillText(lbl.text, 0, 0);
+                ctx.restore();
+            }
+
+            ctx.restore();
         }
 
         generatePDF(canvas, title, legendText, layout = null, zoomExportData = null, renderOptions = {}) {

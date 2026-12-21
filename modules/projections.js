@@ -643,6 +643,7 @@
                 'default': 2,
                 'isVehicle': 3,
                 'isBaseline': 4,
+                'isBaselineLabel': 4,
                 'isZeroPoint': 4,
                 'isProjectionElement': 5,
                 'isMeasurement': 5,

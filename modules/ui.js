@@ -1986,6 +1986,31 @@
             const checkboxes = modal.querySelectorAll('.scale-position-checkbox');
             const submitBtn = document.getElementById('submit-scale-position-btn');
             const cancelBtn = document.getElementById('cancel-scale-position-btn');
+            const compassRow = document.getElementById('png-compass-row');
+            const compassLabel = document.getElementById('png-compass-label');
+            const compassCheckbox = document.getElementById('png-compass-checkbox');
+            const compassPosSelect = document.getElementById('png-compass-position-select');
+            const hasWalonMapGeoRef = Boolean(this.state && this.state.geoReference && this.state.geoReference.bbox);
+
+            if (compassRow && compassCheckbox) {
+                compassCheckbox.disabled = !hasWalonMapGeoRef;
+                if (!hasWalonMapGeoRef) compassCheckbox.checked = false;
+                compassRow.style.opacity = hasWalonMapGeoRef ? '1' : '0.5';
+                if (compassLabel) {
+                    compassLabel.title = hasWalonMapGeoRef
+                        ? 'Ajoute une rose des vents orientée selon le Nord du plan importé depuis WalonMap'
+                        : 'Option non disponible : le fond de plan doit être importé depuis le module WalonMap';
+                }
+                if (compassPosSelect) {
+                    compassPosSelect.disabled = !hasWalonMapGeoRef;
+                    compassPosSelect.style.display = (hasWalonMapGeoRef && compassCheckbox.checked) ? 'inline-block' : 'none';
+                }
+                compassCheckbox.onchange = () => {
+                    if (compassPosSelect) {
+                        compassPosSelect.style.display = (hasWalonMapGeoRef && compassCheckbox.checked) ? 'inline-block' : 'none';
+                    }
+                };
+            }
 
             // Choix exclusif : une seule position possible par export.
             // Cocher une case décoche automatiquement celle sélectionnée auparavant.
@@ -2001,10 +2026,13 @@
 
             submitBtn.onclick = () => {
                 const selected = [...checkboxes].filter(cb => cb.checked).map(cb => cb.dataset.position);
+                const compassRose = (hasWalonMapGeoRef && compassCheckbox && compassCheckbox.checked)
+                    ? { position: compassPosSelect ? compassPosSelect.value : 'top-right' }
+                    : null;
                 modal.style.display = 'none';
                 // Une seule position grâce à l'exclusion mutuelle ;
                 // si rien n'est coché, on retombe sur la position par défaut (bas à gauche)
-                onValidate(selected.length > 0 ? selected[0] : 'bottom-left');
+                onValidate(selected.length > 0 ? selected[0] : 'bottom-left', { compassRose });
                 submitBtn.onclick = null;
             };
 

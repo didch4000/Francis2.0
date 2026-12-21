@@ -869,6 +869,31 @@
                  0, 0.01, -0.06,  0, 0.01, 0.06
             ]);
 
+            // Clou d'arpentage 3D (double losange au sol + tige + tête en losange) pour les points d'ancrage
+            this.anchorOuterVerts = new Float32Array([
+                // Losange extérieur au sol (r = 0.14 m)
+                0, 0.012, -0.14,   0.14, 0.012, 0,
+                0.14, 0.012, 0,    0, 0.012, 0.14,
+                0, 0.012, 0.14,   -0.14, 0.012, 0,
+                -0.14, 0.012, 0,   0, 0.012, -0.14,
+                // Losange intérieur au sol (r = 0.08 m)
+                0, 0.014, -0.08,   0.08, 0.014, 0,
+                0.08, 0.014, 0,    0, 0.014, 0.08,
+                0, 0.014, 0.08,   -0.08, 0.014, 0,
+                -0.08, 0.014, 0,   0, 0.014, -0.08,
+                // Tige verticale du clou (h = 0.38 m)
+                0, 0.012, 0,       0, 0.38, 0,
+                // Tête en losange horizontal en haut
+                0, 0.38, -0.06,    0.06, 0.38, 0,
+                0.06, 0.38, 0,     0, 0.38, 0.06,
+                0, 0.38, 0.06,    -0.06, 0.38, 0,
+                -0.06, 0.38, 0,    0, 0.38, -0.06
+            ]);
+            this.anchorCrossVerts = new Float32Array([
+                -0.055, 0.016, 0,   0.055, 0.016, 0,
+                 0, 0.016, -0.055,  0, 0.016, 0.055
+            ]);
+
             this.identity = new Float32Array([
                 1, 0, 0, 0,
                 0, 1, 0, 0,
@@ -924,10 +949,11 @@
                 this._drawVerts(this.crossVerts, gl.LINES, proj, view, reticleMatrix, crossCol);
             }
 
-            // 2. Repères fixes (orange vif)
+            // 2. Points d'ancrage fixes (clou d'arpentage double losange orange + croix blanche)
             for (const a of placedAnchors) {
                 const m = this._translationMatrix(a.x, a.y || 0, a.z);
-                this._drawVerts(this.pinVerts, gl.LINES, proj, view, m, [1.0, 0.62, 0.1, 1.0]);
+                this._drawVerts(this.anchorOuterVerts, gl.LINES, proj, view, m, [1.0, 0.48, 0.09, 1.0]);
+                this._drawVerts(this.anchorCrossVerts, gl.LINES, proj, view, m, [1.0, 1.0, 1.0, 0.95]);
             }
             if (placedAnchors.length === 2) {
                 const line = new Float32Array([

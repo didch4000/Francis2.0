@@ -790,9 +790,47 @@
             return off;
         }
 
+        populateVehicleToolbarModelSelect(selectedModelId = 'bmw_x1') {
+            const selectEl = document.getElementById('vehicle-options-model-selector');
+            if (!selectEl) return;
+            const catalog = this.getRealisticCarCatalog();
+            if (!Array.isArray(catalog) || catalog.length === 0) return;
+
+            const currentCount = parseInt(selectEl.dataset.catalogCount || '0', 10);
+            if (currentCount !== catalog.length || selectEl.options.length === 0) {
+                selectEl.innerHTML = '';
+                const byBrand = new Map();
+                catalog.forEach(item => {
+                    const b = item.brand || 'Autre';
+                    if (!byBrand.has(b)) byBrand.set(b, []);
+                    byBrand.get(b).push(item);
+                });
+
+                byBrand.forEach((items, brand) => {
+                    const group = document.createElement('optgroup');
+                    group.label = brand;
+                    items.forEach(item => {
+                        const opt = document.createElement('option');
+                        opt.value = item.id;
+                        const lenTxt = Number(item.lengthM || 4.4).toFixed(2).replace('.', ',');
+                        const widTxt = Number(item.widthM || 1.8).toFixed(2).replace('.', ',');
+                        opt.textContent = `${item.label || (brand + ' ' + item.model)} (${lenTxt} × ${widTxt} m)`;
+                        group.appendChild(opt);
+                    });
+                    selectEl.appendChild(group);
+                });
+                selectEl.dataset.catalogCount = String(catalog.length);
+            }
+
+            const exists = catalog.some(i => i.id === selectedModelId);
+            selectEl.value = exists ? selectedModelId : catalog[0].id;
+        }
+
         syncVehicleOptionsUI(vehicle) {
             if (!vehicle || !vehicle.isVehicle) return;
             const colorInput = document.getElementById('color-picker-vehicle');
+            const styleSelector = document.getElementById('vehicle-style-selector');
+            const modelWrap = document.getElementById('vehicle-model-wrap');
             const dashedInput = document.getElementById('vehicle-dashed-checkbox');
             const dashedWrap = document.getElementById('vehicle-dashed-wrap');
             const toolbarSwatches = document.getElementById('vehicle-toolbar-swatches');
@@ -807,6 +845,15 @@
                     ? (vehicle.vehicleBodyColor || '#ffffff')
                     : (vehicle.originalColor || (body && body.stroke) || '#000000');
                 colorInput.value = /^#[0-9a-fA-F]{6}$/.test(col) ? col : (isRealistic ? '#ffffff' : '#000000');
+            }
+            if (styleSelector) {
+                styleSelector.value = isRealistic ? 'realistic' : 'classic';
+            }
+            if (modelWrap) {
+                modelWrap.style.display = isRealistic ? 'inline-flex' : 'none';
+                if (isRealistic) {
+                    this.populateVehicleToolbarModelSelect(vehicle.vehicleModel || 'bmw_x1');
+                }
             }
             if (dashedWrap) {
                 dashedWrap.style.display = isRealistic ? 'none' : 'inline-flex';
@@ -826,7 +873,196 @@
             }
         }
 
+        switchSelectedVehicleStyle(newStyle, options = {}) {
+            const canvas = this.state.getActiveCanvas();
+            if (!canvas) return false;
+            const oldCar = canvas.getActiveObject();
+            if (!oldCar || !oldCar.isVehicle) return false;
+
+            const targetStyle = newStyle === 'realistic' ? 'realistic' : 'classic';
+            const currentStyle = oldCar.vehicleStyle === 'realistic' ? 'realistic' : 'classic';
+            if (targetStyle === currentStyle) return false;
+
+            const objs = typeof oldCar.getObjects === 'function' ? oldCar.getObjects() : [];
+            const oldBody = objs.find(o => o.type === 'rect') || null;
+            const oldLetter = objs.find(o => o.isVehicleLetter || o.type === 'text' || o.type === 'i-text' || o.type === 'textbox');
+            const letter = oldLetter ? (oldLetter.text || '') : 'A';
+            const thickness = (oldBody && oldBody.strokeWidth) ? oldBody.strokeWidth : 2;
+            const dashed = Boolean(oldBody && Array.isArray(oldBody.strokeDashArray) && oldBody.strokeDashArray.length > 0);
+
+            const lengthPx = Math.max(8, (oldCar.width || 40) * (oldCar.scaleX || 1));
+            const widthPx = Math.max(8, (oldCar.height || 20) * (oldCar.scaleY || 1));
+            const center = oldCar.getCenterPoint();
+            const angle = oldCar.angle || 0;
+            const modelKey = oldCar.vehicleModel || this._lastVehicleModel || 'bmw_x1';
+
+            let newCar = null;
+            let savedBodyColor = oldCar.vehicleBodyColor || null;
+
+            if (targetStyle === 'realistic') {
+                const bodyColor = savedBodyColor || oldCar.originalColor || (oldBody && oldBody.stroke) || '#ffffff';
+                savedBodyColor = bodyColor;
+                const asset = this.getRealisticCarMeta(modelKey);
+                const resolvedModelId = asset ? asset.id : 'bmw_x1';
+                const recoloredCanvas = this.renderRealisticCarCanvas(bodyColor, resolvedModelId);
+                if (!asset || !recoloredCanvas) {
+                    this.ensureRealisticCarLoaded(resolvedModelId).then((img) => {
+                        if (img) this.switchSelectedVehicleStyle('realistic', options);
+                    });
+                    return false;
+                }
+
+                const bodyRatio = asset.bodyWidthRatio || 0.8843;
+                const displayHeightPx = widthPx / bodyRatio;
+                const roofOffsetX = ((asset.roofCenterXRatio || 0.44) - 0.5) * lengthPx;
+                const projColor = this.getProjectionColorForVehicleBody(bodyColor);
+
+                const armX = Math.max(5, Math.min(lengthPx * 0.14, widthPx * 0.34));
+                const armY = Math.max(5, widthPx * 0.24);
+                const bracketStrokeW = Math.max(1.2, Math.min(2.0, widthPx * 0.03));
+                const bracketPathStr =
+                    `M 0 ${armY} L 0 0 L ${armX} 0 ` +
+                    `M ${lengthPx - armX} 0 L ${lengthPx} 0 L ${lengthPx} ${armY} ` +
+                    `M ${lengthPx} ${widthPx - armY} L ${lengthPx} ${widthPx} L ${lengthPx - armX} ${widthPx} ` +
+                    `M ${armX} ${widthPx} L 0 ${widthPx} L 0 ${widthPx - armY}`;
+                const cornerBrackets = new fabric.Path(bracketPathStr, {
+                    left: 0,
+                    top: 0,
+                    originX: 'center',
+                    originY: 'center',
+                    fill: '',
+                    stroke: projColor,
+                    strokeWidth: bracketStrokeW,
+                    strokeLineCap: 'square',
+                    strokeLineJoin: 'miter',
+                    opacity: 0.78,
+                    isVehicleCornerBracket: true
+                });
+
+                const carImg = new fabric.Image(recoloredCanvas, {
+                    left: 0,
+                    top: 0,
+                    originX: 'center',
+                    originY: 'center',
+                    scaleX: lengthPx / recoloredCanvas.width,
+                    scaleY: displayHeightPx / recoloredCanvas.height,
+                    isVehicleBodyImage: true
+                });
+
+                const roofRatio = asset.roofCenterXRatio || 0.44;
+                const letterText = new fabric.Text(letter, {
+                    fontSize: Math.max(10, widthPx * 0.44),
+                    fontWeight: 'bold',
+                    fontFamily: 'Arial, sans-serif',
+                    fill: this.getRoofLetterColor(recoloredCanvas, roofRatio, bodyColor),
+                    left: roofOffsetX,
+                    top: 0,
+                    originX: 'center',
+                    originY: 'center',
+                    isVehicleLetter: true
+                });
+
+                newCar = new fabric.Group([cornerBrackets, carImg, letterText], {
+                    left: center.x,
+                    top: center.y,
+                    width: lengthPx,
+                    height: widthPx,
+                    originX: 'center',
+                    originY: 'center',
+                    angle: angle,
+                    objectCaching: false,
+                    isVehicle: true,
+                    vehicleStyle: 'realistic',
+                    vehicleModel: resolvedModelId,
+                    vehicleBodyColor: bodyColor,
+                    originalColor: projColor,
+                    id: oldCar.id,
+                    suppressedCorners: Array.isArray(oldCar.suppressedCorners) ? [...oldCar.suppressedCorners] : [],
+                    lockedCorner: oldCar.lockedCorner,
+                    lockedCornerPos: oldCar.lockedCornerPos ? { ...oldCar.lockedCornerPos } : undefined,
+                    centeredRotation: oldCar.centeredRotation,
+                    lockMovementX: oldCar.lockMovementX,
+                    lockMovementY: oldCar.lockMovementY
+                }, true);
+            } else {
+                const strokeColor = oldCar.originalColor || oldCar.vehicleBodyColor || '#000000';
+                const rectW = Math.max(4, lengthPx - thickness);
+                const rectH = Math.max(4, widthPx - thickness);
+                const commonProps = {
+                    stroke: strokeColor,
+                    strokeWidth: thickness,
+                    originX: 'left',
+                    originY: 'top',
+                    ...(dashed ? { strokeDashArray: [10, 5] } : {})
+                };
+
+                const vehicleBody = new fabric.Rect({ width: rectW, height: rectH, fill: 'rgba(255,255,255,1.0)', ...commonProps });
+                const windshield = new fabric.Line([rectW * (2/3), 0, rectW * (2/3), rectH], commonProps);
+                const frontLeft = new fabric.Line([rectW * (2/3), 0, rectW, rectH / 2], commonProps);
+                const frontRight = new fabric.Line([rectW * (2/3), rectH, rectW, rectH / 2], commonProps);
+                const letterText = new fabric.Text(letter, {
+                    fontSize: rectH * 0.5,
+                    fill: strokeColor,
+                    backgroundColor: 'rgba(255,255,255,1.0)',
+                    left: rectW * 0.15,
+                    top: rectH / 2,
+                    originX: 'center',
+                    originY: 'center',
+                    isVehicleLetter: true
+                });
+
+                newCar = new fabric.Group([vehicleBody, windshield, frontLeft, frontRight, letterText], {
+                    left: center.x,
+                    top: center.y,
+                    originX: 'center',
+                    originY: 'center',
+                    angle: angle,
+                    isVehicle: true,
+                    vehicleStyle: 'classic',
+                    vehicleModel: modelKey,
+                    vehicleBodyColor: savedBodyColor || strokeColor,
+                    originalColor: strokeColor,
+                    id: oldCar.id,
+                    suppressedCorners: Array.isArray(oldCar.suppressedCorners) ? [...oldCar.suppressedCorners] : [],
+                    lockedCorner: oldCar.lockedCorner,
+                    lockedCornerPos: oldCar.lockedCornerPos ? { ...oldCar.lockedCornerPos } : undefined,
+                    centeredRotation: oldCar.centeredRotation,
+                    lockMovementX: oldCar.lockMovementX,
+                    lockMovementY: oldCar.lockMovementY
+                });
+            }
+
+            if (typeof newCar.getPointByOrigin === 'function') {
+                newCar.setCoords();
+                const tl = newCar.getPointByOrigin('left', 'top');
+                newCar.set({
+                    originX: 'left',
+                    originY: 'top',
+                    left: tl.x,
+                    top: tl.y
+                });
+                newCar.setCoords();
+            }
+
+            oldCar._replacingVehicleStyle = true;
+            canvas.remove(oldCar);
+            canvas.add(newCar);
+            canvas.setActiveObject(newCar);
+            this.syncVehicleOptionsUI(newCar);
+            canvas.requestRenderAll();
+
+            if (options.saveHistory !== false && this.layerManager && this.layerManager.undoRedoManager) {
+                this.layerManager.undoRedoManager.saveState(canvas, this.state.getActiveLayer());
+            }
+            document.dispatchEvent(new CustomEvent('update-all-projections'));
+            document.dispatchEvent(new CustomEvent('update-layers-panel'));
+            return true;
+        }
+
         updateSelectedVehicle(changes = {}, options = {}) {
+            if (changes.style !== undefined) {
+                return this.switchSelectedVehicleStyle(changes.style, options);
+            }
             const canvas = this.state.getActiveCanvas();
             if (!canvas) return false;
             const activeObject = canvas.getActiveObject();
@@ -836,6 +1072,45 @@
             const isRealistic = activeObject.vehicleStyle === 'realistic';
 
             if (isRealistic) {
+                if (changes.model !== undefined) {
+                    const meta = this.getRealisticCarMeta(changes.model);
+                    const resolvedModelId = meta ? meta.id : changes.model;
+                    const bodyColor = changes.color !== undefined ? changes.color : (activeObject.vehicleBodyColor || '#ffffff');
+                    const recoloredCanvas = this.renderRealisticCarCanvas(bodyColor, resolvedModelId);
+                    if (!meta || !recoloredCanvas) {
+                        this.ensureRealisticCarLoaded(resolvedModelId).then((img) => {
+                            if (img) this.updateSelectedVehicle(changes, options);
+                        });
+                        return false;
+                    }
+                    const lengthPx = Math.max(8, activeObject.width || 40);
+                    const widthPx = Math.max(8, activeObject.height || 20);
+                    const bodyRatio = meta.bodyWidthRatio || 0.8843;
+                    const displayHeightPx = widthPx / bodyRatio;
+                    const roofRatio = meta.roofCenterXRatio || 0.44;
+                    const roofOffsetX = (roofRatio - 0.5) * lengthPx;
+
+                    const imgChild = objs.find(o => o.isVehicleBodyImage || o.type === 'image');
+                    if (imgChild && typeof imgChild.setElement === 'function') {
+                        imgChild.setElement(recoloredCanvas);
+                        imgChild.set({
+                            scaleX: lengthPx / recoloredCanvas.width,
+                            scaleY: displayHeightPx / recoloredCanvas.height
+                        });
+                        imgChild.dirty = true;
+                    }
+                    const letterChild = objs.find(o => o.isVehicleLetter || o.type === 'text' || o.type === 'i-text' || o.type === 'textbox');
+                    if (letterChild) {
+                        letterChild.set({
+                            left: roofOffsetX,
+                            fill: this.getRoofLetterColor(recoloredCanvas, roofRatio, bodyColor)
+                        });
+                    }
+                    activeObject.vehicleModel = resolvedModelId;
+                    activeObject.vehicleBodyColor = bodyColor;
+                    const modelSelector = document.getElementById('vehicle-options-model-selector');
+                    if (modelSelector) modelSelector.value = resolvedModelId;
+                }
                 if (changes.color !== undefined) {
                     const modelKey = activeObject.vehicleModel || 'bmw_x1';
                     const recoloredCanvas = this.renderRealisticCarCanvas(changes.color, modelKey);
@@ -1969,7 +2244,7 @@ debugCursor() {
                 );
                 if (confirmed) {
                     const objectsToRemove = canvas.getObjects().filter(o => 
-                        o.isBaseline || o.isZeroPoint || o.isProjectionElement || o.isLandmark || o.isVehicle
+                        o.isBaseline || o.isBaselineLabel || o.isZeroPoint || o.isProjectionElement || o.isLandmark || o.isVehicle
                     );
                     canvas.remove(...objectsToRemove);
                 } else {
@@ -1986,39 +2261,23 @@ debugCursor() {
                 strokeWidth: 2,
                 isBaseline: true,
                 selectable: true,
-                hasControls: false,
+                hasControls: true,
                 hasBorders: true,
                 lockMovementX: true,
                 lockMovementY: true,
                 lockRotation: true,
-                lockScalingX: true,
+                lockScalingX: false,
                 lockScalingY: true,
                 lockUniScaling: true,
                 name: 'LB'
             });
-            
-            // Override complet des méthodes de contrôles pour la ligne de base
-            baseline.hasControls = false;
-            baseline.hasBorders = true;
-            baseline.selectable = true;
-            baseline.evented = true;
-            baseline.controls = {};
-            
-            // Override radical : empêcher complètement le dessin des contrôles
-            baseline.drawControls = function() { return this; };
-            baseline._renderControls = function() { return this; };
-            baseline.drawBorders = function(ctx) {
-                // Dessiner seulement les bordures, pas les contrôles
-                if (!this.hasBorders || !this.isMoving && !this.isActive) return this;
-                ctx.save();
-                ctx.strokeStyle = this.borderColor;
-                ctx.lineWidth = this.borderScaleFactor;
-                ctx.setLineDash(this.borderDashArray || []);
-                this._setLineDash(ctx, this.borderDashArray);
-                ctx.strokeRect(-this.width / 2, -this.height / 2, this.width, this.height);
-                ctx.restore();
-                return this;
-            };
+
+            // Autoriser uniquement les poignées latérales (ml, mr) pour allonger la ligne de base
+            baseline.setControlsVisibility({
+                bl: false, br: false, mb: false, mt: false, tl: false, tr: false,
+                mtr: false, deleteControl: false,
+                ml: true, mr: true
+            });
 
             // Ajout d'un trait au-dessus du point zéro pour visualiser le début de la mesure
             const topIndicator = new fabric.Line([0, -25, 0, -12], { stroke: 'red', strokeWidth: 2 });
@@ -2062,47 +2321,68 @@ debugCursor() {
                 return this;
             };
 
-            canvas.add(baseline, zeroPointGroup);
+            // Mention "LB" en rouge, déplaçable le long de la ligne de base et basculable au-dessus/en dessous via les flèches
+            const baselineLabel = new fabric.Text('LB', {
+                left: lineX + width / 2,
+                top: lineY - 14,
+                originX: 'center',
+                originY: 'center',
+                fontSize: 16,
+                fontWeight: 'bold',
+                fill: 'red',
+                backgroundColor: 'white',
+                textBaseline: 'middle',
+                isBaselineLabel: true,
+                baselineLabelSide: 'above',
+                baselineRelativePosition: 0.5,
+                selectable: true,
+                evented: true,
+                hasControls: false,
+                hasBorders: true,
+                lockRotation: true,
+                lockScalingX: true,
+                lockScalingY: true,
+                lockUniScaling: true,
+                name: 'LB_Label'
+            });
+            baselineLabel.controls = {};
+            baselineLabel.drawControls = function() { return this; };
+            baselineLabel._renderControls = function() { return this; };
+
+            canvas.add(baseline, zeroPointGroup, baselineLabel);
             
-            // Forcer immédiatement après l'ajout au canvas et surveiller constamment
+            // Forcer immédiatement après l'ajout au canvas
             const forceNoControls = () => {
-                console.log('🔧 [BASELINE DEBUG] Tentative de suppression des contrôles...');
-                
                 if (baseline && baseline.canvas) {
-                    console.log('🔧 [BASELINE DEBUG] Baseline trouvée, hasControls avant:', baseline.hasControls);
-                    console.log('🔧 [BASELINE DEBUG] Controls avant:', Object.keys(baseline.controls || {}));
-                    
-                    baseline.hasControls = false;
-                    baseline.controls = {};
+                    baseline.hasControls = true;
+                    baseline.lockScalingX = false;
+                    baseline.lockScalingY = true;
+                    baseline.lockRotation = true;
                     baseline.setControlsVisibility({
-                        bl: false, br: false, mb: false, ml: false, mr: false, mt: false, tl: false, tr: false,
-                        deleteControl: false
+                        bl: false, br: false, mb: false, mt: false, tl: false, tr: false,
+                        mtr: false, deleteControl: false,
+                        ml: true, mr: true
                     });
-                    
-                    console.log('🔧 [BASELINE DEBUG] Baseline après, hasControls:', baseline.hasControls);
-                    console.log('🔧 [BASELINE DEBUG] Controls après:', Object.keys(baseline.controls || {}));
-                } else {
-                    console.log('❌ [BASELINE DEBUG] Baseline non trouvée ou pas sur canvas');
                 }
                 
                 if (zeroPointGroup && zeroPointGroup.canvas) {
-                    console.log('🔧 [ZERO DEBUG] ZeroPoint trouvé, hasControls avant:', zeroPointGroup.hasControls);
-                    console.log('🔧 [ZERO DEBUG] Controls avant:', Object.keys(zeroPointGroup.controls || {}));
-                    
                     zeroPointGroup.hasControls = false;
                     zeroPointGroup.controls = {};
                     zeroPointGroup.setControlsVisibility({
                         bl: false, br: false, mb: false, ml: false, mr: false, mt: false, tl: false, tr: false,
                         deleteControl: false
                     });
-                    
-                    console.log('🔧 [ZERO DEBUG] ZeroPoint après, hasControls:', zeroPointGroup.hasControls);
-                    console.log('🔧 [ZERO DEBUG] Controls après:', Object.keys(zeroPointGroup.controls || {}));
-                } else {
-                    console.log('❌ [ZERO DEBUG] ZeroPoint non trouvé ou pas sur canvas');
+                }
+
+                if (baselineLabel && baselineLabel.canvas) {
+                    baselineLabel.hasControls = false;
+                    baselineLabel.controls = {};
+                    baselineLabel.setControlsVisibility({
+                        bl: false, br: false, mb: false, ml: false, mr: false, mt: false, tl: false, tr: false,
+                        deleteControl: false
+                    });
                 }
                 
-                console.log('🔧 [DEBUG] Forçage des contrôles terminé, rendu du canvas...');
                 canvas.renderAll();
             };
             

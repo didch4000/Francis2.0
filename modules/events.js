@@ -108,8 +108,11 @@
 
             document.getElementById('btn-export-png').addEventListener('click', () => {
                 this.exportManager.confirmAerialLayerBeforeExport('PNG', ({ excludeAerial }) => {
-                    this.uiManager.showScalePositionModal((position) => {
-                        this.exportManager.exportToPNG(position, { excludeAerial });
+                    this.uiManager.showScalePositionModal((position, extraOptions = {}) => {
+                        this.exportManager.exportToPNG(position, {
+                            excludeAerial,
+                            compassRose: extraOptions.compassRose || null
+                        });
                     });
                 });
             });
@@ -668,8 +671,10 @@
             const skidSpacingDisplay = document.getElementById('skid-spacing-display');
             const skidStyleButtons = document.getElementById('skid-style-buttons');
 
-            // Options contextuelles pour un véhicule sélectionné (couleur, pointillés, lettre)
+            // Options contextuelles pour un véhicule sélectionné (couleur, style, pointillés, lettre)
             const colorPickerVehicle = document.getElementById('color-picker-vehicle');
+            const vehicleStyleSelector = document.getElementById('vehicle-style-selector');
+            const vehicleModelSelector = document.getElementById('vehicle-options-model-selector');
             const vehicleDashedCheckbox = document.getElementById('vehicle-dashed-checkbox');
             const vehicleLetterInput = document.getElementById('vehicle-options-letter-input');
 
@@ -679,6 +684,18 @@
                 });
                 colorPickerVehicle.addEventListener('change', () => {
                     this.toolsManager?.updateSelectedVehicle({ color: colorPickerVehicle.value }, { saveHistory: true });
+                });
+            }
+            if (vehicleStyleSelector) {
+                vehicleStyleSelector.addEventListener('change', () => {
+                    this.toolsManager?.updateSelectedVehicle({ style: vehicleStyleSelector.value }, { saveHistory: true });
+                });
+            }
+            if (vehicleModelSelector) {
+                vehicleModelSelector.addEventListener('change', () => {
+                    if (vehicleModelSelector.value) {
+                        this.toolsManager?.updateSelectedVehicle({ model: vehicleModelSelector.value }, { saveHistory: true });
+                    }
                 });
             }
             const vehicleToolbarSwatches = document.getElementById('vehicle-toolbar-swatches');
@@ -1494,8 +1511,35 @@
 
     let hasMoved = false;
     
-    // Gestion spéciale pour le point zéro - seulement déplacement horizontal avec limites
-    if (activeObject.isZeroPoint) {
+    // Gestion spéciale pour la mention "LB" de la ligne de base
+    if (activeObject.isBaselineLabel) {
+        const baseline = canvas.getObjects().find(o => o.isBaseline);
+        if (baseline && !e.ctrlKey) {
+            const baselineWidth = baseline.getScaledWidth ? baseline.getScaledWidth() : baseline.width;
+            const baselineStart = baseline.left;
+            const baselineEnd = baseline.left + baselineWidth;
+            const nudge = e.shiftKey ? 10 : 1;
+            const LB_OFFSET = 14;
+
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                let newLeft = activeObject.left + (e.key === 'ArrowLeft' ? -nudge : nudge);
+                newLeft = Math.max(baselineStart, Math.min(baselineEnd, newLeft));
+                activeObject.set({ left: newLeft });
+                activeObject.baselineRelativePosition = baselineWidth > 0
+                    ? Math.max(0, Math.min(1, (newLeft - baselineStart) / baselineWidth))
+                    : 0.5;
+                hasMoved = true;
+            } else if (e.key === 'ArrowDown') {
+                activeObject.baselineLabelSide = 'below';
+                activeObject.set({ top: baseline.top + LB_OFFSET });
+                hasMoved = true;
+            } else if (e.key === 'ArrowUp') {
+                activeObject.baselineLabelSide = 'above';
+                activeObject.set({ top: baseline.top - LB_OFFSET });
+                hasMoved = true;
+            }
+        }
+    } else if (activeObject.isZeroPoint) {
         const baseline = canvas.getObjects().find(o => o.isBaseline);
         if (baseline) {
             if (e.ctrlKey) {
@@ -1565,23 +1609,38 @@
     }
     
     if(hasMoved) {
-        // Si la ligne de base est déplacée, déplacer aussi le point zéro
+        // Si la ligne de base est déplacée, déplacer aussi le point zéro et la mention LB
         if (activeObject.isBaseline) {
+            const baselineWidth = activeObject.getScaledWidth ? activeObject.getScaledWidth() : activeObject.width;
             const zeroPoint = canvas.getObjects().find(o => o.isZeroPoint);
             if (zeroPoint) {
                 // Calculer la position relative du point zéro s'il n'existe pas
                 if (zeroPoint.baselineRelativePosition === undefined) {
-                    const currentPosition = (zeroPoint.left - activeObject.left) / activeObject.width;
+                    const currentPosition = (zeroPoint.left - activeObject.left) / baselineWidth;
                     zeroPoint.baselineRelativePosition = Math.max(0, Math.min(1, currentPosition));
                 }
 
                 // Repositionner le point zéro selon sa position relative
-                const newZeroLeft = activeObject.left + (zeroPoint.baselineRelativePosition * activeObject.width);
+                const newZeroLeft = activeObject.left + (zeroPoint.baselineRelativePosition * baselineWidth);
                 zeroPoint.set({
                     left: newZeroLeft,
                     top: activeObject.top
                 });
                 zeroPoint.setCoords();
+            }
+
+            const baselineLabel = canvas.getObjects().find(o => o.isBaselineLabel);
+            if (baselineLabel) {
+                if (baselineLabel.baselineRelativePosition === undefined) {
+                    const currentPosition = (baselineLabel.left - activeObject.left) / baselineWidth;
+                    baselineLabel.baselineRelativePosition = Math.max(0, Math.min(1, currentPosition));
+                }
+                const offset = baselineLabel.baselineLabelSide === 'below' ? 14 : -14;
+                baselineLabel.set({
+                    left: activeObject.left + (baselineLabel.baselineRelativePosition * baselineWidth),
+                    top: activeObject.top + offset
+                });
+                baselineLabel.setCoords();
             }
         }
 
@@ -3484,8 +3543,9 @@ handleLoadingStateChange(isLoading) {
             const img = new Image();
             img.onload = () => {
                 if (layerType === 'base') {
-                    // Réinitialiser le flag drone pour les images standard
+                    // Réinitialiser le flag drone et le géoréférencement WalonMap pour les images standard
                     this.state.isDroneImport = false;
+                    this.state.geoReference = null;
 
                     this.layerManager.createLayer("Image de fond", img);
                     this.state.setWorkflowState('image_loaded');
@@ -3897,6 +3957,32 @@ handleLoadingStateChange(isLoading) {
             const pdfTitleInput = document.getElementById('pdf-title-input');
             const scalePosRow = document.getElementById('pdf-scale-position-row');
             const scalePosSelect = document.getElementById('pdf-scale-position-select');
+            const compassRow = document.getElementById('pdf-compass-row');
+            const compassLabel = document.getElementById('pdf-compass-label');
+            const compassCheckbox = document.getElementById('pdf-compass-checkbox');
+            const compassPosSelect = document.getElementById('pdf-compass-position-select');
+            const hasWalonMapGeoRef = Boolean(this.state && this.state.geoReference && this.state.geoReference.bbox);
+            if (compassRow && compassCheckbox) {
+                compassCheckbox.disabled = !hasWalonMapGeoRef;
+                if (!hasWalonMapGeoRef) {
+                    compassCheckbox.checked = false;
+                }
+                compassRow.style.opacity = hasWalonMapGeoRef ? '1' : '0.5';
+                if (compassLabel) {
+                    compassLabel.title = hasWalonMapGeoRef
+                        ? 'Ajoute une rose des vents orientée selon le Nord du plan importé depuis WalonMap'
+                        : 'Option non disponible : le fond de plan doit être importé depuis le module WalonMap';
+                }
+                if (compassPosSelect) {
+                    compassPosSelect.disabled = !hasWalonMapGeoRef;
+                    compassPosSelect.style.display = (hasWalonMapGeoRef && compassCheckbox.checked) ? 'inline-block' : 'none';
+                }
+                compassCheckbox.onchange = () => {
+                    if (compassPosSelect) {
+                        compassPosSelect.style.display = (hasWalonMapGeoRef && compassCheckbox.checked) ? 'inline-block' : 'none';
+                    }
+                };
+            }
             if (pdfTitleInput) {
                 pdfTitleInput.value = (title !== null && title !== undefined)
                     ? title
@@ -4177,6 +4263,9 @@ handleLoadingStateChange(isLoading) {
                     exactScale: exactCheckbox ? (exactCheckbox.checked && isCalibrated) : isCalibrated,
                     useOverlap: overlapCheckbox ? overlapCheckbox.checked : false,
                     excludeAerial: Boolean(this.exportManager.pendingExcludeAerial),
+                    compassRose: (hasWalonMapGeoRef && compassCheckbox && compassCheckbox.checked)
+                        ? { position: compassPosSelect ? compassPosSelect.value : 'top-right' }
+                        : null,
                     collisionZoom: wantZoom
                         ? {
                             rect: this.exportManager.pendingCollisionZoomRect,

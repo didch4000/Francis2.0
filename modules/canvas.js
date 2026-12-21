@@ -57,13 +57,13 @@
                             
                             // Supprimer tous les objets liés
                             const objectsToRemove = canvas.getObjects().filter(o => 
-                                o.isBaseline || o.isZeroPoint || o.isProjectionElement || o.isLandmark || o.isVehicle
+                                o.isBaseline || o.isBaselineLabel || o.isZeroPoint || o.isProjectionElement || o.isLandmark || o.isVehicle
                             );
                             canvas.remove(...objectsToRemove);
                         } else {
-                            // Supprimer baseline, zeroPoint et éléments de projection
+                            // Supprimer baseline, zeroPoint, mention LB et éléments de projection
                             const objectsToRemove = canvas.getObjects().filter(o => 
-                                o.isBaseline || o.isZeroPoint || o.isProjectionElement
+                                o.isBaseline || o.isBaselineLabel || o.isZeroPoint || o.isProjectionElement
                             );
                             canvas.remove(...objectsToRemove);
                         }
@@ -87,9 +87,9 @@
                     }
                 }
                 
-                // Empêcher la suppression d'objets individuels baseline/zeroPoint
-                if (target.isBaseline || target.isZeroPoint) {
-                    console.log('🚫 [DELETE DEBUG] Suppression via croix empêchée pour objet individuel:', target.isBaseline ? 'ligne de base' : 'point zéro');
+                // Empêcher la suppression d'objets individuels baseline/zeroPoint/baselineLabel
+                if (target.isBaseline || target.isZeroPoint || target.isBaselineLabel) {
+                    console.log('🚫 [DELETE DEBUG] Suppression via croix empêchée pour objet individuel:', target.isBaseline ? 'ligne de base' : (target.isBaselineLabel ? 'mention LB' : 'point zéro'));
                     eventData.preventDefault && eventData.preventDefault();
                     eventData.stopPropagation && eventData.stopPropagation();
                     return false;
@@ -157,7 +157,7 @@
                 mouseUpHandler: deleteSelectedObjects,
                 render: (ctx, left, top, styleOverride, fabricObject) => {
                     // Ne pas afficher pour la ligne de base et le point zéro
-                    if (fabricObject && (fabricObject.isBaseline || fabricObject.isZeroPoint)) {
+                    if (fabricObject && (fabricObject.isBaseline || fabricObject.isZeroPoint || fabricObject.isBaselineLabel)) {
                         return;
                     }
                     this.renderDeleteIcon(ctx, left, top, styleOverride, fabricObject);
@@ -181,7 +181,7 @@
             console.log('🎨 [RENDER DEBUG] renderDeleteIcon appelé pour:', fabricObject ? fabricObject.type : 'inconnu', 'isBaseline:', fabricObject?.isBaseline, 'isZeroPoint:', fabricObject?.isZeroPoint);
             
             // Vérifier les objets individuels - ne pas afficher pour objets seuls
-            if (fabricObject && (fabricObject.isBaseline || fabricObject.isZeroPoint)) {
+            if (fabricObject && (fabricObject.isBaseline || fabricObject.isZeroPoint || fabricObject.isBaselineLabel)) {
                 console.log('🚫 [RENDER DEBUG] Rendu de la croix bloqué pour objet individuel:', fabricObject.isBaseline ? 'baseline' : 'zeroPoint');
                 return; // Ne rien dessiner
             }
@@ -391,6 +391,37 @@
             canvas.on('object:scaling', (e) => {
                 if (this.state.isLoadingState) return;
                 const obj = e.target;
+
+                // Allongement horizontal de la ligne de base : maintenir les éléments liés dans ses bornes
+                if (obj && obj.isBaseline) {
+                    obj.scaleY = 1;
+                    const scaledWidth = Math.max(20, obj.width * obj.scaleX);
+                    if (obj.width * obj.scaleX < 20) {
+                        obj.scaleX = 20 / Math.max(1, obj.width);
+                    }
+                    const minX = obj.left;
+                    const maxX = obj.left + scaledWidth;
+
+                    const zeroPoint = canvas.getObjects().find(o => o.isZeroPoint);
+                    if (zeroPoint) {
+                        const clampedZeroX = Math.max(minX, Math.min(maxX, zeroPoint.left));
+                        if (clampedZeroX !== zeroPoint.left) {
+                            zeroPoint.set({ left: clampedZeroX });
+                            zeroPoint.setCoords();
+                        }
+                        zeroPoint.baselineRelativePosition = Math.max(0, Math.min(1, (clampedZeroX - minX) / scaledWidth));
+                    }
+
+                    const baselineLabel = canvas.getObjects().find(o => o.isBaselineLabel);
+                    if (baselineLabel) {
+                        const clampedLabelX = Math.max(minX, Math.min(maxX, baselineLabel.left));
+                        if (clampedLabelX !== baselineLabel.left) {
+                            baselineLabel.set({ left: clampedLabelX });
+                            baselineLabel.setCoords();
+                        }
+                        baselineLabel.baselineRelativePosition = Math.max(0, Math.min(1, (clampedLabelX - minX) / scaledWidth));
+                    }
+                }
 
                 // Marquer le début de modification pour les véhicules
                 if (obj.isVehicle && !this.state.isModifyingVehicle) {
@@ -1791,21 +1822,24 @@ setupSelectionEvents(canvas) {
         if (e.selected) {
             e.selected.forEach(obj => {
                 applyMeasurementSelectionStyle(obj);
-                // Forcer la suppression des contrôles pour la ligne de base et le point zéro individuels
-                if (obj.isBaseline || obj.isZeroPoint) {
-                    console.log('🎯 [SELECTION DEBUG] Objet spécial sélectionné:', obj.isBaseline ? 'baseline' : 'zeroPoint');
-                    console.log('🎯 [SELECTION DEBUG] hasControls avant:', obj.hasControls);
-                    console.log('🎯 [SELECTION DEBUG] Controls avant:', Object.keys(obj.controls || {}));
-                    
+                // Configurer les contrôles pour la ligne de base (poignées ml/mr) et masquer ceux du point zéro / mention LB
+                if (obj.isBaseline) {
+                    obj.hasControls = true;
+                    obj.lockScalingX = false;
+                    obj.lockScalingY = true;
+                    obj.lockRotation = true;
+                    obj.setControlsVisibility({
+                        bl: false, br: false, mb: false, mt: false, tl: false, tr: false,
+                        mtr: false, deleteControl: false,
+                        ml: true, mr: true
+                    });
+                } else if (obj.isZeroPoint || obj.isBaselineLabel) {
                     obj.hasControls = false;
                     obj.controls = {};
                     obj.setControlsVisibility({
                         bl: false, br: false, mb: false, ml: false, mr: false, mt: false, tl: false, tr: false,
                         deleteControl: false
                     });
-                    
-                    console.log('🎯 [SELECTION DEBUG] hasControls après:', obj.hasControls);
-                    console.log('🎯 [SELECTION DEBUG] Controls après:', Object.keys(obj.controls || {}));
                 }
             });
         }
@@ -1866,21 +1900,24 @@ setupSelectionEvents(canvas) {
         if (e.selected) {
             e.selected.forEach(obj => {
                 applyMeasurementSelectionStyle(obj);
-                // Forcer la suppression des contrôles pour la ligne de base et le point zéro individuels
-                if (obj.isBaseline || obj.isZeroPoint) {
-                    console.log('🎯 [SELECTION DEBUG] Objet spécial sélectionné:', obj.isBaseline ? 'baseline' : 'zeroPoint');
-                    console.log('🎯 [SELECTION DEBUG] hasControls avant:', obj.hasControls);
-                    console.log('🎯 [SELECTION DEBUG] Controls avant:', Object.keys(obj.controls || {}));
-                    
+                // Configurer les contrôles pour la ligne de base (poignées ml/mr) et masquer ceux du point zéro / mention LB
+                if (obj.isBaseline) {
+                    obj.hasControls = true;
+                    obj.lockScalingX = false;
+                    obj.lockScalingY = true;
+                    obj.lockRotation = true;
+                    obj.setControlsVisibility({
+                        bl: false, br: false, mb: false, mt: false, tl: false, tr: false,
+                        mtr: false, deleteControl: false,
+                        ml: true, mr: true
+                    });
+                } else if (obj.isZeroPoint || obj.isBaselineLabel) {
                     obj.hasControls = false;
                     obj.controls = {};
                     obj.setControlsVisibility({
                         bl: false, br: false, mb: false, ml: false, mr: false, mt: false, tl: false, tr: false,
                         deleteControl: false
                     });
-                    
-                    console.log('🎯 [SELECTION DEBUG] hasControls après:', obj.hasControls);
-                    console.log('🎯 [SELECTION DEBUG] Controls après:', Object.keys(obj.controls || {}));
                 }
             });
         }
@@ -1934,31 +1971,56 @@ setupSelectionEvents(canvas) {
                     obj.baselineRelativePosition = Math.max(0, Math.min(1, currentPosition));
                 }
             }
+            if (obj.isBaselineLabel) {
+                const baseline = canvas.getObjects().find(o => o.isBaseline);
+                if (baseline) {
+                    const offset = obj.baselineLabelSide === 'below' ? 14 : -14;
+                    obj.set('top', baseline.top + offset);
+
+                    const baselineLeft = baseline.left;
+                    const baselineWidth = baseline.getScaledWidth ? baseline.getScaledWidth() : baseline.width;
+                    const baselineRight = baselineLeft + baselineWidth;
+                    const newLeft = Math.max(baselineLeft, Math.min(baselineRight, obj.left));
+                    if (newLeft !== obj.left) {
+                        obj.set('left', newLeft);
+                    }
+                    obj.baselineRelativePosition = baselineWidth > 0
+                        ? Math.max(0, Math.min(1, (newLeft - baselineLeft) / baselineWidth))
+                        : 0.5;
+                }
+            }
             if (obj.isBaseline) {
+                const baselineLeft = obj.left;
+                const baselineWidth = obj.getScaledWidth ? obj.getScaledWidth() : obj.width;
                 const zeroPoint = canvas.getObjects().find(o => o.isZeroPoint);
                 if (zeroPoint && !zeroPoint.isBeingMovedByUser) {
                     // Maintenir le point zéro sur la ligne de base pendant le déplacement
-                    // Calculer la position relative du point zéro sur la ligne de base
-                    const baselineLeft = obj.left;
-                    const baselineRight = obj.left + obj.width;
-                    
-                    // Si le point zéro n'a pas de position relative stockée, la calculer
                     if (zeroPoint.baselineRelativePosition === undefined) {
-                        const currentPosition = (zeroPoint.left - baselineLeft) / obj.width;
+                        const currentPosition = (zeroPoint.left - baselineLeft) / baselineWidth;
                         zeroPoint.baselineRelativePosition = Math.max(0, Math.min(1, currentPosition));
                     }
-                    
-                    // Repositionner le point zéro selon sa position relative
-                    const newZeroLeft = baselineLeft + (zeroPoint.baselineRelativePosition * obj.width);
+                    const newZeroLeft = baselineLeft + (zeroPoint.baselineRelativePosition * baselineWidth);
                     zeroPoint.set({
                         left: newZeroLeft,
                         top: obj.top
                     });
                 }
+                const baselineLabel = canvas.getObjects().find(o => o.isBaselineLabel);
+                if (baselineLabel) {
+                    if (baselineLabel.baselineRelativePosition === undefined) {
+                        const currentPosition = (baselineLabel.left - baselineLeft) / baselineWidth;
+                        baselineLabel.baselineRelativePosition = Math.max(0, Math.min(1, currentPosition));
+                    }
+                    const offset = baselineLabel.baselineLabelSide === 'below' ? 14 : -14;
+                    baselineLabel.set({
+                        left: baselineLeft + (baselineLabel.baselineRelativePosition * baselineWidth),
+                        top: obj.top + offset
+                    });
+                }
             }
 
             // Empêcher de déplacer un objet (véhicule, panneau, texte, flèche, etc.) hors des limites du plan
-            if (!obj.isControlPoint && !obj.isProjectionElement && !obj.isZeroPoint && canvas && canvas.width > 0 && canvas.height > 0) {
+            if (!obj.isControlPoint && !obj.isProjectionElement && !obj.isZeroPoint && !obj.isBaselineLabel && canvas && canvas.width > 0 && canvas.height > 0) {
                 obj.setCoords();
                 const br = obj.getBoundingRect(true, true);
                 let dx = 0;
@@ -1996,14 +2058,48 @@ setupSelectionEvents(canvas) {
             obj.isBeingMovedByUser = false;
         }
 
-        // 🚗 NOUVEAU : Si la ligne de base est déplacée, réinitialiser les mesures de tous les véhicules
+        // 🚗 NOUVEAU : Si la ligne de base est redimensionnée ou déplacée
         let eventDetail = null;
         if (obj.isBaseline) {
-            const allVehicles = canvas.getObjects().filter(o => o.isVehicle);
-            if (allVehicles.length > 0) {
-                const vehicleIds = allVehicles.map(v => v.id);
-                eventDetail = { movedVehicleIds: vehicleIds };
-                console.log(`🚗 [BASELINE] Ligne de base déplacée à la souris - ${vehicleIds.length} véhicule(s) à réinitialiser:`, vehicleIds);
+            if (obj.scaleX !== 1) {
+                const newWidth = Math.max(20, obj.width * obj.scaleX);
+                const newLeft = obj.left;
+                const newTop = obj.top;
+                obj.set({
+                    x1: 0,
+                    y1: 0,
+                    x2: newWidth,
+                    y2: 0,
+                    width: newWidth,
+                    left: newLeft,
+                    top: newTop,
+                    scaleX: 1,
+                    scaleY: 1
+                });
+                obj.setCoords();
+
+                const zeroPoint = canvas.getObjects().find(o => o.isZeroPoint);
+                if (zeroPoint) {
+                    const clampedZeroX = Math.max(newLeft, Math.min(newLeft + newWidth, zeroPoint.left));
+                    zeroPoint.set({ left: clampedZeroX });
+                    zeroPoint.baselineRelativePosition = Math.max(0, Math.min(1, (clampedZeroX - newLeft) / newWidth));
+                    zeroPoint.setCoords();
+                }
+
+                const baselineLabel = canvas.getObjects().find(o => o.isBaselineLabel);
+                if (baselineLabel) {
+                    const clampedLabelX = Math.max(newLeft, Math.min(newLeft + newWidth, baselineLabel.left));
+                    baselineLabel.set({ left: clampedLabelX });
+                    baselineLabel.baselineRelativePosition = Math.max(0, Math.min(1, (clampedLabelX - newLeft) / newWidth));
+                    baselineLabel.setCoords();
+                }
+            } else {
+                const allVehicles = canvas.getObjects().filter(o => o.isVehicle);
+                if (allVehicles.length > 0) {
+                    const vehicleIds = allVehicles.map(v => v.id);
+                    eventDetail = { movedVehicleIds: vehicleIds };
+                    console.log(`🚗 [BASELINE] Ligne de base déplacée à la souris - ${vehicleIds.length} véhicule(s) à réinitialiser:`, vehicleIds);
+                }
             }
         }
 
@@ -2071,7 +2167,7 @@ setupSelectionEvents(canvas) {
             if (confirmed) {
                 // Inclure tous les objets liés pour la suppression
                 objectsToRemove = canvas.getObjects().filter(o => 
-                    o.isZeroPoint || o.isProjectionElement || o.isLandmark || o.isVehicle
+                    o.isBaselineLabel || o.isZeroPoint || o.isProjectionElement || o.isLandmark || o.isVehicle
                 );
                 document.dispatchEvent(new CustomEvent('update-ui-tools-state'));
                 
@@ -2090,9 +2186,9 @@ setupSelectionEvents(canvas) {
                 return; // Arrêter le traitement
             }
         } else {
-            // Si aucun objet lié, supprimer quand même le point zéro et les éléments de projection
+            // Si aucun objet lié, supprimer quand même le point zéro, la mention LB et les éléments de projection
             objectsToRemove = canvas.getObjects().filter(o => 
-                o.isZeroPoint || o.isProjectionElement
+                o.isBaselineLabel || o.isZeroPoint || o.isProjectionElement
             );
             
             // Déclencher la mise à jour de l'interface même s'il n'y a pas d'objets liés
@@ -2106,7 +2202,7 @@ setupSelectionEvents(canvas) {
             }
         }
     }
-    else if (removedObj.isVehicle && removedObj.id) {
+    else if (removedObj.isVehicle && removedObj.id && !removedObj._replacingVehicleStyle) {
         objectsToRemove = canvas.getObjects().filter(
             obj => obj.isProjectionElement && obj.projectionVehicleId === removedObj.id
         );
