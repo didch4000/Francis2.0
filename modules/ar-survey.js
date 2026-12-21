@@ -8,6 +8,37 @@
     const WARN_DRIFT_RADIUS_M = 20;  // Avertissement d'éloignement des repères actifs
     const MAX_DRIFT_RADIUS_M = 28;   // Seuil au-delà duquel 2 nouveaux repères d'ancrage sont obligatoires
 
+    // Palette automobile réaliste pour la recoloration 3D en Reconstitution AR
+    const AR_VEHICLE_COLOR_PRESETS = [
+        { hex: '',        label: 'Origine' },
+        { hex: '#f1f5f9', label: 'Blanc' },
+        { hex: '#cbd5e1', label: 'Gris argent' },
+        { hex: '#525866', label: 'Gris anthracite' },
+        { hex: '#1e2229', label: 'Noir' },
+        { hex: '#2563eb', label: 'Bleu' },
+        { hex: '#dc2626', label: 'Rouge' },
+        { hex: '#15803d', label: 'Vert' },
+        { hex: '#eab308', label: 'Jaune' },
+        { hex: '#ea580c', label: 'Orange' },
+        { hex: '#881337', label: 'Bordeaux' },
+        { hex: '#c8b496', label: 'Beige' }
+    ];
+
+    // Profil de peinture d'origine par modèle 3D intégré (pour recolorer uniquement la carrosserie en WebGL)
+    // mode 1 = peinture colorée (filtrée par chroma absolu + direction de teinte RGB centrée, immunisée contre les vitres)
+    // mode 2 = utilitaire blanc, mode 3 = berline gris métallisé, mode 4 = photo perso
+    const AR_MODEL_PAINT_PROFILE = {
+        citadine:         { mode: 1, origLum: 0.34, origDir: [-0.602,  0.154,  0.783], chromaLo: 0.11, chromaHi: 0.22 },
+        berline_compacte: { mode: 1, origLum: 0.41, origDir: [-0.568,  0.132,  0.812], chromaLo: 0.07, chromaHi: 0.15 },
+        berline_routiere: { mode: 3, origLum: 0.42, origDir: [ 0.000,  0.000,  0.000], chromaLo: 0.07, chromaHi: 0.14 },
+        break_touring:    { mode: 1, origLum: 0.35, origDir: [-0.877,  0.468, -0.108], chromaLo: 0.07, chromaHi: 0.15 },
+        suv_crossover:    { mode: 1, origLum: 0.43, origDir: [ 0.717, -0.238, -0.655], chromaLo: 0.09, chromaHi: 0.18 },
+        monospace:        { mode: 1, origLum: 0.45, origDir: [-0.780,  0.290,  0.555], chromaLo: 0.11, chromaHi: 0.22 },
+        ludospace:        { mode: 1, origLum: 0.43, origDir: [-0.764,  0.276,  0.584], chromaLo: 0.11, chromaHi: 0.22 },
+        fourgonnette:     { mode: 2, origLum: 0.80, origDir: [ 0.000,  0.000,  0.000], chromaLo: 0.07, chromaHi: 0.14 },
+        fourgon_moyen:    { mode: 2, origLum: 0.80, origDir: [ 0.000,  0.000,  0.000], chromaLo: 0.07, chromaHi: 0.14 }
+    };
+
     // Catalogue des marquages routiers standards en Wallonie (Code de la route belge / SPW)
     const WALLONIA_MARKINGS = {
         solid_line:   { label: 'Ligne continue',        widthM: 0.15, minW: 0.10, maxW: 0.50, stepW: 0.05, defaultChained: true,  yellow: false },
@@ -772,8 +803,75 @@
             derivedPxPerM,
             hasCalibrated,
             dTheta,
+            arMid,
+            planMid,
             mapPoint,
             mapHeadingDeg
+        };
+    }
+
+    /**
+     * Calcule la transformation rigide 1:1 (rotation + translation, échelle strictement réelle = 1 m)
+     * entre les 2 repères d'ancrage d'un relevé JSON (s1, s2 en mètres XZ) et les 2 points
+     * visés sur le terrain en WebXR (l1, l2 en mètres XYZ), avec micro-ajustement fin optionnel.
+     */
+    function computeSurveyToLiveARTransform(s1, s2, l1, l2, fine = null) {
+        if (!s1 || !s2 || !l1 || !l2) return null;
+        const sDx = s2.x - s1.x;
+        const sDz = s2.z - s1.z;
+        const surveyDistM = Math.hypot(sDx, sDz);
+        if (surveyDistM < 0.1) return null;
+
+        const lDx = l2.x - l1.x;
+        const lDz = l2.z - l1.z;
+        const liveDistM = Math.hypot(lDx, lDz);
+        if (liveDistM < 0.1) return null;
+
+        const thetaS = Math.atan2(sDz, sDx);
+        const thetaL = Math.atan2(lDz, lDx);
+        const fineRotRad = fine ? ((Number(fine.rotDeg) || 0) * Math.PI) / 180 : 0;
+        const fineOffX = fine ? (Number(fine.offsetX) || 0) : 0;
+        const fineOffZ = fine ? (Number(fine.offsetZ) || 0) : 0;
+        const fineElevY = fine ? (Number(fine.elevY) || 0) : 0;
+
+        const dTheta = (thetaL - thetaS) + fineRotRad;
+        const cosT = Math.cos(dTheta);
+        const sinT = Math.sin(dTheta);
+
+        const sMidX = (s1.x + s2.x) / 2;
+        const sMidZ = (s1.z + s2.z) / 2;
+        const lMidX = (l1.x + l2.x) / 2 + fineOffX;
+        const lMidZ = (l1.z + l2.z) / 2 + fineOffZ;
+
+        const lLenSq = Math.max(1e-4, lDx * lDx + lDz * lDz);
+        const l1y = Number(l1.y) || 0;
+        const l2y = Number(l2.y) || 0;
+
+        const mapPoint = (pt) => {
+            const dx = (Number(pt.x) || 0) - sMidX;
+            const dz = (Number(pt.z) || 0) - sMidZ;
+            const wx = lMidX + dx * cosT - dz * sinT;
+            const wz = lMidZ + dx * sinT + dz * cosT;
+            // Suivi doux de la pente réelle de la chaussée entre R1 et R2
+            const rawT = ((wx - l1.x) * lDx + (wz - l1.z) * lDz) / lLenSq;
+            const clampedT = Math.max(-0.5, Math.min(1.5, rawT));
+            const wy = l1y + (l2y - l1y) * clampedT + fineElevY;
+            return { x: wx, y: wy, z: wz };
+        };
+
+        const mapHeadingRad = (headingRad) => (Number(headingRad) || 0) + dTheta;
+
+        const diffM = Math.abs(liveDistM - surveyDistM);
+        const diffPct = surveyDistM > 0 ? (diffM / surveyDistM) * 100 : 0;
+
+        return {
+            surveyDistM,
+            liveDistM,
+            diffM,
+            diffPct,
+            dTheta,
+            mapPoint,
+            mapHeadingRad
         };
     }
 
@@ -900,6 +998,132 @@
                 0, 0, 1, 0,
                 0, 0, 0, 1
             ]);
+
+            // Shader texturé pour le cube photo 3D (1 face visible à la fois, détourage alpha propre)
+            const vsTexSource = `
+                attribute vec3 aPos;
+                attribute vec2 aUv;
+                uniform mat4 uProj;
+                uniform mat4 uView;
+                varying vec2 vUv;
+                void main() {
+                    vUv = aUv;
+                    gl_Position = uProj * uView * vec4(aPos, 1.0);
+                }
+            `;
+            const fsTexSource = `
+                precision mediump float;
+                varying vec2 vUv;
+                uniform sampler2D uTex;
+                uniform float uOpacity;
+                uniform float uTintMode;
+                uniform vec3 uTintColor;
+                uniform float uOrigLum;
+                uniform vec3 uOrigDir;
+                uniform vec2 uChromaRange;
+                void main() {
+                    vec4 tex = texture2D(uTex, vUv);
+                    if (tex.a < 0.08) discard;
+                    vec3 rgb = tex.rgb;
+                    if (uTintMode > 0.5) {
+                        float lum = dot(rgb, vec3(0.299, 0.587, 0.114));
+                        float cMax = max(max(rgb.r, rgb.g), rgb.b);
+                        float cMin = min(min(rgb.r, rgb.g), rgb.b);
+                        float chroma = cMax - cMin;
+
+                        // Protéger les feux arrière rouge vif
+                        float redExcess = rgb.r - max(rgb.g, rgb.b);
+                        float tailLight = smoothstep(0.22, 0.36, redExcess) * smoothstep(0.24, 0.42, rgb.r);
+
+                        float paintMask = 0.0;
+                        if (uTintMode < 1.5) {
+                            // Voitures colorées : chroma absolu + proximité de teinte avec la peinture d'origine
+                            // (immunisé contre les vitres sombres et les blocs de compression WebP)
+                            vec3 dev = rgb - vec3(lum);
+                            float devLen = sqrt(dot(dev, dev) + 0.000001);
+                            float hueAlign = dot(dev / devLen, uOrigDir);
+                            paintMask = smoothstep(uChromaRange.x, uChromaRange.y, chroma)
+                                      * smoothstep(0.45, 0.80, hueAlign)
+                                      * smoothstep(0.08, 0.18, lum)
+                                      * (1.0 - tailLight);
+                        } else if (uTintMode < 2.5) {
+                            // Utilitaires blancs : carrosserie très claire et neutre (hors pare-chocs, pneus, vitres, feux)
+                            paintMask = smoothstep(0.56, 0.70, lum)
+                                      * (1.0 - smoothstep(0.07, 0.14, chroma))
+                                      * (1.0 - tailLight);
+                        } else if (uTintMode < 3.5) {
+                            // Berline gris métallisé : carrosserie grise moyenne-claire (hors vitres sombres et pneus)
+                            paintMask = smoothstep(0.32, 0.44, lum)
+                                      * (1.0 - smoothstep(0.07, 0.14, chroma))
+                                      * (1.0 - tailLight) * 0.88;
+                        } else {
+                            // Modèle personnalisé PC : teinte douce
+                            paintMask = smoothstep(0.18, 0.34, lum) * (1.0 - tailLight) * 0.65;
+                        }
+
+                        // Éclairage réaliste sans surexposition fluo
+                        float tLum = dot(uTintColor, vec3(0.299, 0.587, 0.114));
+                        float refL = max(uOrigLum, 0.22);
+                        float rel = clamp(lum / refL, 0.0, 2.2);
+                        float shade = clamp(0.18 + 0.82 * pow(rel, 0.78), 0.12, 1.28);
+                        vec3 recolored = uTintColor * shade;
+                        float specStrength = 0.28 * (1.0 - 0.55 * tLum);
+                        float spec = smoothstep(refL * 1.35, 0.96, lum) * specStrength;
+                        recolored = clamp(recolored + vec3(spec), 0.0, 1.0);
+                        rgb = mix(rgb, recolored, clamp(paintMask, 0.0, 1.0));
+                    }
+                    gl_FragColor = vec4(rgb, tex.a * uOpacity);
+                }
+            `;
+            const vsTex = this._compile(gl.VERTEX_SHADER, vsTexSource);
+            const fsTex = this._compile(gl.FRAGMENT_SHADER, fsTexSource);
+            const texProg = gl.createProgram();
+            gl.attachShader(texProg, vsTex);
+            gl.attachShader(texProg, fsTex);
+            gl.linkProgram(texProg);
+            this.texProgram = texProg;
+            this.tPosLoc = gl.getAttribLocation(texProg, 'aPos');
+            this.tUvLoc = gl.getAttribLocation(texProg, 'aUv');
+            this.tProjLoc = gl.getUniformLocation(texProg, 'uProj');
+            this.tViewLoc = gl.getUniformLocation(texProg, 'uView');
+            this.tTexLoc = gl.getUniformLocation(texProg, 'uTex');
+            this.tOpacityLoc = gl.getUniformLocation(texProg, 'uOpacity');
+            this.tTintModeLoc = gl.getUniformLocation(texProg, 'uTintMode');
+            this.tTintColorLoc = gl.getUniformLocation(texProg, 'uTintColor');
+            this.tOrigLumLoc = gl.getUniformLocation(texProg, 'uOrigLum');
+            this.tOrigDirLoc = gl.getUniformLocation(texProg, 'uOrigDir');
+            this.tChromaRangeLoc = gl.getUniformLocation(texProg, 'uChromaRange');
+            this.texQuadBuffer = gl.createBuffer();
+            this._texCache = new Map();
+        }
+
+        _getOrUploadTexture(cacheKey, dataUri) {
+            if (!dataUri) return null;
+            let entry = this._texCache.get(cacheKey);
+            if (entry && entry.uri === dataUri) return entry;
+            const gl = this.gl;
+            if (entry && entry.tex) {
+                try { gl.deleteTexture(entry.tex); } catch (_) {}
+            }
+            const tex = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, tex);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
+            entry = { tex, uri: dataUri, ready: false };
+            this._texCache.set(cacheKey, entry);
+
+            const img = new Image();
+            img.onload = () => {
+                if (!this.gl) return;
+                gl.bindTexture(gl.TEXTURE_2D, tex);
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+                entry.ready = true;
+            };
+            img.src = dataUri;
+            return entry;
         }
 
         _compile(type, src) {
@@ -934,7 +1158,323 @@
             ]);
         }
 
-        render(proj, view, reticleMatrix, placedAnchors, placedVehicles, currentVehiclePts, liveHitPose = null, placedLandmarks = [], remoteGridBox = null, placedAreas = [], currentArea = null, placedMarkings = [], currentMarking = null) {
+        _hexToRawRgb(hex) {
+            if (!hex || typeof hex !== 'string') return null;
+            let h = hex.trim().replace(/^#/, '');
+            if (h.length === 3) {
+                h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+            }
+            if (!/^[0-9a-fA-F]{6}$/.test(h)) return null;
+            return [
+                parseInt(h.slice(0, 2), 16) / 255,
+                parseInt(h.slice(2, 4), 16) / 255,
+                parseInt(h.slice(4, 6), 16) / 255
+            ];
+        }
+
+        _hexToRgb(hex) {
+            const fallback = [0.24, 0.34, 0.48];
+            if (!hex || typeof hex !== 'string') return fallback;
+            let h = hex.trim().replace(/^#/, '');
+            if (h.length === 3) {
+                h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+            }
+            if (!/^[0-9a-fA-F]{6}$/.test(h)) return fallback;
+            const r = parseInt(h.slice(0, 2), 16) / 255;
+            const g = parseInt(h.slice(2, 4), 16) / 255;
+            const b = parseInt(h.slice(4, 6), 16) / 255;
+            // Éviter le noir pur (#000000) quasi invisible sur l'asphalte : anthracite bleu-acier lisible
+            if (r < 0.14 && g < 0.14 && b < 0.14) {
+                return [0.24, 0.34, 0.48];
+            }
+            return [r, g, b];
+        }
+
+        /**
+         * Rendu 3D d'un véhicule en Reconstitution AR :
+         * - style 'silhouette' : Cube photo réaliste à 1 seule face visible à la fois (celle faisant face à la caméra),
+         *   à l'échelle 1:1 exacte (longueur × largeur relevées en AR × hauteur standard du modèle ou personnalisée).
+         * - style 'wireframe'  : Gabarit filaire 3D (boîte L × l × H + flèche avant au sol).
+         * - style 'ground'     : Empreinte 2D au sol + flèche avant.
+         */
+        _drawVehicleSilhouette3D(proj, view, v, options = {}) {
+            if (!v || !v.center) return;
+            const gl = this.gl;
+            const style = options.style || 'silhouette'; // 'silhouette' | 'wireframe' | 'ground'
+            const opacity = Math.max(0.15, Math.min(1.0, Number(options.opacity) || 0.90));
+            const isNight = Boolean(this.nightMode);
+
+            const cos = Math.cos(v.headingRad || 0);
+            const sin = Math.sin(v.headingRad || 0);
+            const lengthM = Math.max(0.8, Number(v.lengthM) || 4.35);
+            const widthM = Math.max(0.5, Number(v.widthM) || DEFAULT_CAR_WIDTH_M);
+            const modelsMgr = options.modelsManager || null;
+            const resolved = modelsMgr ? modelsMgr.resolveVehicleModel(v) : null;
+            const heightM = (Number(v.heightM) >= 0.40)
+                ? Number(v.heightM)
+                : (resolved ? resolved.heightM : (lengthM > 5.0 ? 1.98 : 1.45));
+            const modelId = (v.arModelId || (resolved && resolved.modelId) || 'citadine');
+
+            const hl = lengthM / 2;
+            const hw = widthM / 2;
+            const y0 = Number(v.groundY) || 0;
+
+            const toW = (lx, ly, lz) => [
+                v.center.x + lx * cos - lz * sin,
+                y0 + ly,
+                v.center.z + lx * sin + lz * cos
+            ];
+            const pushSeg = (arr, a, b) => arr.push(a[0], a[1], a[2], b[0], b[1], b[2]);
+            const pushQuad = (arr, a, b, c, d) => {
+                arr.push(
+                    a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2],
+                    a[0], a[1], a[2], c[0], c[1], c[2], d[0], d[1], d[2]
+                );
+            };
+
+            const [br, bg, bb] = this._hexToRgb(v.arColor || v.color);
+            const edgeCol = isNight
+                ? [0.35, 0.88, 1.0, 0.88]
+                : [0.22, 0.78, 1.0, style === 'wireframe' ? 0.92 : 0.46];
+
+            // 1. Empreinte au sol + flèche avant
+            const g0 = toW(-hl, 0.014, -hw);
+            const g1 = toW( hl, 0.014, -hw);
+            const g2 = toW( hl, 0.014,  hw);
+            const g3 = toW(-hl, 0.014,  hw);
+            const groundEdges = [];
+            pushSeg(groundEdges, g0, g1);
+            pushSeg(groundEdges, g1, g2);
+            pushSeg(groundEdges, g2, g3);
+            pushSeg(groundEdges, g3, g0);
+            pushSeg(groundEdges, toW(hl * 0.42, 0.018, -hw * 0.65), toW(hl, 0.018, 0));
+            pushSeg(groundEdges, toW(hl * 0.42, 0.018,  hw * 0.65), toW(hl, 0.018, 0));
+
+            if (style === 'ground') {
+                const gFaces = [];
+                pushQuad(gFaces, g0, g1, g2, g3);
+                gl.depthMask(false);
+                this._drawVerts(new Float32Array(gFaces), gl.TRIANGLES, proj, view, this.identity, [br, bg, bb, Math.min(0.60, opacity * 0.55)]);
+                gl.depthMask(true);
+                this._drawVerts(new Float32Array(groundEdges), gl.LINES, proj, view, this.identity, [0.22, 0.85, 1.0, 0.95]);
+                return;
+            }
+
+            // 2. Arêtes du cube englobant L × l × H
+            const t0 = toW(-hl, heightM, -hw);
+            const t1 = toW( hl, heightM, -hw);
+            const t2 = toW( hl, heightM,  hw);
+            const t3 = toW(-hl, heightM,  hw);
+            const boxEdges = groundEdges.slice();
+            pushSeg(boxEdges, t0, t1);
+            pushSeg(boxEdges, t1, t2);
+            pushSeg(boxEdges, t2, t3);
+            pushSeg(boxEdges, t3, t0);
+            pushSeg(boxEdges, g0, t0);
+            pushSeg(boxEdges, g1, t1);
+            pushSeg(boxEdges, g2, t2);
+            pushSeg(boxEdges, g3, t3);
+
+            if (style === 'wireframe') {
+                this._drawVerts(new Float32Array(boxEdges), gl.LINES, proj, view, this.identity, edgeCol);
+                return;
+            }
+
+            // 3. Mode 3D Bloc photo : afficher les 4 côtés du bloc 3D (triés du fond vers l'avant)
+            let texPack = modelsMgr ? modelsMgr.getLoadedTexturesSync(modelId) : null;
+            if (!texPack && modelsMgr) {
+                modelsMgr.ensureModelLoaded(modelId);
+            }
+
+            // Position caméra en repère local du véhicule (+X = avant, +Y = haut, +Z = droite)
+            const vp = options.viewerPos || null;
+            let camLx = 1, camLy = 0.25, camLz = 0.6;
+            if (vp && Number.isFinite(vp.x) && Number.isFinite(vp.z)) {
+                const dx = vp.x - v.center.x;
+                const dy = (Number(vp.y) || (y0 + 1.5)) - (y0 + heightM * 0.5);
+                const dz = vp.z - v.center.z;
+                camLx = dx * cos + dz * sin;
+                camLz = -dx * sin + dz * cos;
+                camLy = dy;
+            }
+            const cLen = Math.hypot(camLx, camLy, camLz) || 1;
+            const nx = camLx / cLen;
+            const ny = camLy / cLen;
+            const nz = camLz / cLen;
+
+            const facesMap = (texPack && texPack.faces) ? texPack.faces : {};
+            const isCustom = Boolean(texPack && texPack.isCustom);
+
+            // Résoudre l'URI et le sens UV de chaque face
+            const resolveFaceUri = (faceName) => {
+                if (isCustom) {
+                    if (faceName === 'left') {
+                        if (facesMap.left) return { uri: facesMap.left, mirror: false };
+                        if (facesMap.right) return { uri: facesMap.right, mirror: true };
+                        return null;
+                    }
+                    if (faceName === 'right') {
+                        if (facesMap.right) return { uri: facesMap.right, mirror: false };
+                        if (facesMap.left) return { uri: facesMap.left, mirror: true };
+                        return null;
+                    }
+                    return facesMap[faceName] ? { uri: facesMap[faceName], mirror: false } : null;
+                }
+                // Modèles intégrés : front, rear, side (avant à gauche u=0)
+                if (faceName === 'left') return facesMap.side ? { uri: facesMap.side, mirror: false } : null;
+                if (faceName === 'right') return facesMap.side ? { uri: facesMap.side, mirror: true } : null;
+                return facesMap[faceName] ? { uri: facesMap[faceName], mirror: false } : null;
+            };
+
+            const faceMode = options.faceMode === '1' ? '1' : '4';
+            const showEdges = options.showEdges !== false;
+
+            const faceList = [
+                { name: 'front', dot:  nx },
+                { name: 'rear',  dot: -nx },
+                { name: 'right', dot:  nz },
+                { name: 'left',  dot: -nz }
+            ];
+            if ((isCustom || faceMode === '1') && facesMap.top) {
+                faceList.push({ name: 'top', dot: ny });
+            }
+
+            const readyFaces = [];
+            if (faceMode === '1') {
+                // Mode 1 face : uniquement la face la plus orientée vers la caméra
+                faceList.sort((a, b) => b.dot - a.dot);
+                for (const f of faceList) {
+                    const info = resolveFaceUri(f.name);
+                    if (!info || !info.uri) continue;
+                    const cacheKey = `${modelId}::${f.name}::${info.uri.length}`;
+                    const texEntry = this._getOrUploadTexture(cacheKey, info.uri);
+                    if (texEntry && texEntry.ready) {
+                        readyFaces.push({ name: f.name, info, texEntry });
+                    }
+                    break;
+                }
+            } else {
+                // Mode 4 faces : trier du fond vers l'avant (peintre) pour une transparence propre sur les 4 côtés
+                faceList.sort((a, b) => a.dot - b.dot);
+                for (const f of faceList) {
+                    const info = resolveFaceUri(f.name);
+                    if (!info || !info.uri) continue;
+                    const cacheKey = `${modelId}::${f.name}::${info.uri.length}`;
+                    const texEntry = this._getOrUploadTexture(cacheKey, info.uri);
+                    if (texEntry && texEntry.ready) {
+                        readyFaces.push({ name: f.name, info, texEntry });
+                    }
+                }
+            }
+
+            let drewPhoto = false;
+            if (readyFaces.length > 0) {
+                gl.enable(gl.BLEND);
+                gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+                gl.depthMask(false);
+                gl.useProgram(this.texProgram);
+                gl.uniformMatrix4fv(this.tProjLoc, false, proj);
+                gl.uniformMatrix4fv(this.tViewLoc, false, view);
+                gl.uniform1f(this.tOpacityLoc, opacity);
+                const arTintRgb = this._hexToRawRgb(v.arColor);
+                if (arTintRgb) {
+                    const prof = isCustom
+                        ? { mode: 4, origLum: 0.48, origDir: [0, 0, 0], chromaLo: 0.10, chromaHi: 0.20 }
+                        : (AR_MODEL_PAINT_PROFILE[modelId] || { mode: 1, origLum: 0.38, origDir: [-0.6, 0.15, 0.78], chromaLo: 0.11, chromaHi: 0.22 });
+                    gl.uniform1f(this.tTintModeLoc, prof.mode);
+                    gl.uniform3fv(this.tTintColorLoc, arTintRgb);
+                    gl.uniform1f(this.tOrigLumLoc, prof.origLum);
+                    gl.uniform3fv(this.tOrigDirLoc, prof.origDir || [0, 0, 0]);
+                    gl.uniform2f(this.tChromaRangeLoc, prof.chromaLo || 0.11, prof.chromaHi || 0.22);
+                } else {
+                    gl.uniform1f(this.tTintModeLoc, 0.0);
+                    gl.uniform3f(this.tTintColorLoc, 1.0, 1.0, 1.0);
+                    gl.uniform1f(this.tOrigLumLoc, 0.40);
+                    gl.uniform3f(this.tOrigDirLoc, 0.0, 0.0, 0.0);
+                    gl.uniform2f(this.tChromaRangeLoc, 0.11, 0.22);
+                }
+                gl.uniform1i(this.tTexLoc, 0);
+                gl.activeTexture(gl.TEXTURE0);
+                gl.bindBuffer(gl.ARRAY_BUFFER, this.texQuadBuffer);
+                gl.enableVertexAttribArray(this.tPosLoc);
+                gl.enableVertexAttribArray(this.tUvLoc);
+
+                for (const rf of readyFaces) {
+                    let quadPts;
+                    if (rf.name === 'front') {
+                        quadPts = [
+                            [...toW(hl, 0.01,  hw), 0, 1],
+                            [...toW(hl, 0.01, -hw), 1, 1],
+                            [...toW(hl, heightM, -hw), 1, 0],
+                            [...toW(hl, heightM,  hw), 0, 0]
+                        ];
+                    } else if (rf.name === 'rear') {
+                        quadPts = [
+                            [...toW(-hl, 0.01, -hw), 0, 1],
+                            [...toW(-hl, 0.01,  hw), 1, 1],
+                            [...toW(-hl, heightM,  hw), 1, 0],
+                            [...toW(-hl, heightM, -hw), 0, 0]
+                        ];
+                    } else if (rf.name === 'right') {
+                        const uA = rf.info.mirror ? 1 : 0;
+                        const uB = rf.info.mirror ? 0 : 1;
+                        quadPts = [
+                            [...toW(-hl, 0.01, hw), uA, 1],
+                            [...toW( hl, 0.01, hw), uB, 1],
+                            [...toW( hl, heightM, hw), uB, 0],
+                            [...toW(-hl, heightM, hw), uA, 0]
+                        ];
+                    } else if (rf.name === 'left') {
+                        const uA = rf.info.mirror ? 1 : 0;
+                        const uB = rf.info.mirror ? 0 : 1;
+                        quadPts = [
+                            [...toW( hl, 0.01, -hw), uA, 1],
+                            [...toW(-hl, 0.01, -hw), uB, 1],
+                            [...toW(-hl, heightM, -hw), uB, 0],
+                            [...toW( hl, heightM, -hw), uA, 0]
+                        ];
+                    } else {
+                        // top : avant vers +X (u=1)
+                        quadPts = [
+                            [...toW(-hl, heightM,  hw), 0, 1],
+                            [...toW( hl, heightM,  hw), 1, 1],
+                            [...toW( hl, heightM, -hw), 1, 0],
+                            [...toW(-hl, heightM, -hw), 0, 0]
+                        ];
+                    }
+
+                    const data = new Float32Array([
+                        ...quadPts[0], ...quadPts[1], ...quadPts[2],
+                        ...quadPts[0], ...quadPts[2], ...quadPts[3]
+                    ]);
+                    gl.bindTexture(gl.TEXTURE_2D, rf.texEntry.tex);
+                    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+                    gl.vertexAttribPointer(this.tPosLoc, 3, gl.FLOAT, false, 20, 0);
+                    gl.vertexAttribPointer(this.tUvLoc, 2, gl.FLOAT, false, 20, 12);
+                    gl.drawArrays(gl.TRIANGLES, 0, 6);
+                }
+
+                gl.disableVertexAttribArray(this.tUvLoc);
+                gl.depthMask(true);
+                drewPhoto = true;
+            }
+
+            if (!drewPhoto) {
+                // Repli translucide le temps que la texture charge
+                const fallbackFace = [];
+                pushQuad(fallbackFace, g0, g1, g2, g3);
+                gl.depthMask(false);
+                this._drawVerts(new Float32Array(fallbackFace), gl.TRIANGLES, proj, view, this.identity, [br, bg, bb, 0.25]);
+                gl.depthMask(true);
+            }
+
+            // Cadre 3D léger + flèche avant au sol (optionnel selon le choix utilisateur)
+            if (showEdges || !drewPhoto) {
+                this._drawVerts(new Float32Array(boxEdges), gl.LINES, proj, view, this.identity, edgeCol);
+            }
+        }
+
+        render(proj, view, reticleMatrix, placedAnchors, placedVehicles, currentVehiclePts, liveHitPose = null, placedLandmarks = [], remoteGridBox = null, placedAreas = [], currentArea = null, placedMarkings = [], currentMarking = null, replayOptions = null) {
             const gl = this.gl;
             gl.enable(gl.BLEND);
             gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -1060,8 +1600,12 @@
                 }
             }
 
-            // 4. Véhicules déjà enregistrés (rectangles verts au sol)
+            // 4. Véhicules déjà enregistrés (rectangles verts au sol en relevé, ou silhouette 3D en reconstitution)
             for (const v of placedVehicles) {
+                if (replayOptions) {
+                    this._drawVehicleSilhouette3D(proj, view, v, replayOptions);
+                    continue;
+                }
                 const y = (v.groundY || 0) + 0.02;
                 const cos = Math.cos(v.headingRad);
                 const sin = Math.sin(v.headingRad);
@@ -1475,10 +2019,16 @@
 
             // Données de la capture en cours
             this.capture = null;
+            // Mode Reconstitution AR (reprojection 3D grandeur nature d'un relevé importé / synchronisé)
+            this.replay = null;
             // Dernier relevé chargé ou capturé
             this.currentSurvey = null;
             // État du calage 2 points sur le plan
             this.alignState = null;
+            // Mémorisation des transformations Plan <-> AR après calage (pour synchroniser les modifs du plan en reconstitution AR)
+            this._planZoneTransforms = {};
+            this._planAlignedVehicleMap = {};
+            this._pendingIOSReplayMode = false;
 
             // Compatibilité iOS / Variant Launch (activé strictement à la demande pour économiser le quota gratuit)
             this._isIOS = this._detectIOS();
@@ -1507,16 +2057,25 @@
             return raw.trim();
         }
 
-        _buildIOSARLaunchTargetUrl() {
+        _buildIOSARLaunchTargetUrl(mode = 'capture', surveyForReplay = null) {
             try {
                 const u = new URL(window.location.href);
                 u.hash = '';
                 u.searchParams.set('ar_ios', '1');
                 u.searchParams.set('ar_ok', '1');
+                if (mode === 'replay') {
+                    u.searchParams.set('ar_mode', 'replay');
+                    if (surveyForReplay) {
+                        const encoded = this._encodeSurveyToHash(surveyForReplay);
+                        if (encoded) u.hash = 'ar_replay=' + encoded;
+                    }
+                } else {
+                    u.searchParams.delete('ar_mode');
+                }
                 return u.toString();
             } catch (e) {
                 const base = window.location.href.split('#')[0].split('?')[0];
-                return base + '?ar_ios=1&ar_ok=1';
+                return base + '?ar_ios=1&ar_ok=1' + (mode === 'replay' ? '&ar_mode=replay' : '');
             }
         }
 
@@ -1573,9 +2132,12 @@
         _tryImportSurveyFromUrlHash() {
             try {
                 const hash = window.location.hash || '';
-                const match = hash.match(/(?:^#|&)ar_survey=([^&]+)/);
-                if (!match || !match[1]) return false;
-                const parsed = this._decodeSurveyFromHash(match[1]);
+                const replayMatch = hash.match(/(?:^#|&)ar_replay=([^&]+)/);
+                const surveyMatch = hash.match(/(?:^#|&)ar_survey=([^&]+)/);
+                const rawEncoded = (replayMatch && replayMatch[1]) || (surveyMatch && surveyMatch[1]);
+                if (!rawEncoded) return false;
+                const isReplayHandoff = Boolean(replayMatch && replayMatch[1]);
+                const parsed = this._decodeSurveyFromHash(rawEncoded);
                 // Nettoyer le hash immédiatement pour ne pas recharger à chaque actualisation
                 try {
                     const cleanUrl = window.location.href.split('#')[0];
@@ -1586,7 +2148,8 @@
                 if (!validated) return false;
 
                 this.currentSurvey = validated;
-                // Masquer automatiquement le disclaimer si l'utilisateur revient d'un relevé AR iPhone
+                this._pendingIOSReplayMode = isReplayHandoff;
+                // Masquer automatiquement le disclaimer si l'utilisateur revient d'un relevé AR iPhone ou lance une reconstitution
                 const disclaimerModal = document.getElementById('disclaimer-modal');
                 if (disclaimerModal) disclaimerModal.style.display = 'none';
 
@@ -1679,7 +2242,7 @@
             });
         }
 
-        async _triggerIOSVariantLaunch() {
+        async _triggerIOSVariantLaunch(mode = 'capture', surveyForReplay = null) {
             const btnStart = document.getElementById('btn-ar-start-session');
             const handoffBox = document.getElementById('ar-vlaunch-handoff');
             const handoffDesc = document.getElementById('ar-vlaunch-handoff-desc');
@@ -1706,11 +2269,15 @@
                 const supportedNow = await this.checkWebXRSupport();
                 if (supportedNow && (!this._vlaunchState || !this._vlaunchState.launchRequired)) {
                     if (handoffBox) handoffBox.style.display = 'none';
-                    await this.startARSession();
+                    if (mode === 'replay') {
+                        await this.startARReplaySession();
+                    } else {
+                        await this.startARSession();
+                    }
                     return;
                 }
 
-                const targetUrl = this._buildIOSARLaunchTargetUrl();
+                const targetUrl = this._buildIOSARLaunchTargetUrl(mode, surveyForReplay);
                 let launchHref = null;
                 if (window.VLaunch && typeof window.VLaunch.getLaunchUrl === 'function') {
                     try {
@@ -1825,6 +2392,7 @@
             const btnDownloadJson = document.getElementById('btn-ar-download-json');
             const btnShareJson = document.getElementById('btn-ar-share-json');
             const btnStartAlign = document.getElementById('btn-ar-start-align');
+            const btnStartReplay = document.getElementById('btn-ar-start-replay');
             const btnClearSurvey = document.getElementById('btn-ar-clear-survey');
 
             if (btnOpen) {
@@ -1864,12 +2432,232 @@
             if (btnStartAlign) {
                 btnStartAlign.addEventListener('click', () => this.startPlanAlignment());
             }
+            if (btnStartReplay) {
+                btnStartReplay.addEventListener('click', () => this.openReplaySetupModal());
+            }
             if (btnClearSurvey) {
                 btnClearSurvey.addEventListener('click', () => {
                     this.currentSurvey = null;
+                    this._planZoneTransforms = {};
+                    this._planAlignedVehicleMap = {};
                     this._renderSurveySummary();
                 });
             }
+
+            // Créateur PC de modèles 3D AR + Import mobile de modèles 3D (.json)
+            const btnOpenCreator = document.getElementById('btn-ar-open-model-creator');
+            const btnImportModel = document.getElementById('btn-ar-import-custom-model');
+            const btnSummaryImportModel = document.getElementById('btn-ar-summary-import-model');
+            const customModelInput = document.getElementById('ar-custom-model-file-input');
+
+            if (btnOpenCreator) {
+                btnOpenCreator.addEventListener('click', () => {
+                    const mgr = this._getModelsManager();
+                    if (mgr) mgr.openCreatorModal();
+                });
+            }
+            const triggerCustomModelPick = () => {
+                if (!customModelInput) return;
+                if (this._isIOS) customModelInput.removeAttribute('accept');
+                customModelInput.value = '';
+                customModelInput.click();
+            };
+            if (btnImportModel) btnImportModel.addEventListener('click', triggerCustomModelPick);
+            if (btnSummaryImportModel) btnSummaryImportModel.addEventListener('click', triggerCustomModelPick);
+            const btnRSetupImportModel = document.getElementById('btn-ar-rsetup-import-model');
+            if (btnRSetupImportModel) btnRSetupImportModel.addEventListener('click', triggerCustomModelPick);
+
+            // Modale de choix des modèles 3D avant Reconstitution AR
+            const rsetupModal = document.getElementById('ar-replay-setup-modal');
+            const closeRSetupBtn = document.getElementById('close-ar-replay-setup-modal');
+            const cancelRSetupBtn = document.getElementById('btn-ar-rsetup-cancel');
+            const launchRSetupBtn = document.getElementById('btn-ar-rsetup-launch');
+            const rsetupHeightInput = document.getElementById('ar-rsetup-height-input');
+            if (closeRSetupBtn) closeRSetupBtn.addEventListener('click', () => this.closeReplaySetupModal(true));
+            if (cancelRSetupBtn) cancelRSetupBtn.addEventListener('click', () => this.closeReplaySetupModal(true));
+            if (rsetupModal) {
+                rsetupModal.addEventListener('click', (e) => {
+                    if (window.PlanEditor.isGenuineBackdropClick && window.PlanEditor.isGenuineBackdropClick(e, rsetupModal)) {
+                        this.closeReplaySetupModal(true);
+                    }
+                });
+            }
+            if (rsetupHeightInput) {
+                rsetupHeightInput.addEventListener('change', () => {
+                    const v = this._getPendingReplaySelectedVehicle();
+                    if (!v) return;
+                    const n = parseFloat(String(rsetupHeightInput.value).replace(',', '.'));
+                    if (Number.isFinite(n)) {
+                        v.heightM = Math.round(Math.max(0.40, Math.min(4.50, n)) * 100) / 100;
+                        rsetupHeightInput.value = v.heightM.toFixed(2);
+                        this._syncPendingModelChoiceToCurrentSurvey(v);
+                        this._renderReplaySetupModal();
+                    }
+                });
+            }
+            if (launchRSetupBtn) {
+                launchRSetupBtn.addEventListener('click', () => {
+                    const surveyReady = this._pendingReplaySurvey || null;
+                    this.closeReplaySetupModal();
+                    this.startARReplaySession(0, surveyReady);
+                });
+            }
+
+            if (customModelInput) {
+                customModelInput.addEventListener('change', async (e) => {
+                    const file = e.target.files && e.target.files[0];
+                    if (!file) return;
+                    const mgr = this._getModelsManager();
+                    if (!mgr) return;
+                    try {
+                        const imported = await mgr.importCustomModelFromFile(file);
+                        if (imported) {
+                            // Si la modale de choix avant reconstitution est ouverte, assigner directement au véhicule actif
+                            const activePending = this._getPendingReplaySelectedVehicle();
+                            if (activePending) {
+                                activePending.arModelId = imported.id;
+                                activePending.heightM = imported.heightM;
+                                this._syncPendingModelChoiceToCurrentSurvey(activePending);
+                            }
+                            this._renderSurveySummary();
+                            this._renderImportedModelsChips();
+                            this._renderReplaySetupModal();
+                            alert(`✅ Modèle 3D « ${imported.name} » (H : ${imported.heightM.toFixed(2).replace('.', ',')} m) importé !\n\nIl est prêt à être utilisé pour la reconstitution AR.`);
+                        }
+                    } catch (err) {
+                        alert(err && err.message ? err.message : 'Erreur lors de l\'import du modèle 3D.');
+                    }
+                });
+            }
+
+            const modelsMgr = this._getModelsManager();
+            if (modelsMgr && typeof modelsMgr.onChange === 'function') {
+                modelsMgr.onChange(() => {
+                    this._renderImportedModelsChips();
+                    if (this.currentSurvey) this._renderSurveySummary();
+                    if (this._pendingReplaySurvey) this._renderReplaySetupModal();
+                    if (this.replay) this._renderReplayVehicleModelPicker();
+                });
+            }
+            this._renderImportedModelsChips();
+
+            // Contrôles dédiés au mode Reconstitution AR (dans le DOM Overlay WebXR)
+            const btnReplayModels = document.getElementById('ar-replay-models-btn');
+            const btnReplayModelsClose = document.getElementById('ar-replay-models-close-btn');
+            const btnReplayAdjust = document.getElementById('ar-replay-adjust-btn');
+            const btnReplayRealign = document.getElementById('ar-replay-realign-btn');
+            const btnReplayClean = document.getElementById('ar-replay-clean-btn');
+            const btnReplayRestoreHud = document.getElementById('ar-replay-restore-hud-btn');
+            const replayZoneSelect = document.getElementById('ar-replay-zone-select');
+            const replayOpacityRange = document.getElementById('ar-replay-opacity-range');
+
+            if (btnReplayModels) {
+                btnReplayModels.addEventListener('click', () => {
+                    if (!this.replay) return;
+                    this.replay.modelsPanelOpen = !this.replay.modelsPanelOpen;
+                    if (this.replay.modelsPanelOpen) this.replay.finePanelOpen = false;
+                    this._renderReplayVehicleModelPicker();
+                    this._updateReplayHud();
+                });
+            }
+            if (btnReplayModelsClose) {
+                btnReplayModelsClose.addEventListener('click', () => {
+                    if (!this.replay) return;
+                    this.replay.modelsPanelOpen = false;
+                    this._updateReplayHud();
+                });
+            }
+            if (btnReplayAdjust) {
+                btnReplayAdjust.addEventListener('click', () => {
+                    if (!this.replay) return;
+                    this.replay.finePanelOpen = !this.replay.finePanelOpen;
+                    if (this.replay.finePanelOpen) this.replay.modelsPanelOpen = false;
+                    this._updateReplayHud();
+                });
+            }
+            if (btnReplayRealign) {
+                btnReplayRealign.addEventListener('click', () => {
+                    if (!this.replay) return;
+                    this.replay.liveAnchors = [];
+                    this.replay.transform = null;
+                    this.replay.transformedScene = null;
+                    this.replay.fine = { offsetX: 0, offsetZ: 0, rotDeg: 0, elevY: 0 };
+                    this.replay.finePanelOpen = false;
+                    this.replay.modelsPanelOpen = false;
+                    this._setReplayCleanView(false);
+                    this._flashARMessage('🔄 Recalage : visez à nouveau le repère fixe R1 au sol.');
+                    this._updateReplayHud();
+                });
+            }
+            if (btnReplayClean) {
+                btnReplayClean.addEventListener('click', () => this._setReplayCleanView(true));
+            }
+            if (btnReplayRestoreHud) {
+                btnReplayRestoreHud.addEventListener('click', () => this._setReplayCleanView(false));
+            }
+            if (replayZoneSelect) {
+                replayZoneSelect.addEventListener('change', (e) => {
+                    if (!this.replay) return;
+                    const idx = parseInt(e.target.value, 10);
+                    if (!Number.isFinite(idx) || idx < 0 || idx >= this.replay.zones.length) return;
+                    this.replay.activeZoneIdx = idx;
+                    this.replay.liveAnchors = [];
+                    this.replay.transform = null;
+                    this.replay.transformedScene = null;
+                    this.replay.fine = { offsetX: 0, offsetZ: 0, rotDeg: 0, elevY: 0 };
+                    this._flashARMessage(`Zone ${idx + 1} sélectionnée — visez ses 2 repères d'ancrage.`);
+                    this._updateReplayHud();
+                });
+            }
+            if (replayOpacityRange) {
+                replayOpacityRange.addEventListener('input', () => {
+                    if (!this.replay) return;
+                    const pct = Math.max(20, Math.min(100, parseInt(replayOpacityRange.value, 10) || 90));
+                    this.replay.opacity = pct / 100;
+                    const valEl = document.getElementById('ar-replay-opacity-val');
+                    if (valEl) valEl.textContent = `${pct}%`;
+                });
+            }
+            document.querySelectorAll('.ar-replay-filter-chip').forEach((chip) => {
+                chip.addEventListener('click', () => {
+                    if (!this.replay || !this.replay.showLayers) return;
+                    const key = chip.dataset.layer;
+                    if (!key || !(key in this.replay.showLayers)) return;
+                    this.replay.showLayers[key] = !this.replay.showLayers[key];
+                    chip.classList.toggle('active', this.replay.showLayers[key]);
+                });
+            });
+            document.querySelectorAll('.ar-replay-style-btn').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    if (!this.replay) return;
+                    const st = btn.dataset.style || 'silhouette';
+                    this.replay.renderStyle = st;
+                    document.querySelectorAll('.ar-replay-style-btn').forEach(b => b.classList.toggle('active', b === btn));
+                });
+            });
+            document.querySelectorAll('.ar-replay-faces-btn').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    if (!this.replay) return;
+                    const fm = btn.dataset.faces === '1' ? '1' : '4';
+                    this.replay.faceMode = fm;
+                    document.querySelectorAll('.ar-replay-faces-btn').forEach(b => b.classList.toggle('active', b === btn));
+                    this._flashARMessage(fm === '1' ? '🖼️ Affichage 1 face à la fois' : '🧊 Affichage des 4 faces du bloc 3D');
+                });
+            });
+            const btnReplayEdges = document.getElementById('ar-replay-edges-btn');
+            if (btnReplayEdges) {
+                btnReplayEdges.addEventListener('click', () => {
+                    if (!this.replay) return;
+                    this.replay.showEdges = !this.replay.showEdges;
+                    btnReplayEdges.classList.toggle('active', this.replay.showEdges);
+                    this._flashARMessage(this.replay.showEdges ? '▢ Cadre 3D affiché' : '▢ Cadre 3D masqué');
+                });
+            }
+            document.querySelectorAll('.ar-replay-nudge-btn').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    this._nudgeReplayTransform(btn.dataset.nudge);
+                });
+            });
 
             // Boutons du DOM Overlay WebXR
             const btnPlacePt = document.getElementById('ar-hud-place-btn');
@@ -2169,6 +2957,1037 @@
                 btnStart.disabled = true;
                 if (handoffBox) handoffBox.style.display = 'none';
             }
+            this._syncReplayLaunchButton();
+        }
+
+        _canLaunchMobileAR() {
+            const isSecure = window.isSecureContext || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+            if (this.xrSupported) return true;
+            if (isSecure && this._isIOS && Boolean(this._getVariantLaunchSdkKey()) && !this._vlaunchLoading) {
+                return true;
+            }
+            return false;
+        }
+
+        _syncReplayLaunchButton() {
+            const btnReplay = document.getElementById('btn-ar-start-replay');
+            if (!btnReplay) return;
+            const hasSurvey = Boolean(this.currentSurvey);
+            const canAR = this._canLaunchMobileAR();
+            btnReplay.style.display = hasSurvey ? 'inline-flex' : 'none';
+            btnReplay.disabled = !(hasSurvey && canAR);
+            if (!canAR) {
+                btnReplay.title = 'Disponible sur smartphone compatible AR (Chrome Android / iPhone Safari)';
+            } else {
+                btnReplay.title = 'Reconstituer cette scène d\'accident en 3D grandeur nature sur la chaussée via 2 repères';
+            }
+        }
+
+        /**
+         * Construit une copie du relevé AR courant synchronisée avec les éventuelles modifications
+         * effectuées sur le plan 2D (déplacement, rotation, couleur, dimensions, ajout ou suppression de véhicules).
+         */
+        _buildSyncedReconstructionSurvey() {
+            if (!this.currentSurvey) return null;
+            const clone = JSON.parse(JSON.stringify(this.currentSurvey));
+            const zones = (Array.isArray(clone.zones) && clone.zones.length > 0)
+                ? clone.zones
+                : [{ id: 1, anchors: clone.anchors, anchorDistanceM: clone.anchorDistanceM, vehicles: clone.vehicles || [], landmarks: clone.landmarks || [], areas: clone.areas || [], markings: clone.markings || [] }];
+            clone.zones = zones;
+
+            const transforms = this._planZoneTransforms || {};
+            const alignedZoneIds = Object.keys(transforms);
+            if (alignedZoneIds.length === 0) {
+                clone._syncedFromPlan = false;
+                clone._syncedVehiclesCount = 0;
+                return clone;
+            }
+
+            const drawingLayer = this._getDrawingLayer();
+            const canvas = drawingLayer && drawingLayer.fabricCanvas;
+            if (!canvas || typeof canvas.getObjects !== 'function') {
+                clone._syncedFromPlan = false;
+                clone._syncedVehiclesCount = 0;
+                return clone;
+            }
+
+            const planVehicles = canvas.getObjects().filter(o => o && o.isVehicle);
+            const planVehById = new Map();
+            for (const pv of planVehicles) {
+                if (pv.id) planVehById.set(pv.id, pv);
+            }
+
+            const invertPlanVehicle = (carObj, tf, fallbackVeh) => {
+                if (!carObj || !tf || !(tf.pxPerM > 0)) return null;
+                const center = typeof carObj.getCenterPoint === 'function'
+                    ? carObj.getCenterPoint()
+                    : { x: Number(carObj.left) || 0, y: Number(carObj.top) || 0 };
+                const rx = (center.x - tf.planMid.x) / tf.pxPerM;
+                const ry = (center.y - tf.planMid.y) / tf.pxPerM;
+                const cosT = Math.cos(tf.dTheta);
+                const sinT = Math.sin(tf.dTheta);
+                const arX = tf.arMid.x + rx * cosT + ry * sinT;
+                const arZ = tf.arMid.z - rx * sinT + ry * cosT;
+                const planAngleRad = ((Number(carObj.angle) || 0) * Math.PI) / 180;
+                const headingRad = round5(planAngleRad - tf.dTheta);
+
+                const strokePad = carObj.vehicleStyle === 'classic' ? 2 : 0;
+                const scaledW = typeof carObj.getScaledWidth === 'function' ? carObj.getScaledWidth() : (Number(carObj.width) || 0);
+                const scaledH = typeof carObj.getScaledHeight === 'function' ? carObj.getScaledHeight() : (Number(carObj.height) || 0);
+                const lengthM = round3(Math.max(0.5, (scaledW + strokePad) / tf.pxPerM));
+                const widthM = round3(Math.max(0.5, (scaledH + strokePad) / tf.pxPerM));
+
+                let letter = (fallbackVeh && fallbackVeh.letter) || 'A';
+                if (typeof carObj.getObjects === 'function') {
+                    const objs = carObj.getObjects();
+                    const letterObj = objs.find(o => o && (o.isVehicleLetter || o.type === 'text' || o.type === 'i-text' || o.type === 'textbox'));
+                    if (letterObj && letterObj.text) {
+                        letter = String(letterObj.text).trim().toUpperCase() || letter;
+                    }
+                }
+                const color = carObj.vehicleBodyColor || carObj.originalColor || (fallbackVeh && fallbackVeh.color) || '#000000';
+                const cosH = Math.cos(headingRad);
+                const sinH = Math.sin(headingRad);
+                const hl = lengthM / 2;
+
+                return {
+                    ...(fallbackVeh || {}),
+                    letter,
+                    color,
+                    center: { x: round4(arX), z: round4(arZ) },
+                    rear: { x: round4(arX - hl * cosH), z: round4(arZ - hl * sinH) },
+                    front: { x: round4(arX + hl * cosH), z: round4(arZ + hl * sinH) },
+                    lengthM,
+                    widthM,
+                    headingRad
+                };
+            };
+
+            const consumedPlanIds = new Set();
+            let syncedCount = 0;
+
+            for (const z of zones) {
+                const tf = transforms[z.id];
+                const mappedEntries = (this._planAlignedVehicleMap && this._planAlignedVehicleMap[z.id]) || null;
+                if (!tf || !Array.isArray(mappedEntries)) continue;
+
+                const nextVehicles = [];
+                for (let vi = 0; vi < (z.vehicles || []).length; vi++) {
+                    const origV = z.vehicles[vi];
+                    const mapEntry = mappedEntries.find(e => e.vIdx === vi);
+                    if (mapEntry && mapEntry.planVehicleId) {
+                        const carObj = planVehById.get(mapEntry.planVehicleId);
+                        if (carObj) {
+                            consumedPlanIds.add(carObj.id);
+                            const updated = invertPlanVehicle(carObj, tf, origV);
+                            if (updated) {
+                                nextVehicles.push(updated);
+                                syncedCount++;
+                            }
+                        }
+                        // Si l'utilisateur a supprimé ce véhicule sur le plan, on ne le remet pas
+                    } else {
+                        nextVehicles.push(origV);
+                    }
+                }
+                z.vehicles = nextVehicles;
+            }
+
+            // Inclure également les éventuels véhicules ajoutés manuellement sur le plan après le calage
+            const primaryZone = zones.find(z => Boolean(transforms[z.id])) || null;
+            if (primaryZone) {
+                const tfPrimary = transforms[primaryZone.id];
+                for (const pv of planVehicles) {
+                    if (pv.id && consumedPlanIds.has(pv.id)) continue;
+                    const extra = invertPlanVehicle(pv, tfPrimary, null);
+                    if (extra) {
+                        primaryZone.vehicles.push(extra);
+                        syncedCount++;
+                    }
+                }
+            }
+
+            clone.vehicles = zones.reduce((acc, z) => acc.concat(z.vehicles || []), []);
+            clone._syncedFromPlan = true;
+            clone._syncedVehiclesCount = syncedCount;
+            return clone;
+        }
+
+        // ---------------------------------------------------------------------
+        // Session WebXR AR — Mode Reconstitution 3D sur le terrain
+        // ---------------------------------------------------------------------
+
+        _getModelsManager() {
+            if (window.PlanEditor && window.PlanEditor.instances && window.PlanEditor.instances.arModelsManager) {
+                return window.PlanEditor.instances.arModelsManager;
+            }
+            if (window.PlanEditor && window.PlanEditor.ARModelsManager) {
+                const mgr = new window.PlanEditor.ARModelsManager();
+                mgr.init();
+                window.PlanEditor.instances = window.PlanEditor.instances || {};
+                window.PlanEditor.instances.arModelsManager = mgr;
+                return mgr;
+            }
+            return null;
+        }
+
+        _renderImportedModelsChips() {
+            const containers = [
+                document.getElementById('ar-modal-custom-models-list'),
+                document.getElementById('ar-summary-custom-models-list')
+            ].filter(Boolean);
+            const mgr = this._getModelsManager();
+            const custom = mgr ? mgr.getCustomModels() : [];
+            for (const el of containers) {
+                el.innerHTML = '';
+                if (custom.length === 0) {
+                    el.style.display = 'none';
+                    continue;
+                }
+                el.style.display = 'flex';
+                for (const m of custom) {
+                    const chip = document.createElement('span');
+                    chip.className = 'ar-custom-model-chip';
+                    chip.innerHTML = `<span>📦 ${escapeHtml(m.name)} (${Number(m.heightM || 1.45).toFixed(2).replace('.', ',')} m)</span>`;
+                    const delBtn = document.createElement('button');
+                    delBtn.type = 'button';
+                    delBtn.className = 'ar-custom-model-del';
+                    delBtn.title = 'Supprimer ce modèle importé';
+                    delBtn.textContent = '×';
+                    delBtn.addEventListener('click', async () => {
+                        if (mgr) await mgr.deleteCustomModel(m.id);
+                    });
+                    chip.appendChild(delBtn);
+                    el.appendChild(chip);
+                }
+            }
+        }
+
+        _getPendingReplayVehicles() {
+            if (!this._pendingReplaySurvey || !Array.isArray(this._pendingReplaySurvey.zones)) return [];
+            const list = [];
+            for (const z of this._pendingReplaySurvey.zones) {
+                for (const v of (z.vehicles || [])) {
+                    list.push(v);
+                }
+            }
+            return list;
+        }
+
+        _getPendingReplaySelectedVehicle() {
+            const list = this._getPendingReplayVehicles();
+            if (!list.length) return null;
+            const idx = Math.max(0, Math.min(this._pendingReplayVehIdx || 0, list.length - 1));
+            return list[idx] || list[0];
+        }
+
+        _syncPendingModelChoiceToCurrentSurvey(pendingVeh) {
+            if (!pendingVeh || !this.currentSurvey) return;
+            const zones = (Array.isArray(this.currentSurvey.zones) && this.currentSurvey.zones.length > 0)
+                ? this.currentSurvey.zones
+                : [{ vehicles: this.currentSurvey.vehicles || [] }];
+            for (const z of zones) {
+                for (const v of (z.vehicles || [])) {
+                    if (v && v.letter === pendingVeh.letter) {
+                        v.arModelId = pendingVeh.arModelId;
+                        v.heightM = pendingVeh.heightM;
+                        if (pendingVeh.arColor) {
+                            v.arColor = pendingVeh.arColor;
+                        } else {
+                            delete v.arColor;
+                        }
+                    }
+                }
+            }
+        }
+
+        openReplaySetupModal() {
+            if (!this.currentSurvey) {
+                alert('Importez d\'abord un fichier de relevé AR (.json) pour lancer la reconstitution.');
+                return;
+            }
+            const syncedSurvey = this._buildSyncedReconstructionSurvey();
+            if (!syncedSurvey || !Array.isArray(syncedSurvey.zones) || syncedSurvey.zones.length === 0) {
+                alert('Relevé invalide ou vide.');
+                return;
+            }
+            const mgr = this._getModelsManager();
+            if (mgr) {
+                const neededIds = [];
+                for (const z of syncedSurvey.zones) {
+                    for (const v of (z.vehicles || [])) {
+                        const res = mgr.resolveVehicleModel(v);
+                        v.arModelId = res.modelId;
+                        if (!(Number(v.heightM) >= 0.40)) v.heightM = res.heightM;
+                        neededIds.push(res.modelId);
+                    }
+                }
+                // Préchargement non-bloquant dès l'ouverture de la modale de choix
+                mgr.preloadModels(neededIds).catch(() => {});
+            }
+
+            this._pendingReplaySurvey = syncedSurvey;
+            this._pendingReplayVehIdx = 0;
+
+            const modal = document.getElementById('ar-replay-setup-modal');
+            if (!modal) {
+                this.startARReplaySession(0, syncedSurvey);
+                return;
+            }
+            // Masquer la modale AR parente pour éviter deux modales scrollables empilées sur mobile
+            const parentModal = document.getElementById('ar-survey-modal');
+            this._reopenSurveyModalOnSetupCancel = Boolean(parentModal && parentModal.style.display === 'flex');
+            if (parentModal) parentModal.style.display = 'none';
+
+            this._renderReplaySetupModal();
+            modal.style.display = 'flex';
+            const bodyEl = modal.querySelector('.ar-rsetup-body');
+            if (bodyEl) bodyEl.scrollTop = 0;
+        }
+
+        closeReplaySetupModal(reopenParent = false) {
+            const modal = document.getElementById('ar-replay-setup-modal');
+            if (modal) modal.style.display = 'none';
+            if (reopenParent && this._reopenSurveyModalOnSetupCancel) {
+                const parentModal = document.getElementById('ar-survey-modal');
+                if (parentModal) parentModal.style.display = 'flex';
+            }
+            this._reopenSurveyModalOnSetupCancel = false;
+        }
+
+        _renderReplaySetupModal() {
+            const modal = document.getElementById('ar-replay-setup-modal');
+            if (!modal || !this._pendingReplaySurvey) return;
+            const mgr = this._getModelsManager();
+            const vehicles = this._getPendingReplayVehicles();
+
+            const tabsEl = document.getElementById('ar-rsetup-veh-tabs');
+            const detailEl = document.getElementById('ar-rsetup-veh-detail');
+            const emptyEl = document.getElementById('ar-rsetup-empty');
+            const dimsEl = document.getElementById('ar-rsetup-active-dims');
+            const heightInp = document.getElementById('ar-rsetup-height-input');
+            const stdGrid = document.getElementById('ar-rsetup-std-grid');
+            const customGrid = document.getElementById('ar-rsetup-custom-grid');
+
+            if (vehicles.length === 0) {
+                if (tabsEl) tabsEl.innerHTML = '';
+                if (detailEl) detailEl.style.display = 'none';
+                if (emptyEl) emptyEl.style.display = 'block';
+                return;
+            }
+            if (detailEl) detailEl.style.display = 'block';
+            if (emptyEl) emptyEl.style.display = 'none';
+
+            this._pendingReplayVehIdx = Math.max(0, Math.min(this._pendingReplayVehIdx || 0, vehicles.length - 1));
+            const activeV = vehicles[this._pendingReplayVehIdx];
+            const activeRes = mgr ? mgr.resolveVehicleModel(activeV) : null;
+            if (activeRes) {
+                if (!activeV.arModelId) activeV.arModelId = activeRes.modelId;
+                if (!(Number(activeV.heightM) >= 0.40)) activeV.heightM = activeRes.heightM;
+            }
+
+            // 1. Onglets des véhicules de la scène
+            if (tabsEl) {
+                tabsEl.innerHTML = '';
+                vehicles.forEach((v, idx) => {
+                    const meta = mgr ? mgr.getModelMeta(v.arModelId) : null;
+                    const tab = document.createElement('button');
+                    tab.type = 'button';
+                    tab.className = 'ar-rsetup-veh-tab' + (idx === this._pendingReplayVehIdx ? ' active' : '');
+                    const modelLabel = meta ? (meta.isCustom ? `📦 ${meta.shortName}` : meta.shortName) : 'Citadine';
+                    const colorDot = v.arColor
+                        ? `<span class="ar-rsetup-tab-dot" style="background:${escapeHtml(v.arColor)};"></span>`
+                        : '';
+                    tab.innerHTML = `
+                        <strong>${colorDot}🚗 Véhicule ${escapeHtml(v.letter || String.fromCharCode(65 + idx))}</strong>
+                        <span>${escapeHtml(modelLabel)} • H ${formatM(Number(v.heightM) || 1.45)}</span>
+                    `;
+                    tab.addEventListener('click', () => {
+                        this._pendingReplayVehIdx = idx;
+                        this._renderReplaySetupModal();
+                    });
+                    tabsEl.appendChild(tab);
+                });
+            }
+
+            if (dimsEl) {
+                dimsEl.textContent = `Véhicule ${activeV.letter || ''} • L ${formatM(activeV.lengthM)} × l ${formatM(activeV.widthM)} (relevé AR)`;
+            }
+            if (heightInp) {
+                heightInp.value = (Number(activeV.heightM) || 1.45).toFixed(2);
+            }
+
+            // 1b. Sélecteur de couleur AR pour le véhicule actif
+            const colorSwatchesEl = document.getElementById('ar-rsetup-color-swatches');
+            if (colorSwatchesEl) {
+                this._renderARColorSwatches(colorSwatchesEl, activeV.arColor || '', (newHex) => {
+                    activeV.arColor = newHex || '';
+                    this._syncPendingModelChoiceToCurrentSurvey(activeV);
+                    this._renderReplaySetupModal();
+                }, false);
+            }
+
+            // 2. Galerie des 9 modèles standardisés
+            if (stdGrid && mgr) {
+                stdGrid.innerHTML = '';
+                for (const m of mgr.getBuiltInCatalog()) {
+                    const card = document.createElement('button');
+                    card.type = 'button';
+                    card.className = 'ar-rsetup-card' + (activeV.arModelId === m.id ? ' selected' : '');
+                    const imgHtml = m.thumb
+                        ? `<img class="ar-rsetup-card-img" src="${m.thumb}" alt="${escapeHtml(m.shortName)}">`
+                        : `<div class="ar-rsetup-card-fallback">🚗</div>`;
+                    card.innerHTML = `
+                        ${imgHtml}
+                        <span class="ar-rsetup-card-name">${escapeHtml(m.shortName || m.name)}</span>
+                        <span class="ar-rsetup-card-h">H std : ${Number(m.defaultHeightM || 1.45).toFixed(2).replace('.', ',')} m</span>
+                    `;
+                    card.addEventListener('click', () => {
+                        activeV.arModelId = m.id;
+                        activeV.heightM = Number(m.defaultHeightM) || 1.45;
+                        this._syncPendingModelChoiceToCurrentSurvey(activeV);
+                        mgr.ensureModelLoaded(m.id);
+                        this._renderReplaySetupModal();
+                        this._renderSurveySummary();
+                    });
+                    stdGrid.appendChild(card);
+                }
+            }
+
+            // 3. Galerie des modèles personnalisés importés depuis PC
+            if (customGrid && mgr) {
+                customGrid.innerHTML = '';
+                const customList = mgr.getCustomModels();
+                if (customList.length === 0) {
+                    customGrid.innerHTML = '<div class="ar-rsetup-custom-empty">Aucun modèle PC importé. Cliquez sur « 📥 Importer un modèle 3D (PC) » pour en ajouter un.</div>';
+                } else {
+                    for (const cm of customList) {
+                        const card = document.createElement('button');
+                        card.type = 'button';
+                        card.className = 'ar-rsetup-card custom' + (activeV.arModelId === cm.id ? ' selected' : '');
+                        const previewSrc = (cm.faces && (cm.faces.left || cm.faces.right || cm.faces.front || cm.faces.rear || cm.faces.top)) || '';
+                        const imgHtml = previewSrc ? `<img class="ar-rsetup-card-img" src="${previewSrc}" alt="${escapeHtml(cm.name)}">` : '';
+                        card.innerHTML = `
+                            ${imgHtml}
+                            <span class="ar-rsetup-card-name">📦 ${escapeHtml(cm.name)}</span>
+                            <span class="ar-rsetup-card-h">H : ${Number(cm.heightM || 1.45).toFixed(2).replace('.', ',')} m</span>
+                        `;
+                        card.addEventListener('click', () => {
+                            activeV.arModelId = cm.id;
+                            activeV.heightM = Number(cm.heightM) || 1.45;
+                            this._syncPendingModelChoiceToCurrentSurvey(activeV);
+                            this._renderReplaySetupModal();
+                            this._renderSurveySummary();
+                        });
+                        customGrid.appendChild(card);
+                    }
+                }
+            }
+        }
+
+        _renderReplayVehicleModelPicker() {
+            const wrap = document.getElementById('ar-replay-models-row');
+            const panelList = document.getElementById('ar-replay-models-panel-list');
+            if (!wrap && !panelList) return;
+            if (!this.replay || !this.replay.survey) {
+                if (wrap) { wrap.style.display = 'none'; wrap.innerHTML = ''; }
+                if (panelList) panelList.innerHTML = '';
+                return;
+            }
+            const mgr = this._getModelsManager();
+            const vehicles = [];
+            for (const z of (this.replay.zones || [])) {
+                for (const v of (z.vehicles || [])) {
+                    vehicles.push(v);
+                }
+            }
+            if (!mgr || vehicles.length === 0) {
+                if (wrap) { wrap.style.display = 'none'; wrap.innerHTML = ''; }
+                if (panelList) panelList.innerHTML = '<div style="font-size:12px;color:#94a3b8;">Aucun véhicule dans cette scène.</div>';
+                return;
+            }
+
+            const buildSelect = (v, cls) => {
+                const resolved = mgr.resolveVehicleModel(v);
+                if (!v.arModelId) v.arModelId = resolved.modelId;
+                if (!(Number(v.heightM) >= 0.40)) v.heightM = resolved.heightM;
+                const sel = document.createElement('select');
+                sel.className = cls;
+                mgr.populateModelSelect(sel, v.arModelId);
+                sel.addEventListener('change', async () => {
+                    const newId = sel.value;
+                    const meta = mgr.getModelMeta(newId);
+                    v.arModelId = newId;
+                    if (meta) v.heightM = meta.defaultHeightM;
+                    this._syncPendingModelChoiceToCurrentSurvey(v);
+                    await mgr.ensureModelLoaded(newId);
+                    this._recomputeReplayScene();
+                    this._renderReplayVehicleModelPicker();
+                    this._flashARMessage(`🚗 V${v.letter || ''} → ${meta ? meta.shortName : newId} (H ${formatM(v.heightM)})`);
+                });
+                return sel;
+            };
+
+            if (wrap) {
+                wrap.style.display = 'flex';
+                wrap.innerHTML = '';
+                vehicles.forEach((v) => {
+                    const item = document.createElement('label');
+                    item.className = 'ar-replay-model-item';
+                    const lbl = document.createElement('span');
+                    lbl.textContent = `V${v.letter || ''}`;
+                    item.appendChild(lbl);
+                    item.appendChild(buildSelect(v, 'ar-replay-model-select'));
+                    wrap.appendChild(item);
+                });
+            }
+
+            if (panelList) {
+                panelList.innerHTML = '';
+                vehicles.forEach((v) => {
+                    const card = document.createElement('div');
+                    card.className = 'ar-replay-mp-card';
+
+                    const row = document.createElement('label');
+                    row.className = 'ar-replay-mp-row';
+                    const lbl = document.createElement('span');
+                    lbl.textContent = `Véhicule ${v.letter || ''} :`;
+                    row.appendChild(lbl);
+                    row.appendChild(buildSelect(v, 'ar-replay-mp-select'));
+                    card.appendChild(row);
+
+                    const swatchWrap = document.createElement('div');
+                    swatchWrap.className = 'ar-color-swatches compact';
+                    this._renderARColorSwatches(swatchWrap, v.arColor || '', (newHex, label) => {
+                        v.arColor = newHex || '';
+                        this._syncPendingModelChoiceToCurrentSurvey(v);
+                        this._recomputeReplayScene();
+                        this._renderReplayVehicleModelPicker();
+                        this._flashARMessage(`🎨 V${v.letter || ''} → ${label || (newHex ? newHex : 'Couleur d\'origine')}`);
+                    }, true);
+                    card.appendChild(swatchWrap);
+
+                    panelList.appendChild(card);
+                });
+            }
+        }
+
+        _renderARColorSwatches(container, currentHex, onPick, compact = false) {
+            if (!container) return;
+            container.innerHTML = '';
+            const normCur = String(currentHex || '').trim().toLowerCase();
+            const isPreset = AR_VEHICLE_COLOR_PRESETS.some(p => p.hex.toLowerCase() === normCur);
+
+            for (const preset of AR_VEHICLE_COLOR_PRESETS) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                const isActive = preset.hex.toLowerCase() === normCur;
+                if (!preset.hex) {
+                    btn.className = 'ar-color-swatch orig' + (isActive ? ' active' : '') + (compact ? ' compact' : '');
+                    btn.textContent = compact ? 'Orig.' : 'Origine';
+                    btn.title = 'Couleur d\'origine du modèle 3D';
+                } else {
+                    btn.className = 'ar-color-swatch' + (isActive ? ' active' : '') + (compact ? ' compact' : '');
+                    btn.style.backgroundColor = preset.hex;
+                    btn.title = preset.label;
+                    btn.setAttribute('aria-label', preset.label);
+                }
+                btn.addEventListener('click', () => onPick(preset.hex, preset.label));
+                container.appendChild(btn);
+            }
+
+            // Sélecteur de couleur libre
+            const customLabel = document.createElement('label');
+            customLabel.className = 'ar-color-custom-wrap' + (normCur && !isPreset ? ' active' : '') + (compact ? ' compact' : '');
+            customLabel.title = 'Choisir une autre couleur';
+            const inp = document.createElement('input');
+            inp.type = 'color';
+            inp.value = /^#[0-9a-f]{6}$/i.test(normCur) ? normCur : '#3b82f6';
+            inp.addEventListener('input', () => onPick(inp.value, 'Couleur perso'));
+            const icon = document.createElement('span');
+            icon.textContent = '🎨';
+            customLabel.appendChild(icon);
+            customLabel.appendChild(inp);
+            container.appendChild(customLabel);
+        }
+
+        async startARReplaySession(initialZoneIdx = 0, preparedSurvey = null) {
+            if (!this.currentSurvey && !preparedSurvey) {
+                alert('Importez d\'abord un fichier de relevé AR (.json) pour lancer la reconstitution.');
+                return;
+            }
+            const syncedSurvey = preparedSurvey || this._buildSyncedReconstructionSurvey();
+            if (!syncedSurvey || !Array.isArray(syncedSurvey.zones) || syncedSurvey.zones.length === 0) {
+                alert('Relevé invalide ou vide.');
+                return;
+            }
+
+            // Résoudre & précharger les modèles 3D sans bloquer le geste utilisateur WebXR
+            const mgr = this._getModelsManager();
+            if (mgr) {
+                const neededIds = [];
+                for (const z of syncedSurvey.zones) {
+                    for (const v of (z.vehicles || [])) {
+                        const res = mgr.resolveVehicleModel(v);
+                        v.arModelId = res.modelId;
+                        if (!(Number(v.heightM) >= 0.40)) v.heightM = res.heightM;
+                        neededIds.push(res.modelId);
+                    }
+                }
+                mgr.preloadModels(neededIds).catch(() => {});
+            }
+
+            // Sur iPhone / iPad hors App Clip, passer le relevé synchronisé via Variant Launch
+            if (this._isIOS && !this.xrSupported) {
+                await this._triggerIOSVariantLaunch('replay', syncedSurvey);
+                return;
+            }
+
+            if (!navigator.xr) {
+                alert('WebXR n\'est pas supporté sur ce navigateur. Utilisez Chrome sur Android ou Safari sur iPhone.');
+                return;
+            }
+
+            const safeIdx = Math.max(0, Math.min(Number(initialZoneIdx) || 0, syncedSurvey.zones.length - 1));
+            this.capture = null;
+            this.replay = {
+                survey: syncedSurvey,
+                zones: syncedSurvey.zones,
+                activeZoneIdx: safeIdx,
+                liveAnchors: [],
+                transform: null,
+                transformedScene: null,
+                renderStyle: 'silhouette',
+                faceMode: '4',
+                showEdges: true,
+                opacity: 0.90,
+                showLayers: {
+                    vehicles: true,
+                    landmarks: true,
+                    areas: true,
+                    markings: true,
+                    anchors: true,
+                    labels: true
+                },
+                fine: {
+                    offsetX: 0,
+                    offsetZ: 0,
+                    rotDeg: 0,
+                    elevY: 0
+                },
+                finePanelOpen: false,
+                modelsPanelOpen: false,
+                cleanView: false
+            };
+
+            this._renderReplayVehicleModelPicker();
+            await this._openWebXRSession('replay');
+        }
+
+        _getReplayActiveZone() {
+            if (!this.replay || !Array.isArray(this.replay.zones) || this.replay.zones.length === 0) return null;
+            return this.replay.zones[this.replay.activeZoneIdx] || this.replay.zones[0];
+        }
+
+        _recomputeReplayScene() {
+            if (!this.replay) return;
+            const zone = this._getReplayActiveZone();
+            if (!zone || !Array.isArray(zone.anchors) || zone.anchors.length < 2 || this.replay.liveAnchors.length < 2) {
+                this.replay.transform = null;
+                this.replay.transformedScene = null;
+                return;
+            }
+            const tf = computeSurveyToLiveARTransform(
+                zone.anchors[0],
+                zone.anchors[1],
+                this.replay.liveAnchors[0],
+                this.replay.liveAnchors[1],
+                this.replay.fine
+            );
+            this.replay.transform = tf;
+            if (!tf) {
+                this.replay.transformedScene = null;
+                return;
+            }
+
+            const anchors = [];
+            const seenAnchorIds = new Set();
+            const vehicles = [];
+            const landmarks = [];
+            const areas = [];
+            const markings = [];
+
+            for (const z of this.replay.zones) {
+                for (const a of (z.anchors || [])) {
+                    if (!a) continue;
+                    const key = a.id || `${a.x}_${a.z}`;
+                    if (seenAnchorIds.has(key)) continue;
+                    seenAnchorIds.add(key);
+                    const p = tf.mapPoint(a);
+                    anchors.push({ id: a.id, label: a.label, x: p.x, y: p.y, z: p.z });
+                }
+                for (const v of (z.vehicles || [])) {
+                    if (!v || !v.center) continue;
+                    const c = tf.mapPoint(v.center);
+                    const mgr = this._getModelsManager();
+                    const res = mgr ? mgr.resolveVehicleModel(v) : null;
+                    vehicles.push({
+                        letter: v.letter || 'A',
+                        color: v.color || '#000000',
+                        arColor: v.arColor || '',
+                        arModelId: v.arModelId || (res && res.modelId) || 'citadine',
+                        center: { x: c.x, z: c.z },
+                        groundY: c.y,
+                        lengthM: Number(v.lengthM) || 4.35,
+                        widthM: Number(v.widthM) || DEFAULT_CAR_WIDTH_M,
+                        heightM: (Number(v.heightM) >= 0.40) ? Number(v.heightM) : (res ? res.heightM : 1.45),
+                        headingRad: tf.mapHeadingRad(v.headingRad || 0)
+                    });
+                }
+                for (const lm of (z.landmarks || [])) {
+                    if (!lm) continue;
+                    const p = tf.mapPoint(lm);
+                    landmarks.push({ id: lm.id, label: lm.label, x: p.x, y: p.y, z: p.z });
+                }
+                for (const ar of (z.areas || [])) {
+                    if (!ar || !Array.isArray(ar.points) || ar.points.length < 3) continue;
+                    areas.push({
+                        id: ar.id,
+                        type: ar.type,
+                        label: ar.label,
+                        areaM2: ar.areaM2,
+                        points: ar.points.map(pt => tf.mapPoint(pt))
+                    });
+                }
+                for (const mk of (z.markings || [])) {
+                    if (!mk) continue;
+                    const rawParts = (Array.isArray(mk.parts) && mk.parts.length > 0)
+                        ? mk.parts
+                        : ((mk.start && mk.end) ? [{ start: mk.start, end: mk.end, widthM: mk.widthM }] : []);
+                    const mappedParts = rawParts
+                        .filter(p => p && p.start && p.end)
+                        .map(p => ({
+                            start: tf.mapPoint(p.start),
+                            end: tf.mapPoint(p.end),
+                            widthM: Number(p.widthM) || Number(mk.widthM) || 0.15
+                        }));
+                    if (mappedParts.length === 0) continue;
+                    markings.push({
+                        id: mk.id,
+                        type: mk.type,
+                        label: mk.label,
+                        widthM: Number(mk.widthM) || mappedParts[0].widthM,
+                        start: mappedParts[0].start,
+                        end: mappedParts[mappedParts.length - 1].end,
+                        parts: mappedParts
+                    });
+                }
+            }
+
+            this.replay.transformedScene = { anchors, vehicles, landmarks, areas, markings };
+        }
+
+        _nudgeReplayTransform(action) {
+            if (!this.replay || this.replay.liveAnchors.length < 2) return;
+            const vp = this.lastViewerPose || { fwdX: 0, fwdZ: -1, rightX: 1, rightZ: 0 };
+            const stepM = 0.10;
+            const stepY = 0.05;
+            const f = this.replay.fine;
+            switch (action) {
+                case 'left':
+                    f.offsetX -= vp.rightX * stepM;
+                    f.offsetZ -= vp.rightZ * stepM;
+                    break;
+                case 'right':
+                    f.offsetX += vp.rightX * stepM;
+                    f.offsetZ += vp.rightZ * stepM;
+                    break;
+                case 'fwd':
+                    f.offsetX += vp.fwdX * stepM;
+                    f.offsetZ += vp.fwdZ * stepM;
+                    break;
+                case 'back':
+                    f.offsetX -= vp.fwdX * stepM;
+                    f.offsetZ -= vp.fwdZ * stepM;
+                    break;
+                case 'rotL':
+                    f.rotDeg -= 1;
+                    break;
+                case 'rotR':
+                    f.rotDeg += 1;
+                    break;
+                case 'up':
+                    f.elevY = Math.min(2.0, Math.round((f.elevY + stepY) * 100) / 100);
+                    break;
+                case 'down':
+                    f.elevY = Math.max(-2.0, Math.round((f.elevY - stepY) * 100) / 100);
+                    break;
+                case 'reset':
+                    f.offsetX = 0;
+                    f.offsetZ = 0;
+                    f.rotDeg = 0;
+                    f.elevY = 0;
+                    this._flashARMessage('↺ Calage fin réinitialisé');
+                    break;
+                default:
+                    return;
+            }
+            this._recomputeReplayScene();
+            this._updateReplayHud();
+        }
+
+        _setReplayCleanView(enabled) {
+            if (!this.replay) return;
+            this.replay.cleanView = Boolean(enabled);
+            const overlayEl = document.getElementById('ar-xr-overlay');
+            const restoreBtn = document.getElementById('ar-replay-restore-hud-btn');
+            if (overlayEl) overlayEl.classList.toggle('ar-replay-clean-view', this.replay.cleanView);
+            if (restoreBtn) restoreBtn.style.display = this.replay.cleanView ? 'inline-flex' : 'none';
+        }
+
+        _handleReplayTap() {
+            if (!this.replay || !this.lastHitPose) return;
+            const zone = this._getReplayActiveZone();
+            if (!zone || !Array.isArray(zone.anchors) || zone.anchors.length < 2) return;
+            if (this.replay.liveAnchors.length >= 2) return;
+
+            const pt = { x: this.lastHitPose.x, y: this.lastHitPose.y, z: this.lastHitPose.z };
+            if (this.replay.liveAnchors.length === 1 && distanceXZ(this.replay.liveAnchors[0], pt) < 0.4) {
+                this._flashARMessage('Éloignez R2 d\'au moins 0,40 m de R1.');
+                return;
+            }
+            const aIdx = this.replay.liveAnchors.length;
+            const refA = zone.anchors[aIdx];
+            this.replay.liveAnchors.push({
+                id: refA.id || `R${aIdx + 1}`,
+                label: refA.label || `Ancrage ${aIdx + 1}`,
+                x: pt.x,
+                y: pt.y,
+                z: pt.z
+            });
+
+            if (this.replay.liveAnchors.length === 1) {
+                this._flashARMessage(`✓ ${refA.id} posé — visez maintenant ${zone.anchors[1].id} (« ${zone.anchors[1].label} »)`);
+            } else {
+                this._recomputeReplayScene();
+                const tf = this.replay.transform;
+                const diffTxt = tf ? ` (écart base : ${formatM(tf.diffM)})` : '';
+                const vehCount = (this.replay.transformedScene && this.replay.transformedScene.vehicles.length) || 0;
+                this._flashARMessage(`🎬 Scène 3D calée — ${vehCount} véhicule(s) affiché(s)${diffTxt}`);
+                window.PlanEditor.trackEvent?.('ar_replay_calibrated', {
+                    vehicles: vehCount,
+                    diff_cm: tf ? Math.round(tf.diffM * 100) : 0,
+                    synced_from_plan: Boolean(this.replay.survey && this.replay.survey._syncedFromPlan)
+                });
+            }
+            this._updateReplayHud();
+        }
+
+        _updateReplayLiveTracking() {
+            if (!this.replay) return;
+            const pill = document.getElementById('ar-hud-tracking');
+            const distEl = document.getElementById('ar-hud-live-dist');
+            const placeBtn = document.getElementById('ar-hud-place-btn');
+            const driftBanner = document.getElementById('ar-hud-drift-banner');
+            if (driftBanner) driftBanner.style.display = 'none';
+            if (!pill || !placeBtn) return;
+
+            const zone = this._getReplayActiveZone();
+            const count = this.replay.liveAnchors.length;
+
+            if (count >= 2) {
+                const tf = this.replay.transform;
+                const okAcc = !tf || tf.diffM <= 0.30;
+                pill.textContent = tf
+                    ? (okAcc ? `✓ Scène calée (écart ${formatM(tf.diffM)})` : `⚠️ Calée (écart ${formatM(tf.diffM)})`)
+                    : '🎬 Reconstitution 3D active';
+                pill.className = okAcc ? 'ar-hud-pill locked' : 'ar-hud-pill searching';
+                if (distEl) distEl.style.display = 'none';
+                return;
+            }
+
+            const targetAnchor = zone && zone.anchors ? zone.anchors[count] : null;
+            if (this.lastHitPose) {
+                pill.textContent = 'Sol détecté ✓';
+                pill.className = 'ar-hud-pill locked';
+                placeBtn.disabled = false;
+                if (count === 0) {
+                    placeBtn.textContent = `📍 Poser ${targetAnchor ? targetAnchor.id : 'R1'}`;
+                    if (distEl) distEl.style.display = 'none';
+                } else {
+                    placeBtn.textContent = `🎬 Poser ${targetAnchor ? targetAnchor.id : 'R2'} et afficher la scène`;
+                    if (distEl && zone && zone.anchors && zone.anchors.length >= 2) {
+                        const liveD = distanceXZ(this.replay.liveAnchors[0], this.lastHitPose);
+                        const expD = distanceXZ(zone.anchors[0], zone.anchors[1]);
+                        const gap = Math.abs(liveD - expD);
+                        const matchBadge = gap <= 0.20 ? ' ✓' : '';
+                        distEl.textContent = `Distance : ${formatM(liveD)} / attendu ${formatM(expD)} (écart ${formatM(gap)})${matchBadge}`;
+                        distEl.style.display = 'inline-block';
+                    }
+                }
+            } else {
+                pill.textContent = 'Bougez lentement le téléphone vers le sol…';
+                pill.className = 'ar-hud-pill searching';
+                placeBtn.disabled = true;
+                placeBtn.textContent = count === 0 ? '📍 Poser R1' : '🎬 Poser R2';
+                if (distEl) distEl.style.display = 'none';
+            }
+        }
+
+        _updateReplayHud() {
+            if (!this.replay) return;
+            const zone = this._getReplayActiveZone();
+            if (!zone) return;
+
+            const overlayEl = document.getElementById('ar-xr-overlay');
+            if (overlayEl) {
+                overlayEl.classList.add('ar-replay-mode');
+                overlayEl.classList.remove('ar-grid-active');
+            }
+
+            // Masquer tous les panneaux dédiés à la capture (relevé)
+            const hideIds = [
+                'ar-hud-mode-switch', 'ar-hud-anchor-name-box', 'ar-hud-poi-box',
+                'ar-hud-area-box', 'ar-hud-marking-box', 'ar-grid-overlay',
+                'ar-grid-recenter-btn', 'ar-grid-orient-btn', 'ar-hud-visibility-label',
+                'ar-hud-autowidth-btn', 'ar-hud-closearea-btn', 'ar-hud-closemarking-btn',
+                'ar-hud-newzone-btn', 'ar-hud-redo-btn', 'ar-hud-finish-btn', 'ar-hud-drift-banner'
+            ];
+            for (const id of hideIds) {
+                const el = document.getElementById(id);
+                if (el) el.style.display = 'none';
+            }
+
+            const count = this.replay.liveAnchors.length;
+            const isCalibrated = count >= 2;
+
+            // Sélecteur de zone si le relevé en comporte plusieurs
+            const zoneBar = document.getElementById('ar-replay-zone-bar');
+            const zoneSelect = document.getElementById('ar-replay-zone-select');
+            if (zoneBar && zoneSelect) {
+                if (this.replay.zones.length > 1) {
+                    zoneBar.style.display = 'flex';
+                    if (zoneSelect.options.length !== this.replay.zones.length) {
+                        zoneSelect.innerHTML = '';
+                        this.replay.zones.forEach((z, idx) => {
+                            const opt = document.createElement('option');
+                            opt.value = String(idx);
+                            opt.textContent = `Zone ${idx + 1} : ${z.anchors[0].id}↔${z.anchors[1].id} (${formatM(z.anchorDistanceM)})`;
+                            zoneSelect.appendChild(opt);
+                        });
+                    }
+                    zoneSelect.value = String(this.replay.activeZoneIdx);
+                } else {
+                    zoneBar.style.display = 'none';
+                }
+            }
+
+            // Panneaux spécifiques Reconstitution
+            const filtersBar = document.getElementById('ar-replay-filters-bar');
+            const finePanel = document.getElementById('ar-replay-fine-panel');
+            const modelsPanel = document.getElementById('ar-replay-models-panel');
+            const btnModels = document.getElementById('ar-replay-models-btn');
+            const btnAdjust = document.getElementById('ar-replay-adjust-btn');
+            const btnRealign = document.getElementById('ar-replay-realign-btn');
+            const btnClean = document.getElementById('ar-replay-clean-btn');
+            const btnUndo = document.getElementById('ar-hud-undo-btn');
+            const placeBtn = document.getElementById('ar-hud-place-btn');
+
+            if (filtersBar) {
+                filtersBar.style.display = isCalibrated ? 'flex' : 'none';
+                filtersBar.querySelectorAll('.ar-replay-filter-chip').forEach((chip) => {
+                    const key = chip.dataset.layer;
+                    if (key && key in this.replay.showLayers) {
+                        chip.classList.toggle('active', Boolean(this.replay.showLayers[key]));
+                    }
+                });
+            }
+            if (modelsPanel) {
+                modelsPanel.style.display = (isCalibrated && this.replay.modelsPanelOpen) ? 'flex' : 'none';
+            }
+            if (btnModels) {
+                btnModels.style.display = isCalibrated ? 'inline-flex' : 'none';
+                btnModels.classList.toggle('active', Boolean(this.replay.modelsPanelOpen));
+            }
+            if (finePanel) {
+                finePanel.style.display = (isCalibrated && this.replay.finePanelOpen) ? 'flex' : 'none';
+            }
+            if (btnAdjust) {
+                btnAdjust.style.display = isCalibrated ? 'inline-flex' : 'none';
+                btnAdjust.classList.toggle('active', Boolean(this.replay.finePanelOpen));
+            }
+            if (btnRealign) {
+                btnRealign.style.display = isCalibrated ? 'inline-flex' : 'none';
+            }
+            if (btnClean) {
+                btnClean.style.display = isCalibrated ? 'inline-flex' : 'none';
+            }
+            if (btnUndo) {
+                btnUndo.style.display = (!isCalibrated && count === 1) ? 'inline-flex' : 'none';
+                btnUndo.disabled = count !== 1;
+                const undoSub = document.getElementById('ar-hud-undo-sub');
+                if (undoSub) undoSub.textContent = count === 1 ? (zone.anchors[0].id || 'R1') : '';
+            }
+            if (placeBtn) {
+                placeBtn.style.display = isCalibrated ? 'none' : 'block';
+            }
+
+            const stepEl = document.getElementById('ar-hud-step');
+            const subEl = document.getElementById('ar-hud-substep');
+            const summaryEl = document.getElementById('ar-hud-summary');
+
+            const a1 = zone.anchors[0];
+            const a2 = zone.anchors[1];
+            if (count === 0) {
+                if (stepEl) stepEl.textContent = `🎬 Reconstitution (1/2) — Viser ${a1.id} : ${a1.label}`;
+                if (subEl) subEl.textContent = `Placez le réticule sur le repère fixe « ${a1.label} » au sol (base attendue : ${formatM(zone.anchorDistanceM)}).`;
+            } else if (count === 1) {
+                if (stepEl) stepEl.textContent = `🎬 Reconstitution (2/2) — Viser ${a2.id} : ${a2.label}`;
+                if (subEl) subEl.textContent = `Visez « ${a2.label} » à environ ${formatM(zone.anchorDistanceM)} de ${a1.id} pour afficher la scène 3D.`;
+            } else {
+                const sc = this.replay.transformedScene;
+                const vCount = sc ? sc.vehicles.length : 0;
+                const syncBadge = (this.replay.survey && this.replay.survey._syncedFromPlan) ? ' • Sync plan ✓' : '';
+                if (stepEl) stepEl.textContent = `🎬 Scène d'accident reconstituée (1:1)${syncBadge}`;
+                if (subEl) subEl.textContent = `Déplacez-vous autour de la scène (${vCount} véhicule${vCount > 1 ? 's' : ''}). Utilisez « Ajuster » pour affiner ou « Vue dégagée » pour observer.`;
+            }
+
+            if (summaryEl) {
+                const sc = this.replay.transformedScene;
+                const totV = sc ? sc.vehicles.length : (this.replay.survey.vehicles || []).length;
+                const totL = sc ? sc.landmarks.length : (this.replay.survey.landmarks || []).length;
+                const totA = sc ? sc.areas.length : (this.replay.survey.areas || []).length;
+                const totM = sc ? sc.markings.length : (this.replay.survey.markings || []).length;
+                const extra = [
+                    totL > 0 ? `${totL} repère(s)` : '',
+                    totA > 0 ? `${totA} zone(s)` : '',
+                    totM > 0 ? `${totM} marquage(s)` : ''
+                ].filter(Boolean).join(' • ');
+                const fineInfo = (isCalibrated && (this.replay.fine.rotDeg !== 0 || this.replay.fine.elevY !== 0 || Math.hypot(this.replay.fine.offsetX, this.replay.fine.offsetZ) > 0.01))
+                    ? ` • Ajust. ${this.replay.fine.rotDeg >= 0 ? '+' : ''}${this.replay.fine.rotDeg}°`
+                    : '';
+                summaryEl.textContent = `Reconstitution • ${totV} véhicule(s)${extra ? ' • ' + extra : ''}${fineInfo}`;
+            }
+
+            // Synchroniser l'opacité & style dans le panneau fin
+            const opRange = document.getElementById('ar-replay-opacity-range');
+            const opVal = document.getElementById('ar-replay-opacity-val');
+            const pct = Math.round((this.replay.opacity || 0.90) * 100);
+            if (opRange) opRange.value = String(pct);
+            if (opVal) opVal.textContent = `${pct}%`;
+            document.querySelectorAll('.ar-replay-style-btn').forEach((b) => {
+                b.classList.toggle('active', b.dataset.style === this.replay.renderStyle);
+            });
+            document.querySelectorAll('.ar-replay-faces-btn').forEach((b) => {
+                b.classList.toggle('active', b.dataset.faces === (this.replay.faceMode || '4'));
+            });
+            const edgesBtn = document.getElementById('ar-replay-edges-btn');
+            if (edgesBtn) {
+                edgesBtn.classList.toggle('active', this.replay.showEdges !== false);
+            }
+            if (isCalibrated && this.replay.finePanelOpen) {
+                this._renderReplayVehicleModelPicker();
+            }
         }
 
         // ---------------------------------------------------------------------
@@ -2178,7 +3997,7 @@
         async startARSession() {
             // Sur iPhone / iPad hors App Clip (WebXR non encore présent), activer Variant Launch à la demande uniquement maintenant
             if (this._isIOS && !this.xrSupported) {
-                await this._triggerIOSVariantLaunch();
+                await this._triggerIOSVariantLaunch('capture');
                 return;
             }
 
@@ -2187,6 +4006,58 @@
                 return;
             }
 
+            this.replay = null;
+            // Initialiser l'état de capture multi-zones (chaque zone possède ses 2 repères + véhicules + repères uniques + zones au sol + marquages)
+            this.capture = {
+                zones: [
+                    { id: 1, anchors: [], vehicles: [], landmarks: [], areas: [], markings: [] }
+                ],
+                captureMode: 'vehicle', // 'vehicle' | 'grid' | 'landmark' | 'area' | 'marking'
+                gridBox: null,          // gabarit 3D bleu ajustable à distance
+                history: [],            // pile chronologique d'actions pour ↩ Annuler
+                currentVehiclePts: [],  // [rear, front, side]
+                currentAreaPts: [],     // sommets de la zone au sol en cours de tracé
+                currentAreaType: 'debris', // 'debris' | 'hydrocarbure'
+                currentMarkingStart: null, // { x, y, z, snapDir, snapped, fromChain }
+                currentMarkingParts: [],   // tronçons indépendants du marquage en cours
+                currentMarkingType: 'solid_line',
+                currentMarkingWidthM: WALLONIA_MARKINGS.solid_line.widthM,
+                currentMarkingChained: Boolean(WALLONIA_MARKINGS.solid_line.defaultChained),
+                autoScanEnabled: false,
+                currentAutoMarking: null,
+                lastAutoDetectMs: 0,
+                showCapturedItems: true,
+                nextLetterCode: 65,     // 'A'
+                nextAnchorNumber: 1,    // R1, R2, R3, R4...
+                nextLandmarkNumber: 1,  // P1, P2, ...
+                nextAreaNumber: 1,      // Z1, Z2, ...
+                nextMarkingNumber: 1,   // M1, M2, ...
+                driftBlocked: false,
+                redoStack: [],
+                gps: null
+            };
+
+            // Géolocalisation GPS en tâche de fond (optionnelle)
+            if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition(
+                    (pos) => {
+                        if (this.capture) {
+                            this.capture.gps = {
+                                lat: round5(pos.coords.latitude),
+                                lon: round5(pos.coords.longitude),
+                                accuracyM: Math.round(pos.coords.accuracy || 0)
+                            };
+                        }
+                    },
+                    () => {},
+                    { enableHighAccuracy: true, timeout: 6000 }
+                );
+            }
+
+            await this._openWebXRSession('capture');
+        }
+
+        async _openWebXRSession(mode = 'capture') {
             const overlayEl = document.getElementById('ar-xr-overlay');
             const glCanvas = document.getElementById('ar-xr-canvas');
             if (!overlayEl || !glCanvas) return;
@@ -2218,54 +4089,8 @@
             };
             overlayEl.addEventListener('beforexrselect', this._overlayBeforeXRSelectHandler);
 
-            // Initialiser l'état de capture multi-zones (chaque zone possède ses 2 repères + véhicules + repères uniques + zones au sol + marquages)
-            this.capture = {
-                zones: [
-                    { id: 1, anchors: [], vehicles: [], landmarks: [], areas: [], markings: [] }
-                ],
-                captureMode: 'vehicle', // 'vehicle' | 'grid' | 'landmark' | 'area' | 'marking'
-                gridBox: null,          // gabarit 3D bleu ajustable à distance
-                history: [],            // pile chronologique d'actions pour ↩ Annuler
-                currentVehiclePts: [],  // [rear, front, side]
-                currentAreaPts: [],     // sommets de la zone au sol en cours de tracé
-                currentAreaType: 'debris', // 'debris' | 'hydrocarbure'
-                currentMarkingStart: null, // { x, y, z, snapDir, snapped, fromChain }
-                currentMarkingParts: [],   // tronçons indépendants du marquage en cours
-                currentMarkingType: 'solid_line',
-                currentMarkingWidthM: WALLONIA_MARKINGS.solid_line.widthM,
-                currentMarkingChained: Boolean(WALLONIA_MARKINGS.solid_line.defaultChained),
-                autoScanEnabled: false,
-                currentAutoMarking: null,
-                lastAutoDetectMs: 0,
-                showCapturedItems: true,
-                nextLetterCode: 65,     // 'A'
-                nextAnchorNumber: 1,    // R1, R2, R3, R4...
-                nextLandmarkNumber: 1,  // P1, P2, ...
-                nextAreaNumber: 1,      // Z1, Z2, ...
-                nextMarkingNumber: 1,   // M1, M2, ...
-                driftBlocked: false,
-                redoStack: [],
-                gps: null
-            };
             this.lastViewerPose = null;
             this.lastHitPose = null;
-
-            // Géolocalisation GPS en tâche de fond (optionnelle)
-            if (navigator.geolocation) {
-                navigator.geolocation.getCurrentPosition(
-                    (pos) => {
-                        if (this.capture) {
-                            this.capture.gps = {
-                                lat: round5(pos.coords.latitude),
-                                lon: round5(pos.coords.longitude),
-                                accuracyM: Math.round(pos.coords.accuracy || 0)
-                            };
-                        }
-                    },
-                    () => {},
-                    { enableHighAccuracy: true, timeout: 6000 }
-                );
-            }
 
             try {
                 const gl = glCanvas.getContext('webgl', { xrCompatible: true, alpha: true, premultipliedAlpha: true, antialias: true });
@@ -2351,11 +4176,36 @@
 
                 this.closeModal();
                 overlayEl.style.display = 'flex';
-                this._syncVisibilityToggleUI();
-                this._updateARHud();
-                window.PlanEditor.trackEvent?.('ar_session_start', {
-                    platform: this._isIOS ? 'ios-vlaunch' : 'android-webxr'
-                });
+                if (mode === 'replay' && this.replay) {
+                    this._setReplayCleanView(false);
+                    this._updateReplayHud();
+                    window.PlanEditor.trackEvent?.('ar_replay_session_start', {
+                        platform: this._isIOS ? 'ios-vlaunch' : 'android-webxr',
+                        synced_from_plan: Boolean(this.replay.survey && this.replay.survey._syncedFromPlan)
+                    });
+                } else {
+                    overlayEl.classList.remove('ar-replay-mode', 'ar-replay-clean-view');
+                    ['ar-replay-zone-bar', 'ar-replay-filters-bar', 'ar-replay-fine-panel',
+                     'ar-replay-models-panel', 'ar-replay-models-btn',
+                     'ar-replay-adjust-btn', 'ar-replay-realign-btn', 'ar-replay-clean-btn',
+                     'ar-replay-restore-hud-btn'].forEach((id) => {
+                        const el = document.getElementById(id);
+                        if (el) el.style.display = 'none';
+                    });
+                    const visLbl = document.getElementById('ar-hud-visibility-label');
+                    if (visLbl) visLbl.style.display = '';
+                    const btnUndo = document.getElementById('ar-hud-undo-btn');
+                    if (btnUndo) btnUndo.style.display = '';
+                    const btnFinish = document.getElementById('ar-hud-finish-btn');
+                    if (btnFinish) btnFinish.style.display = '';
+                    const placeBtn = document.getElementById('ar-hud-place-btn');
+                    if (placeBtn) placeBtn.style.display = '';
+                    this._syncVisibilityToggleUI();
+                    this._updateARHud();
+                    window.PlanEditor.trackEvent?.('ar_session_start', {
+                        platform: this._isIOS ? 'ios-vlaunch' : 'android-webxr'
+                    });
+                }
 
                 session.requestAnimationFrame((t, frame) => this._onXRFrame(t, frame));
             } catch (err) {
@@ -2443,7 +4293,68 @@
                     rightZ
                 };
             }
-            if (pose && this.renderer) {
+            if (pose && this.renderer && this.replay) {
+                const rep = this.replay;
+                const isCalibrated = rep.liveAnchors.length >= 2 && Boolean(rep.transformedScene);
+                const sc = rep.transformedScene;
+                const sl = rep.showLayers || {};
+                const rAnchors = isCalibrated
+                    ? (sl.anchors !== false ? sc.anchors : [])
+                    : rep.liveAnchors;
+                const rVehicles = (isCalibrated && sl.vehicles !== false) ? sc.vehicles : [];
+                const rLandmarks = (isCalibrated && sl.landmarks !== false) ? sc.landmarks : [];
+                const rAreas = (isCalibrated && sl.areas !== false) ? sc.areas : [];
+                const rMarkings = (isCalibrated && sl.markings !== false) ? sc.markings : [];
+                const modelsMgr = this._getModelsManager();
+                for (let vi = 0; vi < pose.views.length; vi++) {
+                    const view = pose.views[vi];
+                    const vp = baseLayer.getViewport(view);
+                    gl.viewport(vp.x, vp.y, vp.width, vp.height);
+                    const vPos = view.transform && view.transform.position
+                        ? { x: view.transform.position.x, y: view.transform.position.y, z: view.transform.position.z }
+                        : this.lastViewerPose;
+                    const replayOpts = {
+                        style: rep.renderStyle || 'silhouette',
+                        faceMode: rep.faceMode === '1' ? '1' : '4',
+                        showEdges: rep.showEdges !== false,
+                        opacity: Number(rep.opacity) || 0.90,
+                        viewerPos: vPos,
+                        modelsManager: modelsMgr
+                    };
+                    this.renderer.render(
+                        view.projectionMatrix,
+                        view.transform.inverse.matrix,
+                        isCalibrated ? null : hitMatrix,
+                        rAnchors,
+                        rVehicles,
+                        [],
+                        this.lastHitPose,
+                        rLandmarks,
+                        null,
+                        rAreas,
+                        null,
+                        rMarkings,
+                        null,
+                        replayOpts
+                    );
+                    if (vi === 0) {
+                        this._updateWorldLabels(
+                            view.projectionMatrix,
+                            view.transform.inverse.matrix,
+                            isCalibrated ? (sl.labels !== false) : (rep.liveAnchors.length > 0),
+                            rAnchors,
+                            rVehicles,
+                            rLandmarks,
+                            rAreas,
+                            rMarkings
+                        );
+                    }
+                }
+                const gridOverlay = document.getElementById('ar-grid-overlay');
+                if (gridOverlay && gridOverlay.style.display !== 'none') {
+                    gridOverlay.style.display = 'none';
+                }
+            } else if (pose && this.renderer) {
                 const activeZone = this._getActiveCaptureZone();
                 const showCaptured = !this.capture || this.capture.showCapturedItems !== false;
                 const allAnchors = this.capture
@@ -3249,7 +5160,14 @@
             }
             for (const v of (vehicles || [])) {
                 if (!v || !v.center) continue;
-                items.push({ text: '🚗 Véhicule ' + (v.letter || ''), x: v.center.x, y: (v.groundY || 0) + 0.04, z: v.center.z, cls: 'vehicle' });
+                const isRep = Boolean(this.replay);
+                const roofOffset = isRep
+                    ? ((Number(v.heightM) || 1.45) + 0.16)
+                    : 0.04;
+                const lblTxt = isRep
+                    ? `🚗 Véhicule ${v.letter || ''} (${formatM(v.lengthM)} × ${formatM(v.widthM)} × ${formatM(Number(v.heightM) || 1.45)})`
+                    : ('🚗 Véhicule ' + (v.letter || ''));
+                items.push({ text: lblTxt, x: v.center.x, y: (v.groundY || 0) + roofOffset, z: v.center.z, cls: 'vehicle' });
             }
             for (const lm of (landmarks || [])) {
                 if (!lm) continue;
@@ -3612,6 +5530,10 @@
         }
 
         _updateARLiveTracking() {
+            if (this.replay) {
+                this._updateReplayLiveTracking();
+                return;
+            }
             const pill = document.getElementById('ar-hud-tracking');
             const distEl = document.getElementById('ar-hud-live-dist');
             const placeBtn = document.getElementById('ar-hud-place-btn');
@@ -3825,6 +5747,10 @@
         }
 
         async _captureCurrentHitPoint() {
+            if (this.replay) {
+                this._handleReplayTap();
+                return;
+            }
             if (!this.capture) return;
             const zone = this._getActiveCaptureZone();
             if (!zone) return;
@@ -4298,6 +6224,15 @@
         }
 
         _undoLastARPoint() {
+            if (this.replay) {
+                if (this.replay.liveAnchors.length > 0) {
+                    this.replay.liveAnchors.pop();
+                    this.replay.transform = null;
+                    this.replay.transformedScene = null;
+                    this._updateReplayHud();
+                }
+                return;
+            }
             if (!this.capture) return;
             const zone = this._getActiveCaptureZone();
             if (!zone) return;
@@ -4675,6 +6610,8 @@
 
                 if (validZones.length >= 1) {
                     const first = validZones[0];
+                    this._planZoneTransforms = {};
+                    this._planAlignedVehicleMap = {};
                     this.currentSurvey = {
                         format: SURVEY_FORMAT,
                         version: SURVEY_VERSION,
@@ -4750,8 +6687,11 @@
                     this._overlayBeforeXRSelectHandler = null;
                 }
                 overlayEl.style.display = 'none';
-                overlayEl.classList.remove('ar-grid-active');
+                overlayEl.classList.remove('ar-grid-active', 'ar-replay-mode', 'ar-replay-clean-view');
             }
+            this.replay = null;
+            const restoreBtn = document.getElementById('ar-replay-restore-hud-btn');
+            if (restoreBtn) restoreBtn.style.display = 'none';
             const gridOverlay = document.getElementById('ar-grid-overlay');
             if (gridOverlay) gridOverlay.style.display = 'none';
             const worldLabels = document.getElementById('ar-world-labels');
@@ -4871,6 +6811,8 @@
                         return;
                     }
                     this.currentSurvey = validated;
+                    this._planZoneTransforms = {};
+                    this._planAlignedVehicleMap = {};
                     this._renderSurveySummary();
                 } catch (err) {
                     console.error('❌ [AR] Erreur lecture JSON:', err);
@@ -4913,6 +6855,9 @@
                         vehicles.push({
                             letter: String(v.letter || String.fromCharCode(65 + i)).trim().toUpperCase() || 'A',
                             color: v.color || '#000000',
+                            ...(v.arColor ? { arColor: String(v.arColor) } : {}),
+                            ...(v.arModelId ? { arModelId: String(v.arModelId) } : {}),
+                            ...(Number(v.heightM) >= 0.40 ? { heightM: Number(v.heightM) } : {}),
                             rear: v.rear || null,
                             front: v.front || null,
                             side: v.side || null,
@@ -5097,7 +7042,10 @@
             const zoneCountTxt = zones.length > 1
                 ? `<strong>${zones.length} zones d'ancrage</strong> • ${totalVeh} véhicule(s)${lmMetaTxt}${areaMetaTxt}${mkMetaTxt}`
                 : `Base R1 ↔ R2 : <strong>${formatM(zones[0].anchorDistanceM)}</strong> • ${totalVeh} véhicule(s)${lmMetaTxt}${areaMetaTxt}${mkMetaTxt}`;
-            metaEl.innerHTML = `<strong>Relevé prêt</strong> (${dateStr})<br>${zoneCountTxt}${gpsStr}`;
+            const syncedBadge = (this._planZoneTransforms && Object.keys(this._planZoneTransforms).length > 0)
+                ? ' • <span style="color:#4ade80;font-weight:600;">✓ Calé &amp; synchronisé avec le plan</span>'
+                : '';
+            metaEl.innerHTML = `<strong>Relevé prêt</strong> (${dateStr})${syncedBadge}<br>${zoneCountTxt}${gpsStr}`;
 
             const anchorsListEl = document.getElementById('ar-survey-anchors-list');
             if (anchorsListEl) anchorsListEl.innerHTML = '';
@@ -5146,7 +7094,7 @@
                     row.innerHTML = `
                         <span class="ar-veh-badge">Véhicule ${escapeHtml(v.letter)}</span>
                         <span class="ar-veh-dims">${formatM(v.lengthM)} × ${formatM(v.widthM)}</span>
-                        <input type="color" class="ar-veh-color" value="${v.color || '#000000'}" title="Couleur du véhicule">
+                        <input type="color" class="ar-veh-color" value="${v.color || '#000000'}" title="Couleur du véhicule sur le plan">
                     `;
                     const colorInp = row.querySelector('.ar-veh-color');
                     colorInp.addEventListener('input', (e) => {
@@ -5154,6 +7102,7 @@
                     });
                     targetContainer.appendChild(row);
                 });
+                this._renderImportedModelsChips();
 
                 (z.landmarks || []).forEach((lm, lIdx) => {
                     const row = document.createElement('div');
@@ -5255,6 +7204,7 @@
             if (btnShare) {
                 btnShare.style.display = (typeof navigator.share === 'function') ? 'inline-flex' : 'none';
             }
+            this._syncReplayLaunchButton();
         }
 
         // ---------------------------------------------------------------------
@@ -5736,12 +7686,21 @@
             this._clearAlignPreviewObjects();
 
             let placedCount = 0;
-            for (const v of zone.vehicles) {
+            this._planZoneTransforms[zone.id] = {
+                arMid: transform.arMid,
+                planMid: transform.planMid,
+                pxPerM: transform.pxPerM,
+                dTheta: transform.dTheta
+            };
+            this._planAlignedVehicleMap[zone.id] = [];
+
+            for (let vIdx = 0; vIdx < zone.vehicles.length; vIdx++) {
+                const v = zone.vehicles[vIdx];
                 const centerPlan = transform.mapPoint(v.center);
                 const angleDeg = transform.mapHeadingDeg(v.headingRad);
 
                 if (this.toolsManager && typeof this.toolsManager.addCarToCanvas === 'function') {
-                    this.toolsManager.addCarToCanvas(
+                    const addedCar = this.toolsManager.addCarToCanvas(
                         v.widthM,
                         v.lengthM,
                         v.letter,
@@ -5755,6 +7714,12 @@
                             angle: angleDeg
                         }
                     );
+                    if (addedCar && addedCar.id) {
+                        this._planAlignedVehicleMap[zone.id].push({
+                            vIdx,
+                            planVehicleId: addedCar.id
+                        });
+                    }
                     placedCount++;
                 }
             }

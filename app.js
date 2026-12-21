@@ -108,6 +108,11 @@
                 ? new window.PlanEditor.GuideManager(state)
                 : null;
 
+            // 🧊 Modèles 3D AR (9 véhicules standards + créateur PC de cubes photo + import mobile)
+            const arModelsManager = window.PlanEditor.ARModelsManager
+                ? new window.PlanEditor.ARModelsManager()
+                : null;
+
             // 📱 Relevé véhicules en Réalité Augmentée (WebXR Android, expérimental)
             const arSurveyManager = window.PlanEditor.ARSurveyManager
                 ? new window.PlanEditor.ARSurveyManager(state, layerManager, toolsManager, eventManager)
@@ -128,6 +133,7 @@
                 projectManager,
                 layerTransformManager,
                 guideManager,
+                arModelsManager,
                 arSurveyManager
             };
 
@@ -147,6 +153,12 @@
                 if (guideManager) {
                     guideManager.init();
                     console.log('✅ Guide initialisé');
+                }
+
+                // 🧊 Initialisation des modèles 3D AR (avant le module AR)
+                if (arModelsManager) {
+                    arModelsManager.init();
+                    console.log('✅ Modèles 3D AR initialisés');
                 }
 
                 // 📱 Initialisation du module AR (WebXR Android, expérimental)

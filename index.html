@@ -7,15 +7,15 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#1e293b">
-    <link rel="manifest" href="manifest.json?v=20261221-103508">
-    <link rel="icon" type="image/jpeg" href="logo.jpg?v=20261221-103508">
-    <link rel="apple-touch-icon" href="logo.jpg?v=20261221-103508">
+    <link rel="manifest" href="manifest.json?v=20261221-200716">
+    <link rel="icon" type="image/jpeg" href="logo.jpg?v=20261221-200716">
+    <link rel="apple-touch-icon" href="logo.jpg?v=20261221-200716">
     <title>Francis 2.0</title>
     <!-- Ajout de la bibliothèque Fabric.js -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
     <!-- Ajout de la bibliothèque jsPDF -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=20261221-103508">
+    <link rel="stylesheet" href="style.css?v=20261221-200716">
     <!-- Variant Launch SDK (WebXR AR sur iPhone via App Clip — palier gratuit 3 000 vues/mois)
          IMPORTANT : le script n'est JAMAIS chargé sur PC, Android ni en navigation Safari normale.
          Il est injecté ici UNIQUEMENT sur iOS lorsque la page est ouverte via l'App Clip pour un relevé AR (?ar_ios=1). -->
@@ -1336,12 +1336,32 @@
                     </div>
                 </div>
 
+                <div class="ar-card ar-models-card">
+                    <h3>3. Modèles 3D de reconstitution (Cube photo)</h3>
+                    <p>9 types de véhicules standards (avec hauteur par défaut) sont intégrés. Vous pouvez aussi <strong>créer sur PC un modèle personnalisé</strong> avec vos propres photos (ex. photos de l'accident) puis l'importer sur mobile.</p>
+                    <div class="ar-models-card-actions">
+                        <button type="button" id="btn-ar-open-model-creator" class="ar-btn secondary">
+                            🧊 Créer un modèle 3D (PC)
+                        </button>
+                        <button type="button" id="btn-ar-import-custom-model" class="ar-btn secondary">
+                            📥 Importer un modèle 3D (.json)
+                        </button>
+                        <input type="file" id="ar-custom-model-file-input" accept=".json,application/json,text/plain" style="display: none;">
+                    </div>
+                    <div id="ar-modal-custom-models-list" class="ar-custom-models-chips" style="display: none;"></div>
+                </div>
+
                 <div id="ar-survey-summary-box" class="ar-summary-box" style="display: none;">
                     <div id="ar-survey-meta" class="ar-survey-meta"></div>
                     <div id="ar-survey-anchors-list" class="ar-anchors-list"></div>
                     <div id="ar-survey-vehicles-list" class="ar-vehicles-list"></div>
+                    <div class="ar-summary-model-bar">
+                        <button type="button" id="btn-ar-summary-import-model" class="ar-btn secondary small">📥 Importer un modèle 3D (PC)</button>
+                        <div id="ar-summary-custom-models-list" class="ar-custom-models-chips" style="display: none;"></div>
+                    </div>
                     <div class="ar-summary-actions">
                         <button type="button" id="btn-ar-start-align" class="ar-btn primary">🎯 Caler sur le plan (2 clics)</button>
+                        <button type="button" id="btn-ar-start-replay" class="ar-btn replay" style="display: none;" disabled>🎬 Reconstituer en AR</button>
                         <button type="button" id="btn-ar-download-json" class="ar-btn secondary">💾 Télécharger .json</button>
                         <button type="button" id="btn-ar-share-json" class="ar-btn secondary" style="display: none;">📤 Partager</button>
                         <button type="button" id="btn-ar-clear-survey" class="ar-btn cancel">Effacer</button>
@@ -1351,10 +1371,224 @@
         </div>
     </div>
 
+    <!-- Modale Créateur de Modèle 3D AR (Cube photo sur PC -> export JSON pour mobile) -->
+    <div id="ar-model-creator-modal" class="modal" style="z-index: 16200; align-items: center; justify-content: center;">
+        <div class="modal-content ar-mc-modal-content">
+            <header class="modal-header" style="padding-bottom: 10px; margin-bottom: 10px;">
+                <h2 style="font-size: 16px; margin: 0;">🧊 Créateur de modèle 3D AR <span class="ar-exp-badge">Cube photo</span></h2>
+                <span class="close-button" id="close-ar-model-creator-modal">×</span>
+            </header>
+            <main class="modal-body ar-mc-body">
+                <div class="ar-mc-layout">
+                    <div class="ar-mc-left">
+                        <div class="ar-mc-section">
+                            <div class="ar-mc-field-row">
+                                <label class="ar-mc-field" style="flex: 1.6;">
+                                    <span>Nom du modèle</span>
+                                    <input type="text" id="ar-mc-name-input" maxlength="60" placeholder="ex. Clio grise accidentée — V1">
+                                </label>
+                                <label class="ar-mc-field" style="flex: 0.9;">
+                                    <span>Hauteur véhicule (m)</span>
+                                    <input type="number" id="ar-mc-height-input" min="0.40" max="4.50" step="0.01" value="1.45">
+                                </label>
+                            </div>
+                            <div class="ar-mc-presets-row">
+                                <span class="ar-mc-presets-lbl">Hauteurs std :</span>
+                                <button type="button" class="ar-mc-h-preset" data-h="1.45">Citadine 1,45m</button>
+                                <button type="button" class="ar-mc-h-preset" data-h="1.64">SUV 1,64m</button>
+                                <button type="button" class="ar-mc-h-preset" data-h="1.84">Ludospace 1,84m</button>
+                                <button type="button" class="ar-mc-h-preset" data-h="1.98">Fourgon 1,98m</button>
+                                <button type="button" class="ar-mc-h-preset" data-h="3.20">Camion 3,20m</button>
+                            </div>
+                            <p class="ar-mc-hint">ℹ️ La <strong>longueur</strong> et la <strong>largeur</strong> seront automatiquement reprises des mesures du relevé AR lors de la reconstitution.</p>
+                        </div>
+
+                        <div class="ar-mc-section">
+                            <div class="ar-mc-section-title">Photos des faces du cube (ex. photos prises sur les lieux)</div>
+                            <div class="ar-mc-faces-grid">
+                                <div class="ar-mc-face-slot" id="ar-mc-slot-front">
+                                    <div class="ar-mc-face-head"><strong>Avant</strong></div>
+                                    <div class="ar-mc-thumb" id="ar-mc-thumb-front">+ Photo</div>
+                                    <input type="file" id="ar-mc-file-front" accept="image/*" style="display: none;">
+                                    <div class="ar-mc-face-btns">
+                                        <button type="button" id="ar-mc-pick-front" class="ar-mc-mini-btn primary">📷</button>
+                                        <button type="button" id="ar-mc-flip-front" class="ar-mc-mini-btn" title="Inverser horizontalement" disabled>⇄</button>
+                                        <button type="button" id="ar-mc-rot-front" class="ar-mc-mini-btn" title="Pivoter 90°" disabled>↻</button>
+                                        <button type="button" id="ar-mc-clear-front" class="ar-mc-mini-btn del" title="Retirer" disabled>✕</button>
+                                    </div>
+                                </div>
+                                <div class="ar-mc-face-slot" id="ar-mc-slot-rear">
+                                    <div class="ar-mc-face-head"><strong>Arrière</strong></div>
+                                    <div class="ar-mc-thumb" id="ar-mc-thumb-rear">+ Photo</div>
+                                    <input type="file" id="ar-mc-file-rear" accept="image/*" style="display: none;">
+                                    <div class="ar-mc-face-btns">
+                                        <button type="button" id="ar-mc-pick-rear" class="ar-mc-mini-btn primary">📷</button>
+                                        <button type="button" id="ar-mc-flip-rear" class="ar-mc-mini-btn" title="Inverser horizontalement" disabled>⇄</button>
+                                        <button type="button" id="ar-mc-rot-rear" class="ar-mc-mini-btn" title="Pivoter 90°" disabled>↻</button>
+                                        <button type="button" id="ar-mc-clear-rear" class="ar-mc-mini-btn del" title="Retirer" disabled>✕</button>
+                                    </div>
+                                </div>
+                                <div class="ar-mc-face-slot" id="ar-mc-slot-left">
+                                    <div class="ar-mc-face-head"><strong>Côté gauche</strong></div>
+                                    <div class="ar-mc-thumb" id="ar-mc-thumb-left">+ Photo</div>
+                                    <input type="file" id="ar-mc-file-left" accept="image/*" style="display: none;">
+                                    <div class="ar-mc-face-btns">
+                                        <button type="button" id="ar-mc-pick-left" class="ar-mc-mini-btn primary">📷</button>
+                                        <button type="button" id="ar-mc-flip-left" class="ar-mc-mini-btn" title="Inverser horizontalement" disabled>⇄</button>
+                                        <button type="button" id="ar-mc-rot-left" class="ar-mc-mini-btn" title="Pivoter 90°" disabled>↻</button>
+                                        <button type="button" id="ar-mc-clear-left" class="ar-mc-mini-btn del" title="Retirer" disabled>✕</button>
+                                    </div>
+                                </div>
+                                <div class="ar-mc-face-slot" id="ar-mc-slot-right">
+                                    <div class="ar-mc-face-head"><strong>Côté droit</strong></div>
+                                    <div class="ar-mc-thumb" id="ar-mc-thumb-right">+ Photo</div>
+                                    <input type="file" id="ar-mc-file-right" accept="image/*" style="display: none;">
+                                    <div class="ar-mc-face-btns">
+                                        <button type="button" id="ar-mc-pick-right" class="ar-mc-mini-btn primary">📷</button>
+                                        <button type="button" id="ar-mc-flip-right" class="ar-mc-mini-btn" title="Inverser horizontalement" disabled>⇄</button>
+                                        <button type="button" id="ar-mc-rot-right" class="ar-mc-mini-btn" title="Pivoter 90°" disabled>↻</button>
+                                        <button type="button" id="ar-mc-clear-right" class="ar-mc-mini-btn del" title="Retirer" disabled>✕</button>
+                                    </div>
+                                </div>
+                                <div class="ar-mc-face-slot" id="ar-mc-slot-top">
+                                    <div class="ar-mc-face-head"><strong>Dessus / Toit</strong> <span class="ar-mc-opt">(opt.)</span></div>
+                                    <div class="ar-mc-thumb" id="ar-mc-thumb-top">+ Photo</div>
+                                    <input type="file" id="ar-mc-file-top" accept="image/*" style="display: none;">
+                                    <div class="ar-mc-face-btns">
+                                        <button type="button" id="ar-mc-pick-top" class="ar-mc-mini-btn primary">📷</button>
+                                        <button type="button" id="ar-mc-flip-top" class="ar-mc-mini-btn" title="Inverser horizontalement" disabled>⇄</button>
+                                        <button type="button" id="ar-mc-rot-top" class="ar-mc-mini-btn" title="Pivoter 90°" disabled>↻</button>
+                                        <button type="button" id="ar-mc-clear-top" class="ar-mc-mini-btn del" title="Retirer" disabled>✕</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <p class="ar-mc-hint">💡 Cliquez sur une face pour l'ajuster ci-dessous. Si un seul côté (gauche ou droit) est ajouté, l'autre flanc est complété automatiquement par symétrie.</p>
+
+                            <div id="ar-mc-fit-panel" class="ar-mc-fit-panel">
+                                <div class="ar-mc-fit-header">
+                                    <span>🔧 Ajuster dans la face : <strong id="ar-mc-fit-face-name">Avant</strong></span>
+                                    <div class="ar-mc-fit-modes">
+                                        <button type="button" class="ar-mc-fit-mode-btn active" data-fit="contain" title="Afficher toute l'image sans la couper">⤡ Entier</button>
+                                        <button type="button" class="ar-mc-fit-mode-btn" data-fit="cover" title="Remplir toute la face en conservant les proportions">⤢ Remplir</button>
+                                        <button type="button" class="ar-mc-fit-mode-btn" data-fit="stretch" title="Étirer l'image exactement sur toute la largeur et la hauteur de la face">↔ Étirer 100%</button>
+                                        <button type="button" id="ar-mc-fit-reset-btn" class="ar-mc-fit-reset-btn" title="Réinitialiser les réglages de cette face">↺</button>
+                                    </div>
+                                </div>
+                                <div id="ar-mc-fit-empty" class="ar-mc-fit-empty">Ajoutez une photo sur cette face pour l'étirer, la rétrécir ou la recentrer.</div>
+                                <div id="ar-mc-fit-controls" class="ar-mc-fit-controls" style="display: none;">
+                                    <label class="ar-mc-slider-item">
+                                        <span>Zoom</span>
+                                        <input type="range" id="ar-mc-scale-range" min="40" max="250" step="1" value="100">
+                                        <span id="ar-mc-scale-val">100%</span>
+                                    </label>
+                                    <label class="ar-mc-slider-item">
+                                        <span>Largeur ↔</span>
+                                        <input type="range" id="ar-mc-scalex-range" min="40" max="250" step="1" value="100">
+                                        <span id="ar-mc-scalex-val">100%</span>
+                                    </label>
+                                    <label class="ar-mc-slider-item">
+                                        <span>Hauteur ↕</span>
+                                        <input type="range" id="ar-mc-scaley-range" min="40" max="250" step="1" value="100">
+                                        <span id="ar-mc-scaley-val">100%</span>
+                                    </label>
+                                    <label class="ar-mc-slider-item">
+                                        <span>Décal. X</span>
+                                        <input type="range" id="ar-mc-offx-range" min="-50" max="50" step="1" value="0">
+                                        <span id="ar-mc-offx-val">0%</span>
+                                    </label>
+                                    <label class="ar-mc-slider-item">
+                                        <span>Décal. Y</span>
+                                        <input type="range" id="ar-mc-offy-range" min="-50" max="50" step="1" value="0">
+                                        <span id="ar-mc-offy-val">0%</span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="ar-mc-section">
+                            <div class="ar-mc-section-title">Modèles enregistrés sur cet appareil</div>
+                            <div id="ar-mc-saved-list" class="ar-mc-saved-list"></div>
+                        </div>
+                    </div>
+
+                    <div class="ar-mc-right">
+                        <div class="ar-mc-preview-wrap">
+                            <canvas id="ar-mc-preview-canvas"></canvas>
+                            <div id="ar-mc-active-face-badge" class="ar-mc-badge">Face : Avant</div>
+                            <div class="ar-mc-drag-hint">Glisser : orbite 360° • Molette : zoom</div>
+                        </div>
+                        <div class="ar-mc-view-bar">
+                            <button type="button" class="ar-mc-view-btn active" data-view="front34">3/4</button>
+                            <button type="button" class="ar-mc-view-btn" data-view="front">Avant</button>
+                            <button type="button" class="ar-mc-view-btn" data-view="left">Côté G</button>
+                            <button type="button" class="ar-mc-view-btn" data-view="right">Côté D</button>
+                            <button type="button" class="ar-mc-view-btn" data-view="rear">Arrière</button>
+                            <button type="button" class="ar-mc-view-btn" data-view="top">Dessus</button>
+                            <button type="button" id="ar-mc-autorot-btn" class="ar-mc-ctrl-btn">↻ Auto</button>
+                            <button type="button" id="ar-mc-faces-btn" class="ar-mc-ctrl-btn active" title="Basculer entre 4 faces simultanées et 1 seule face à la fois">🧊 4 faces</button>
+                            <button type="button" id="ar-mc-edges-btn" class="ar-mc-ctrl-btn active">Cadre</button>
+                        </div>
+                        <div id="ar-mc-status-line" class="ar-mc-status-line">0/5 face renseignée • Hauteur : 1,45 m</div>
+                        <div class="ar-mc-footer-actions">
+                            <button type="button" id="ar-mc-new-btn" class="ar-btn secondary small">✨ Nouveau</button>
+                            <button type="button" id="ar-mc-load-json-btn" class="ar-btn secondary small">📂 Charger .json</button>
+                            <input type="file" id="ar-mc-load-json-input" accept=".json,application/json,text/plain" style="display: none;">
+                            <button type="button" id="ar-mc-save-btn" class="ar-btn secondary small">💾 Enregistrer</button>
+                            <button type="button" id="ar-mc-export-btn" class="ar-btn replay small">📤 Exporter pour mobile (.json)</button>
+                        </div>
+                    </div>
+                </div>
+            </main>
+        </div>
+    </div>
+
+    <!-- Modale de choix des modèles 3D avant lancement de la Reconstitution AR -->
+    <div id="ar-replay-setup-modal" class="modal" style="z-index: 16300; align-items: center; justify-content: center;">
+        <div class="modal-content ar-rsetup-modal-content">
+            <header class="modal-header" style="padding-bottom: 10px; margin-bottom: 10px;">
+                <h2 style="font-size: 16px; margin: 0;">🚗 Choix des modèles 3D — Reconstitution AR</h2>
+                <span class="close-button" id="close-ar-replay-setup-modal">×</span>
+            </header>
+            <main class="modal-body ar-rsetup-body">
+                <p class="ar-rsetup-intro">Sélectionnez le modèle 3D à afficher pour chaque véhicule (les dimensions <strong>L × l</strong> proviennent du relevé AR ; la <strong>hauteur standard</strong> est appliquée automatiquement).</p>
+                <div id="ar-rsetup-veh-tabs" class="ar-rsetup-veh-tabs"></div>
+                <div id="ar-rsetup-veh-detail" class="ar-rsetup-veh-detail">
+                    <div class="ar-rsetup-dims-bar">
+                        <span id="ar-rsetup-active-dims">Véhicule A • 4,35 × 1,82 m</span>
+                        <label class="ar-rsetup-height-wrap">
+                            <span>Hauteur :</span>
+                            <input type="number" id="ar-rsetup-height-input" min="0.40" max="4.50" step="0.01" value="1.45">
+                            <span>m</span>
+                        </label>
+                    </div>
+                    <div class="ar-rsetup-color-bar">
+                        <span class="ar-rsetup-color-lbl">🎨 Couleur en AR :</span>
+                        <div id="ar-rsetup-color-swatches" class="ar-color-swatches"></div>
+                    </div>
+                    <div class="ar-rsetup-section-label">Modèles standardisés (9 types de véhicules)</div>
+                    <div id="ar-rsetup-std-grid" class="ar-rsetup-gallery"></div>
+                    <div class="ar-rsetup-custom-header">
+                        <span class="ar-rsetup-section-label" style="margin: 0;">Modèles personnalisés (créés sur PC)</span>
+                        <button type="button" id="btn-ar-rsetup-import-model" class="ar-btn secondary small">📥 Importer un modèle 3D (PC)</button>
+                    </div>
+                    <div id="ar-rsetup-custom-grid" class="ar-rsetup-gallery"></div>
+                </div>
+                <div id="ar-rsetup-empty" class="ar-rsetup-empty" style="display: none;">
+                    Aucun véhicule dans ce relevé — vous pouvez lancer directement la reconstitution des repères et marquages.
+                </div>
+                <div class="ar-rsetup-footer">
+                    <button type="button" id="btn-ar-rsetup-cancel" class="ar-btn cancel">Annuler</button>
+                    <button type="button" id="btn-ar-rsetup-launch" class="ar-btn replay">📷 Lancer la reconstitution AR</button>
+                </div>
+            </main>
+        </div>
+    </div>
+
     <!-- Canvas WebGL + DOM Overlay plein écran pour la session WebXR AR (Android & iPhone) -->
     <canvas id="ar-xr-canvas" style="display: none;"></canvas>
     <div id="ar-xr-overlay" class="ar-xr-overlay" style="display: none;">
         <div id="ar-world-labels" class="ar-world-labels" aria-hidden="true"></div>
+        <button type="button" id="ar-replay-restore-hud-btn" class="ar-replay-restore-btn" style="display: none;">👁️ Contrôles</button>
         <div class="ar-hud-top">
             <div class="ar-hud-header-row">
                 <span id="ar-hud-tracking" class="ar-hud-pill searching">Initialisation AR…</span>
@@ -1433,6 +1667,18 @@
                         <button type="button" id="ar-marking-width-reset" class="ar-marking-w-reset" title="Largeur réglementaire par défaut">↺</button>
                     </div>
                 </div>
+                <div id="ar-replay-zone-bar" class="ar-replay-zone-bar" style="display: none;">
+                    <span class="ar-replay-zone-lbl">Zone d'ancrage :</span>
+                    <select id="ar-replay-zone-select" class="ar-replay-zone-select"></select>
+                </div>
+                <div id="ar-replay-filters-bar" class="ar-replay-filters-bar" style="display: none;">
+                    <button type="button" class="ar-replay-filter-chip active" data-layer="vehicles">🚗 Véhicules</button>
+                    <button type="button" class="ar-replay-filter-chip active" data-layer="landmarks">📍 Repères</button>
+                    <button type="button" class="ar-replay-filter-chip active" data-layer="areas">🪨 Zones</button>
+                    <button type="button" class="ar-replay-filter-chip active" data-layer="markings">🛣️ Marquages</button>
+                    <button type="button" class="ar-replay-filter-chip active" data-layer="anchors">🔶 Ancrages</button>
+                    <button type="button" class="ar-replay-filter-chip active" data-layer="labels">🏷️ Noms</button>
+                </div>
                 <div id="ar-hud-live-dist" class="ar-hud-live-dist" style="display: none;">Distance : 0,00 m</div>
             </div>
             <div id="ar-hud-lowlight-banner" class="ar-hud-lowlight-banner" style="display: none;">
@@ -1476,9 +1722,55 @@
         <div id="ar-hud-toast" class="ar-hud-toast" style="display: none;"></div>
 
         <div class="ar-hud-bottom">
+            <div id="ar-replay-fine-panel" class="ar-replay-fine-panel" style="display: none;">
+                <div class="ar-replay-fine-row">
+                    <div class="ar-replay-style-group">
+                        <button type="button" class="ar-replay-style-btn active" data-style="silhouette">🚗 3D</button>
+                        <button type="button" class="ar-replay-style-btn" data-style="wireframe">📐 Filaire</button>
+                        <button type="button" class="ar-replay-style-btn" data-style="ground">⬜ Sol</button>
+                    </div>
+                    <label class="ar-replay-opacity-wrap">
+                        <span>Opacité</span>
+                        <input type="range" id="ar-replay-opacity-range" min="20" max="100" step="1" value="90">
+                        <span id="ar-replay-opacity-val">90%</span>
+                    </label>
+                </div>
+                <div class="ar-replay-fine-row ar-replay-cube-opts-row">
+                    <div class="ar-replay-style-group">
+                        <button type="button" class="ar-replay-faces-btn active" data-faces="4" title="Afficher les 4 côtés du bloc 3D simultanément">🧊 4 faces</button>
+                        <button type="button" class="ar-replay-faces-btn" data-faces="1" title="Afficher uniquement la face orientée vers la caméra">🖼️ 1 face</button>
+                    </div>
+                    <button type="button" id="ar-replay-edges-btn" class="ar-replay-toggle-btn active" title="Afficher ou masquer le cadre 3D autour du véhicule">▢ Cadre</button>
+                </div>
+                <div id="ar-replay-models-row" class="ar-replay-fine-row ar-replay-models-row" style="display: none;"></div>
+                <div class="ar-replay-fine-row ar-replay-nudge-row">
+                    <button type="button" class="ar-replay-nudge-btn" data-nudge="left" title="Décaler à gauche (10 cm)">◀</button>
+                    <button type="button" class="ar-replay-nudge-btn" data-nudge="fwd" title="Avancer (10 cm)">▲</button>
+                    <button type="button" class="ar-replay-nudge-btn" data-nudge="back" title="Reculer (10 cm)">▼</button>
+                    <button type="button" class="ar-replay-nudge-btn" data-nudge="right" title="Décaler à droite (10 cm)">▶</button>
+                    <span class="ar-replay-nudge-sep"></span>
+                    <button type="button" class="ar-replay-nudge-btn" data-nudge="rotL" title="Pivoter -1°">↺</button>
+                    <button type="button" class="ar-replay-nudge-btn" data-nudge="rotR" title="Pivoter +1°">↻</button>
+                    <span class="ar-replay-nudge-sep"></span>
+                    <button type="button" class="ar-replay-nudge-btn" data-nudge="down" title="Abaisser sol (-5 cm)">⬇</button>
+                    <button type="button" class="ar-replay-nudge-btn" data-nudge="up" title="Relever sol (+5 cm)">⬆</button>
+                    <button type="button" class="ar-replay-nudge-btn reset" data-nudge="reset" title="Réinitialiser les ajustements">Reset</button>
+                </div>
+            </div>
+            <div id="ar-replay-models-panel" class="ar-replay-models-panel" style="display: none;">
+                <div class="ar-replay-models-panel-head">
+                    <span>🚗 Modèles &amp; couleurs 3D</span>
+                    <button type="button" id="ar-replay-models-close-btn" class="ar-replay-models-close">✕</button>
+                </div>
+                <div id="ar-replay-models-panel-list" class="ar-replay-models-panel-list"></div>
+            </div>
             <div class="ar-hud-quick-row">
                 <button type="button" id="ar-grid-recenter-btn" class="ar-hud-mini-btn recenter" style="display: none;" title="Recentrer la box 3D au milieu de l'écran">🎯 Recentrer</button>
                 <button type="button" id="ar-grid-orient-btn" class="ar-hud-mini-btn orient" style="display: none;" title="Basculer l'orientation Paysage / Portrait">📱↻ Paysage</button>
+                <button type="button" id="ar-replay-models-btn" class="ar-hud-mini-btn replay-ctrl" style="display: none;" title="Choisir ou changer le modèle 3D de chaque véhicule">🚗 Modèles</button>
+                <button type="button" id="ar-replay-adjust-btn" class="ar-hud-mini-btn replay-ctrl" style="display: none;" title="Ajuster finement la position, la rotation, le style 3D et l'opacité">🎛️ Ajuster</button>
+                <button type="button" id="ar-replay-realign-btn" class="ar-hud-mini-btn replay-ctrl" style="display: none;" title="Reposer R1 et R2 au sol">🔄 Recaler</button>
+                <button type="button" id="ar-replay-clean-btn" class="ar-hud-mini-btn replay-ctrl" style="display: none;" title="Masquer l'interface pour observer librement la scène 3D">👁️ Vue dégagée</button>
                 <label id="ar-hud-visibility-label" class="ar-hud-eye-toggle active" title="Afficher ou masquer les éléments déjà relevés et leurs noms au sol">
                     <input type="checkbox" id="ar-hud-visibility-checkbox" checked>
                     <span id="ar-hud-eye-icon" class="ar-hud-eye-icon" aria-hidden="true">👁️</span>
@@ -1628,24 +1920,26 @@
     </script>
     
     <!-- 2. Ensuite les modules dans l'ordre de dépendance -->
-    <script src="vehicles/catalog.js?v=20261221-103508"></script>
-    <script src="modules/state.js?v=20261221-103508"></script>
-    <script src="modules/layers.js?v=20261221-103508"></script>
-    <script src="modules/shape-selection.js?v=20261221-103508"></script>
-    <script src="modules/canvas.js?v=20261221-103508"></script>
-    <script src="modules/tools.js?v=20261221-103508"></script>
-    <script src="modules/project.js?v=20261221-103508"></script>
-    <script src="modules/ui.js?v=20261221-103508"></script>
-    <script src="modules/export.js?v=20261221-103508"></script>
-    <script src="modules/walonmap.js?v=20261221-103508"></script>
-    <script src="modules/events.js?v=20261221-103508"></script>
-	<script src="modules/projections.js?v=20261221-103508"></script>
-    <script src="modules/layer-transform.js?v=20261221-103508"></script>
+    <script src="vehicles/catalog.js?v=20261221-200716"></script>
+    <script src="vehicles/ar3d-catalog.js?v=20261221-200716"></script>
+    <script src="modules/state.js?v=20261221-200716"></script>
+    <script src="modules/layers.js?v=20261221-200716"></script>
+    <script src="modules/shape-selection.js?v=20261221-200716"></script>
+    <script src="modules/canvas.js?v=20261221-200716"></script>
+    <script src="modules/tools.js?v=20261221-200716"></script>
+    <script src="modules/project.js?v=20261221-200716"></script>
+    <script src="modules/ui.js?v=20261221-200716"></script>
+    <script src="modules/export.js?v=20261221-200716"></script>
+    <script src="modules/walonmap.js?v=20261221-200716"></script>
+    <script src="modules/events.js?v=20261221-200716"></script>
+	<script src="modules/projections.js?v=20261221-200716"></script>
+    <script src="modules/layer-transform.js?v=20261221-200716"></script>
     <!-- 2bis. Mode guidé (primo-utilisateurs) -->
-    <script src="modules/guide.js?v=20261221-103508"></script>
+    <script src="modules/guide.js?v=20261221-200716"></script>
     <!-- 2bis-ar. Relevé véhicules en Réalité Augmentée (WebXR Android & iPhone via Variant Launch) -->
-    <script src="modules/ar-survey.js?v=20261221-103508"></script>
+    <script src="modules/ar-models.js?v=20261221-200716"></script>
+    <script src="modules/ar-survey.js?v=20261221-200716"></script>
     <!-- 3. Enfin l'initialisation -->
-    <script src="app.js?v=20261221-103508"></script>
+    <script src="app.js?v=20261221-200716"></script>
 </body>
 </html>
