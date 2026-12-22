@@ -7,15 +7,15 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#1e293b">
-    <link rel="manifest" href="manifest.json?v=20261221-200716">
-    <link rel="icon" type="image/jpeg" href="logo.jpg?v=20261221-200716">
-    <link rel="apple-touch-icon" href="logo.jpg?v=20261221-200716">
+    <link rel="manifest" href="manifest.json?v=20261222-175622">
+    <link rel="icon" type="image/jpeg" href="logo.jpg?v=20261222-175622">
+    <link rel="apple-touch-icon" href="logo.jpg?v=20261222-175622">
     <title>Francis 2.0</title>
     <!-- Ajout de la bibliothèque Fabric.js -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
     <!-- Ajout de la bibliothèque jsPDF -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=20261221-200716">
+    <link rel="stylesheet" href="style.css?v=20261222-175622">
     <!-- Variant Launch SDK (WebXR AR sur iPhone via App Clip — palier gratuit 3 000 vues/mois)
          IMPORTANT : le script n'est JAMAIS chargé sur PC, Android ni en navigation Safari normale.
          Il est injecté ici UNIQUEMENT sur iOS lorsque la page est ouverte via l'App Clip pour un relevé AR (?ar_ios=1). -->
@@ -1584,9 +1584,41 @@
         </div>
     </div>
 
+    <!-- Modale pré-AR : Pointer R1 sur WalonMap (1:250) pour projection PICC au sol -->
+    <div id="ar-walonmap-prestart-modal" class="modal" style="z-index: 16350; align-items: center; justify-content: center;">
+        <div class="modal-content ar-wmpre-modal-content">
+            <header class="modal-header" style="padding-bottom: 8px; margin-bottom: 8px;">
+                <h2 style="font-size: 15.5px; margin: 0;">🗺️ Point d'ancrage R1 sur WalonMap</h2>
+                <span class="close-button" id="close-ar-wmpre-modal">×</span>
+            </header>
+            <main class="modal-body ar-wmpre-body">
+                <p class="ar-wmpre-intro">Touchez votre <strong>1<sup>er</sup> point d'ancrage (R1)</strong> sur la carte PICC (avaloir, taque, poteau, bordure…) pour projeter la carte au sol en AR, ou passez cette étape.</p>
+                <div class="ar-wmpre-toolbar">
+                    <span id="ar-wmpre-status" class="ar-wmpre-status">📍 Localisation GPS en cours…</span>
+                    <div class="ar-wmpre-btns">
+                        <button type="button" id="ar-wmpre-scale-btn" class="ar-wmpre-chip active" title="Basculer entre 1:250 et 1:500">1:250</button>
+                        <button type="button" id="ar-wmpre-layer-btn" class="ar-wmpre-chip" title="Basculer Fond léger / Orthophoto sous le PICC">🗺️ Plan</button>
+                        <button type="button" id="ar-wmpre-gps-btn" class="ar-wmpre-chip" title="Recentrer sur votre position GPS">📍</button>
+                    </div>
+                </div>
+                <div id="ar-wmpre-stage" class="ar-wmpre-stage">
+                    <canvas id="ar-wmpre-canvas" class="ar-wmpre-canvas"></canvas>
+                    <div id="ar-wmpre-loading" class="ar-wmpre-loading" style="display: none;">⏳ Chargement WalonMap…</div>
+                    <div id="ar-wmpre-hint" class="ar-wmpre-hint">👆 Touchez la carte sur R1 • Glissez pour déplacer</div>
+                </div>
+                <div id="ar-wmpre-r1-info" class="ar-wmpre-r1-info" style="display: none;"></div>
+                <div class="ar-wmpre-footer">
+                    <button type="button" id="btn-ar-wmpre-skip" class="ar-btn secondary">Passer (sans carte) →</button>
+                    <button type="button" id="btn-ar-wmpre-launch" class="ar-btn primary" disabled>📷 Lancer l'AR avec R1</button>
+                </div>
+            </main>
+        </div>
+    </div>
+
     <!-- Canvas WebGL + DOM Overlay plein écran pour la session WebXR AR (Android & iPhone) -->
     <canvas id="ar-xr-canvas" style="display: none;"></canvas>
-    <div id="ar-xr-overlay" class="ar-xr-overlay" style="display: none;">
+    <div id="ar-xr-root" class="ar-xr-root" style="display: none;">
+    <div id="ar-xr-overlay" class="ar-xr-overlay">
         <div id="ar-world-labels" class="ar-world-labels" aria-hidden="true"></div>
         <button type="button" id="ar-replay-restore-hud-btn" class="ar-replay-restore-btn" style="display: none;">👁️ Contrôles</button>
         <div class="ar-hud-top">
@@ -1764,7 +1796,30 @@
                 </div>
                 <div id="ar-replay-models-panel-list" class="ar-replay-models-panel-list"></div>
             </div>
+            <div id="ar-groundmap-bar" class="ar-groundmap-bar" style="display: none;">
+                <div class="ar-groundmap-row">
+                    <span class="ar-groundmap-title" id="ar-groundmap-title">🗺️ Carte PICC au sol</span>
+                    <div class="ar-groundmap-actions">
+                        <button type="button" id="ar-gmap-mode-btn" class="ar-gmap-btn" title="Basculer PICC transparent / Plan complet">PICC</button>
+                        <button type="button" id="ar-gmap-compass-btn" class="ar-gmap-btn" title="Réaligner selon la boussole du téléphone">🧭</button>
+                        <button type="button" id="ar-gmap-hide-btn" class="ar-gmap-btn close" title="Masquer la projection carte">✕</button>
+                    </div>
+                </div>
+                <div class="ar-groundmap-row">
+                    <div class="ar-gmap-rot-group">
+                        <button type="button" class="ar-gmap-rot-btn" data-rot="-15" title="Pivoter -15°">↺15°</button>
+                        <button type="button" class="ar-gmap-rot-btn" data-rot="-3" title="Pivoter -3°">-3°</button>
+                        <button type="button" class="ar-gmap-rot-btn" data-rot="3" title="Pivoter +3°">+3°</button>
+                        <button type="button" class="ar-gmap-rot-btn" data-rot="15" title="Pivoter +15°">15°↻</button>
+                    </div>
+                    <label class="ar-gmap-opacity-wrap">
+                        <span>Opac.</span>
+                        <input type="range" id="ar-gmap-opacity-range" min="20" max="95" step="5" value="75">
+                    </label>
+                </div>
+            </div>
             <div class="ar-hud-quick-row">
+                <button type="button" id="ar-hud-groundmap-btn" class="ar-hud-mini-btn groundmap" style="display: none;" title="Afficher ou masquer la projection WalonMap au sol">🗺️ Carte</button>
                 <button type="button" id="ar-grid-recenter-btn" class="ar-hud-mini-btn recenter" style="display: none;" title="Recentrer la box 3D au milieu de l'écran">🎯 Recentrer</button>
                 <button type="button" id="ar-grid-orient-btn" class="ar-hud-mini-btn orient" style="display: none;" title="Basculer l'orientation Paysage / Portrait">📱↻ Paysage</button>
                 <button type="button" id="ar-replay-models-btn" class="ar-hud-mini-btn replay-ctrl" style="display: none;" title="Choisir ou changer le modèle 3D de chaque véhicule">🚗 Modèles</button>
@@ -1795,6 +1850,7 @@
             </div>
             <button type="button" id="ar-hud-place-btn" class="ar-hud-btn capture" disabled>📍 Poser le point</button>
         </div>
+    </div>
     </div>
 
     <!-- Modale de dialogue unifiée (remplace alert / confirm / prompt natifs du navigateur) -->
@@ -1920,26 +1976,26 @@
     </script>
     
     <!-- 2. Ensuite les modules dans l'ordre de dépendance -->
-    <script src="vehicles/catalog.js?v=20261221-200716"></script>
-    <script src="vehicles/ar3d-catalog.js?v=20261221-200716"></script>
-    <script src="modules/state.js?v=20261221-200716"></script>
-    <script src="modules/layers.js?v=20261221-200716"></script>
-    <script src="modules/shape-selection.js?v=20261221-200716"></script>
-    <script src="modules/canvas.js?v=20261221-200716"></script>
-    <script src="modules/tools.js?v=20261221-200716"></script>
-    <script src="modules/project.js?v=20261221-200716"></script>
-    <script src="modules/ui.js?v=20261221-200716"></script>
-    <script src="modules/export.js?v=20261221-200716"></script>
-    <script src="modules/walonmap.js?v=20261221-200716"></script>
-    <script src="modules/events.js?v=20261221-200716"></script>
-	<script src="modules/projections.js?v=20261221-200716"></script>
-    <script src="modules/layer-transform.js?v=20261221-200716"></script>
+    <script src="vehicles/catalog.js?v=20261222-175622"></script>
+    <script src="vehicles/ar3d-catalog.js?v=20261222-175622"></script>
+    <script src="modules/state.js?v=20261222-175622"></script>
+    <script src="modules/layers.js?v=20261222-175622"></script>
+    <script src="modules/shape-selection.js?v=20261222-175622"></script>
+    <script src="modules/canvas.js?v=20261222-175622"></script>
+    <script src="modules/tools.js?v=20261222-175622"></script>
+    <script src="modules/project.js?v=20261222-175622"></script>
+    <script src="modules/ui.js?v=20261222-175622"></script>
+    <script src="modules/export.js?v=20261222-175622"></script>
+    <script src="modules/walonmap.js?v=20261222-175622"></script>
+    <script src="modules/events.js?v=20261222-175622"></script>
+	<script src="modules/projections.js?v=20261222-175622"></script>
+    <script src="modules/layer-transform.js?v=20261222-175622"></script>
     <!-- 2bis. Mode guidé (primo-utilisateurs) -->
-    <script src="modules/guide.js?v=20261221-200716"></script>
+    <script src="modules/guide.js?v=20261222-175622"></script>
     <!-- 2bis-ar. Relevé véhicules en Réalité Augmentée (WebXR Android & iPhone via Variant Launch) -->
-    <script src="modules/ar-models.js?v=20261221-200716"></script>
-    <script src="modules/ar-survey.js?v=20261221-200716"></script>
+    <script src="modules/ar-models.js?v=20261222-175622"></script>
+    <script src="modules/ar-survey.js?v=20261222-175622"></script>
     <!-- 3. Enfin l'initialisation -->
-    <script src="app.js?v=20261221-200716"></script>
+    <script src="app.js?v=20261222-175622"></script>
 </body>
 </html>

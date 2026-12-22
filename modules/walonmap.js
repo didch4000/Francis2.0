@@ -776,11 +776,16 @@
                 this.zoomToLevel(this.getZoomIndex() + (e.deltaY > 0 ? -1 : 1), px, py);
             }, { passive: false });
 
-            // Nouveau rendu si la fenêtre est redimensionnée (preview ouverte :
+            // Nouveau rendu si la fenêtre est redimensionnée ou basculée en paysage/portrait (preview ouverte :
             // simple repositionnement, le cadre garde ses dimensions mesurées)
-            window.addEventListener('resize', () => {
+            const onViewportChange = () => {
                 if (this.preview) { this.applyPreviewLayout(); return; }
                 if (this.isVisible()) this.scheduleRender();
+            };
+            window.addEventListener('resize', onViewportChange);
+            window.addEventListener('orientationchange', () => {
+                onViewportChange();
+                setTimeout(onViewportChange, 180);
             });
 
             this.initialized = true;
@@ -3269,6 +3274,7 @@
     // Exposer dans le namespace global
     window.PlanEditor.WalonmapViewer = WalonmapViewer;
     window.PlanEditor.wgs84ToLb72 = wgs84ToLb72;
+    window.PlanEditor.lb72ToLb08 = lb72ToLb08;
     window.PlanEditor.isMobileOrTabletDevice = isMobileOrTabletDevice;
     window.PlanEditor.WALONMAP_VERSION = '3.15';
     console.log('🌍 [WALONMAP] modules/walonmap.js v3.15 — plafond 4096 px proportionnel (fix distorsion grands rendus)');

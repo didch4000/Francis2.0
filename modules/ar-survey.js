@@ -7,6 +7,7 @@
     const DEFAULT_CAR_WIDTH_M = 1.80;
     const WARN_DRIFT_RADIUS_M = 20;  // Avertissement d'éloignement des repères actifs
     const MAX_DRIFT_RADIUS_M = 28;   // Seuil au-delà duquel 2 nouveaux repères d'ancrage sont obligatoires
+    const MAX_POINTER_DIST_M = 3.5;  // Portée horizontale max du pointeur AR devant l'utilisateur (oblige à se déplacer pour une précision maximale)
 
     // Palette automobile réaliste pour la recoloration 3D en Reconstitution AR
     const AR_VEHICLE_COLOR_PRESETS = [
@@ -39,9 +40,208 @@
         fourgon_moyen:    { mode: 2, origLum: 0.80, origDir: [ 0.000,  0.000,  0.000], chromaLo: 0.07, chromaHi: 0.14 }
     };
 
+    // Services SPW WalonMap pour la pré-sélection R1 et la projection PICC au sol en AR
+    const AR_WM_LEGER_URL = 'https://geoservices.wallonie.be/arcgis/rest/services/FDC/FDC_SPW_LEGER/MapServer/export';
+    const AR_WM_PICC_URL  = 'https://geoservices.wallonie.be/arcgis/rest/services/TOPOGRAPHIE/PICC_VDIFF/MapServer/export';
+    const AR_WM_ORTHO_URL = 'https://geoservices.wallonie.be/arcgis/rest/services/IMAGERIE/ORTHO_2023_ETE/MapServer/export';
+    // Couches PICC utiles (bâti, équipements/avaloirs/poteaux, occupation du sol/bordures, symbologie, adresses — hors Voirie envahissante)
+    const AR_WM_PICC_LAYERS = 'show:0,1,2,4,5,6,7,9,10,11,12,14,15,16,17,26,28,29,30,32';
+
+    function loadImageCors(url, timeoutMs = 8000) {
+        return new Promise((resolve, reject) => {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            let done = false;
+            const timer = setTimeout(() => {
+                if (done) return;
+                done = true;
+                reject(new Error('Délai dépassé'));
+            }, timeoutMs);
+            img.onload = () => {
+                if (done) return;
+                done = true;
+                clearTimeout(timer);
+                resolve(img);
+            };
+            img.onerror = () => {
+                if (done) return;
+                done = true;
+                clearTimeout(timer);
+                reject(new Error('Chargement image impossible'));
+            };
+            img.src = url;
+        });
+    }
+
+    function buildWalonmapLb08ExportUrl(baseUrl, centerLb08, halfW, halfH, pxW, pxH, opts = {}) {
+        // Respecter la limite 1:250 du Fond léger SPW (au-delà du 1:250 il renvoie du blanc)
+        let reqW = Math.max(64, Math.round(pxW));
+        let reqH = Math.max(64, Math.round(pxH));
+        if (opts.maxScale250) {
+            const minMPerPx = 0.068; // ~1:257 à 96 DPI -> jamais blanc
+            const curMPerPx = (2 * halfW) / reqW;
+            if (curMPerPx < minMPerPx) {
+                const ratio = curMPerPx / minMPerPx;
+                reqW = Math.max(64, Math.floor(reqW * ratio));
+                reqH = Math.max(64, Math.floor(reqH * ratio));
+            }
+        }
+        const xmin = (centerLb08.x - halfW).toFixed(3);
+        const ymin = (centerLb08.y - halfH).toFixed(3);
+        const xmax = (centerLb08.x + halfW).toFixed(3);
+        const ymax = (centerLb08.y + halfH).toFixed(3);
+        const params = new URLSearchParams({
+            bbox: `${xmin},${ymin},${xmax},${ymax}`,
+            bboxSR: '3812',
+            imageSR: '3812',
+            size: `${reqW},${reqH}`,
+            format: opts.transparent ? 'png32' : 'png',
+            transparent: opts.transparent ? 'true' : 'false',
+            f: 'image'
+        });
+        if (opts.layers) params.set('layers', opts.layers);
+        return `${baseUrl}?${params.toString()}`;
+    }
+
+    function buildWalonmapOrthoExportUrl(centerLb72, halfW, halfH, pxW, pxH) {
+        const xmin = (centerLb72.x - halfW).toFixed(3);
+        const ymin = (centerLb72.y - halfH).toFixed(3);
+        const xmax = (centerLb72.x + halfW).toFixed(3);
+        const ymax = (centerLb72.y + halfH).toFixed(3);
+        const params = new URLSearchParams({
+            bbox: `${xmin},${ymin},${xmax},${ymax}`,
+            bboxSR: '31370',
+            imageSR: '31370',
+            size: `${Math.max(64, Math.round(pxW))},${Math.max(64, Math.round(pxH))}`,
+            format: 'jpg',
+            transparent: 'false',
+            f: 'image'
+        });
+        return `${AR_WM_ORTHO_URL}?${params.toString()}`;
+    }
+
+    // Compose deux textures 1024×1024 centrées sur R1 (±25 m = 50 m × 50 m) :
+    // - piccUri : PICC transparent avec halo clair lisible sur bitume + cercles 5/10/15/20 m + Nord + R1
+    // - planUri : Fond léger SPW + PICC + cercles + Nord + R1
+    async function buildGroundMapTextures(r1Lb72, halfSizeM = 25) {
+        const lb72ToLb08 = window.PlanEditor && window.PlanEditor.lb72ToLb08;
+        if (!lb72ToLb08 || !r1Lb72) throw new Error('Conversion Lambert 2008 indisponible');
+        const c08 = lb72ToLb08(r1Lb72.x, r1Lb72.y);
+        const sizePx = 1024;
+        const piccUrl = buildWalonmapLb08ExportUrl(AR_WM_PICC_URL, c08, halfSizeM, halfSizeM, sizePx, sizePx, {
+            transparent: true,
+            layers: AR_WM_PICC_LAYERS
+        });
+        const legerUrl = buildWalonmapLb08ExportUrl(AR_WM_LEGER_URL, c08, halfSizeM, halfSizeM, 512, 512, {
+            transparent: false,
+            maxScale250: true
+        });
+
+        const [piccRes, legerRes] = await Promise.allSettled([
+            loadImageCors(piccUrl, 9000),
+            loadImageCors(legerUrl, 9000)
+        ]);
+        const piccImg = piccRes.status === 'fulfilled' ? piccRes.value : null;
+        const legerImg = legerRes.status === 'fulfilled' ? legerRes.value : null;
+        if (!piccImg && !legerImg) {
+            throw new Error('Impossible de charger la carte WalonMap');
+        }
+
+        const drawGuides = (ctx, isDarkBg) => {
+            const cx = sizePx / 2;
+            const cy = sizePx / 2;
+            const pxPerM = sizePx / (2 * halfSizeM);
+            ctx.save();
+            // Cercles métriques discrets (5, 10, 15, 20 m)
+            ctx.setLineDash([8, 8]);
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = isDarkBg ? 'rgba(56, 189, 248, 0.70)' : 'rgba(37, 99, 235, 0.55)';
+            ctx.font = 'bold 20px system-ui, sans-serif';
+            ctx.textAlign = 'center';
+            for (const rM of [5, 10, 15, 20]) {
+                const rPx = rM * pxPerM;
+                ctx.beginPath();
+                ctx.arc(cx, cy, rPx, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.fillStyle = isDarkBg ? 'rgba(15, 23, 42, 0.80)' : 'rgba(255, 255, 255, 0.85)';
+                ctx.fillRect(cx - 26, cy - rPx - 12, 52, 24);
+                ctx.fillStyle = isDarkBg ? '#7dd3fc' : '#1d4ed8';
+                ctx.fillText(`${rM}m`, cx, cy - rPx + 7);
+            }
+            ctx.setLineDash([]);
+
+            // Flèche Nord (haut de l'image = Nord)
+            const nY = 46;
+            ctx.fillStyle = '#ef4444';
+            ctx.beginPath();
+            ctx.moveTo(cx, nY - 26);
+            ctx.lineTo(cx - 16, nY + 14);
+            ctx.lineTo(cx, nY + 4);
+            ctx.lineTo(cx + 16, nY + 14);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 24px system-ui, sans-serif';
+            ctx.fillText('N', cx, nY + 40);
+
+            // Marqueur R1 exactement au centre
+            ctx.strokeStyle = '#ff7a18';
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.arc(cx, cy, 18, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(cx - 26, cy); ctx.lineTo(cx + 26, cy);
+            ctx.moveTo(cx, cy - 26); ctx.lineTo(cx, cy + 26);
+            ctx.stroke();
+            ctx.restore();
+        };
+
+        // 1. Texture PICC transparente (avec halo blanc subtil pour visibilité sur bitume sombre)
+        let piccUri = null;
+        if (piccImg) {
+            const c = document.createElement('canvas');
+            c.width = sizePx;
+            c.height = sizePx;
+            const ctx = c.getContext('2d');
+            ctx.clearRect(0, 0, sizePx, sizePx);
+            // Halo lumineux léger derrière les traits PICC
+            ctx.save();
+            ctx.shadowColor = 'rgba(255, 255, 255, 0.92)';
+            ctx.shadowBlur = 4;
+            ctx.drawImage(piccImg, 0, 0, sizePx, sizePx);
+            ctx.drawImage(piccImg, 0, 0, sizePx, sizePx);
+            ctx.restore();
+            drawGuides(ctx, true);
+            piccUri = c.toDataURL('image/png');
+        }
+
+        // 2. Texture Plan complet (Fond léger + PICC)
+        let planUri = null;
+        if (legerImg || piccImg) {
+            const c = document.createElement('canvas');
+            c.width = sizePx;
+            c.height = sizePx;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(0, 0, sizePx, sizePx);
+            if (legerImg) {
+                ctx.imageSmoothingEnabled = true;
+                ctx.drawImage(legerImg, 0, 0, sizePx, sizePx);
+            }
+            if (piccImg) {
+                ctx.drawImage(piccImg, 0, 0, sizePx, sizePx);
+            }
+            drawGuides(ctx, false);
+            planUri = c.toDataURL('image/jpeg', 0.86);
+        }
+
+        return { piccUri: piccUri || planUri, planUri: planUri || piccUri };
+    }
+
     // Catalogue des marquages routiers standards en Wallonie (Code de la route belge / SPW)
     const WALLONIA_MARKINGS = {
-        solid_line:   { label: 'Ligne continue',        widthM: 0.15, minW: 0.10, maxW: 0.50, stepW: 0.05, defaultChained: true,  yellow: false },
+        solid_line:   { label: 'Ligne continue',        widthM: 0.15, minW: 0.10, maxW: 0.65, stepW: 0.05, defaultChained: true,  yellow: false },
         dashed_line:  { label: 'Ligne discontinue',     widthM: 0.15, minW: 0.10, maxW: 0.50, stepW: 0.05, defaultChained: true,  yellow: false },
         double_solid: { label: 'Double ligne continue', widthM: 0.35, minW: 0.20, maxW: 0.80, stepW: 0.05, defaultChained: true,  yellow: false },
         mixed_line:   { label: 'Ligne mixte',           widthM: 0.35, minW: 0.20, maxW: 0.80, stepW: 0.05, defaultChained: true,  yellow: false },
@@ -59,12 +259,12 @@
 
 
     // -------------------------------------------------------------------------
-    // Auto-scan « Vue du ciel » (BEV) : détection automatique des marquages routiers
+    // Auto-scan « Vue du ciel » (BEV) : détection automatique multi-lignes + fusion adjacente
     // Entrée : image RGBA carrée size×size redressée au sol sur [-halfSizeM, +halfSizeM]²
-    // Sortie : { detected: true, start: { sx, sz }, end: { sx, sz }, widthM, lengthM, confidence, elementsCount }
+    // Sortie : Array<{ start: { sx, sz }, end: { sx, sz }, widthM, lengthM, confidence, elementsCount }>
     // -------------------------------------------------------------------------
-    function detectRoadMarkingFromBEV(rgba, size, halfSizeM, markingType = 'solid_line') {
-        if (!rgba || size < 48 || halfSizeM <= 0.5) return { detected: false };
+    function detectAllRoadMarkingsFromBEV(rgba, size, halfSizeM, markingType = 'solid_line') {
+        if (!rgba || size < 48 || halfSizeM <= 0.5) return [];
         const def = WALLONIA_MARKINGS[markingType] || WALLONIA_MARKINGS.solid_line;
         const expectYellow = Boolean(def.yellow);
         const total = size * size;
@@ -224,7 +424,7 @@
                 lenM, widM, areaM2, fillRatio, distCenter, ptsX, ptsZ, n
             });
         }
-        if (comps.length === 0) return { detected: false };
+        if (comps.length === 0) return [];
 
         const clampW = (w) => {
             const lo = def.minW || 0.10;
@@ -256,65 +456,75 @@
 
         const alignCos = (ax, az, bx, bz) => Math.abs(ax * bx + az * bz);
 
-        // --- A. Passage piéton : série de bandes blanches parallèles ---
+        // --- A. Passage piéton : détecte tous les groupes de bandes parallèles ---
         if (markingType === 'crosswalk') {
             const bars = comps.filter(c =>
-                c.lenM >= 1.25 && c.lenM <= 6.20 &&
+                c.lenM >= 0.90 && c.lenM <= 6.20 &&
                 c.widM >= 0.22 && c.widM <= 0.95 &&
-                c.lenM / Math.max(0.05, c.widM) >= 1.75 &&
-                c.fillRatio >= 0.42
+                c.lenM / Math.max(0.05, c.widM) >= 1.55 &&
+                c.fillRatio >= 0.40
             );
-            if (bars.length < 2) return { detected: false };
+            if (bars.length < 2) return [];
             const cosTol = Math.cos((18 * Math.PI) / 180);
-            let bestGroup = null;
-            let bestScore = -1;
-            for (let i = 0; i < bars.length; i++) {
-                const seed = bars[i];
-                const grp = [];
-                for (let j = 0; j < bars.length; j++) {
-                    const b = bars[j];
-                    if (alignCos(seed.ux, seed.uz, b.ux, b.uz) < cosTol) continue;
-                    // Les bandes d'un même passage piéton sont alignées latéralement (décalage le long de la bande < 1,2 m)
-                    const alongBar = Math.abs((b.mx - seed.mx) * seed.ux + (b.mz - seed.mz) * seed.uz);
-                    if (alongBar > Math.max(1.2, seed.lenM * 0.45)) continue;
-                    grp.push(b);
-                }
-                if (grp.length < 2) continue;
-                const avgDist = grp.reduce((s, g) => s + g.distCenter, 0) / grp.length;
-                const score = grp.length * 10 - avgDist * 2;
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestGroup = grp;
-                }
-            }
-            if (!bestGroup || bestGroup.length < 2) return { detected: false };
+            const used = new Uint8Array(bars.length);
+            const results = [];
 
-            // Direction moyenne des bandes (uBar) -> axe du passage piéton = perpendiculaire (-uBarZ, uBarX)
-            const ref = bestGroup[0];
-            let sumBx = 0, sumBz = 0;
-            const lengths = [];
-            for (const b of bestGroup) {
-                const sign = (b.ux * ref.ux + b.uz * ref.uz) >= 0 ? 1 : -1;
-                sumBx += b.ux * sign * b.areaM2;
-                sumBz += b.uz * sign * b.areaM2;
-                lengths.push(b.lenM);
+            // Regroupement par connexité latérale (bandes espacées de <= 1,45 m entre centres)
+            for (let i = 0; i < bars.length; i++) {
+                if (used[i]) continue;
+                const grpIdx = [i];
+                used[i] = 1;
+                let expanded = true;
+                while (expanded) {
+                    expanded = false;
+                    for (let j = 0; j < bars.length; j++) {
+                        if (used[j]) continue;
+                        const b = bars[j];
+                        for (const gi of grpIdx) {
+                            const g = bars[gi];
+                            if (alignCos(g.ux, g.uz, b.ux, b.uz) < cosTol) continue;
+                            const alongBar = Math.abs((b.mx - g.mx) * g.ux + (b.mz - g.mz) * g.uz);
+                            if (alongBar > Math.max(1.2, Math.max(g.lenM, b.lenM) * 0.55)) continue;
+                            const acrossBar = Math.abs((b.mx - g.mx) * g.nx + (b.mz - g.mz) * g.nz);
+                            if (acrossBar <= 1.55) {
+                                used[j] = 1;
+                                grpIdx.push(j);
+                                expanded = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (grpIdx.length < 2) continue;
+                const grp = grpIdx.map(idx => bars[idx]);
+                const ref = grp[0];
+                let sumBx = 0, sumBz = 0;
+                const lengths = [];
+                for (const b of grp) {
+                    const sign = (b.ux * ref.ux + b.uz * ref.uz) >= 0 ? 1 : -1;
+                    sumBx += b.ux * sign * b.areaM2;
+                    sumBz += b.uz * sign * b.areaM2;
+                    lengths.push(b.lenM);
+                }
+                const bNorm = Math.hypot(sumBx, sumBz) || 1;
+                const barUx = sumBx / bNorm, barUz = sumBz / bNorm;
+                const axisUx = -barUz, axisUz = barUx;
+                const fitted = fitGroupOnAxis(grp, axisUx, axisUz);
+                if (fitted.lengthM < 0.90) continue;
+                lengths.sort((a, b) => a - b);
+                const medBarLen = lengths[Math.floor(lengths.length / 2)];
+                results.push({
+                    detected: true,
+                    start: fitted.start,
+                    end: fitted.end,
+                    lengthM: round3(fitted.lengthM),
+                    widthM: clampW(medBarLen),
+                    confidence: Math.min(1, grp.length / 5),
+                    elementsCount: grp.length
+                });
             }
-            const bNorm = Math.hypot(sumBx, sumBz) || 1;
-            const barUx = sumBx / bNorm, barUz = sumBz / bNorm;
-            const axisUx = -barUz, axisUz = barUx;
-            const fitted = fitGroupOnAxis(bestGroup, axisUx, axisUz);
-            if (fitted.lengthM < 1.0) return { detected: false };
-            lengths.sort((a, b) => a - b);
-            const medBarLen = lengths[Math.floor(lengths.length / 2)];
-            return {
-                detected: true,
-                start: fitted.start,
-                end: fitted.end,
-                lengthM: round3(fitted.lengthM),
-                widthM: clampW(medBarLen),
-                confidence: Math.min(1, bestGroup.length / 5),
-                elementsCount: bestGroup.length
-            };
+            results.sort((a, b) => b.elementsCount - a.elementsCount || b.lengthM - a.lengthM);
+            return results;
         }
 
         // --- B. Céder le passage : rangée de triangles alignés ---
@@ -324,8 +534,7 @@
                 c.widM >= 0.18 && c.widM <= 0.90 &&
                 c.distCenter < halfSizeM * 0.85
             );
-            if (teeth.length < 2) return { detected: false };
-            // PCA sur les centres des dents
+            if (teeth.length < 2) return [];
             let mx = 0, mz = 0;
             for (const t of teeth) { mx += t.mx; mz += t.mz; }
             mx /= teeth.length; mz /= teeth.length;
@@ -338,10 +547,10 @@
             const ax = Math.cos(ang), az = Math.sin(ang);
             const nx = -az, nz = ax;
             const aligned = teeth.filter(t => Math.abs((t.mx - mx) * nx + (t.mz - mz) * nz) < 0.45);
-            if (aligned.length < 2) return { detected: false };
+            if (aligned.length < 2) return [];
             const fitted = fitGroupOnAxis(aligned, ax, az);
-            if (fitted.lengthM < 0.8) return { detected: false };
-            return {
+            if (fitted.lengthM < 0.8) return [];
+            return [{
                 detected: true,
                 start: fitted.start,
                 end: fitted.end,
@@ -349,19 +558,18 @@
                 widthM: clampW(fitted.widthM),
                 confidence: Math.min(1, aligned.length / 4),
                 elementsCount: aligned.length
-            };
+            }];
         }
 
         // --- C. Zone d'évitement (bordures + hachures) ---
         if (markingType === 'hatched_zone') {
             const near = comps.filter(c => c.distCenter < halfSizeM * 0.78 && c.areaM2 >= 0.05);
-            if (near.length === 0) return { detected: false };
-            // PCA pondérée de tous les pixels du groupe
+            if (near.length === 0) return [];
             let sumX = 0, sumZ = 0, totalN = 0;
             for (const c of near) {
                 for (let k = 0; k < c.n; k++) { sumX += c.ptsX[k]; sumZ += c.ptsZ[k]; totalN++; }
             }
-            if (totalN < 25) return { detected: false };
+            if (totalN < 25) return [];
             const mx = sumX / totalN, mz = sumZ / totalN;
             let cxx = 0, czz = 0, cxz = 0;
             for (const c of near) {
@@ -373,8 +581,8 @@
             const ang = 0.5 * Math.atan2(2 * cxz, cxx - czz);
             const ax = Math.cos(ang), az = Math.sin(ang);
             const fitted = fitGroupOnAxis(near, ax, az);
-            if (fitted.lengthM < 1.0 || fitted.widthM < 0.35) return { detected: false };
-            return {
+            if (fitted.lengthM < 1.0 || fitted.widthM < 0.35) return [];
+            return [{
                 detected: true,
                 start: fitted.start,
                 end: fitted.end,
@@ -382,60 +590,314 @@
                 widthM: clampW(fitted.widthM),
                 confidence: Math.min(1, near.length / 4),
                 elementsCount: near.length
-            };
+            }];
         }
 
         // --- D. Lignes (continue, discontinue, double, mixte, STOP, piste cyclable, jaune) ---
-        const maxSegW = (markingType === 'stop_line') ? 1.05 : 0.60;
-        const minSegL = (markingType === 'dashed_line' || markingType === 'yellow_dashed' || markingType === 'cycle_lane') ? 0.35 : 0.55;
+        // Détecte TOUTES les lignes blanches/jaunes distinctes présentes dans le champ BEV
+        const maxSegW = (markingType === 'stop_line') ? 1.05 : ((markingType === 'solid_line') ? 0.72 : 0.60);
+        const minSegL = (markingType === 'dashed_line' || markingType === 'yellow_dashed' || markingType === 'cycle_lane') ? 0.35 : 0.45;
+        const minAspect = (markingType === 'stop_line') ? 1.4 : 1.9;
         const lineComps = comps.filter(c =>
             c.lenM >= minSegL &&
             c.widM <= maxSegW &&
-            c.lenM / Math.max(0.04, c.widM) >= (markingType === 'stop_line' ? 1.4 : 2.0)
+            c.fillRatio >= 0.36 &&
+            c.lenM / Math.max(0.04, c.widM) >= minAspect
         );
-        if (lineComps.length === 0) return { detected: false };
+        if (lineComps.length === 0) return [];
 
-        // Sélectionner la graine la plus pertinente (proche du centre + longue)
-        lineComps.sort((a, b) => (a.distCenter * 1.4 - a.lenM * 0.35) - (b.distCenter * 1.4 - b.lenM * 0.35));
-        const seed = lineComps[0];
+        // Trier les composantes les plus longues/denses en premier pour des graines fiables
+        lineComps.sort((a, b) => (b.lenM * 0.5 + b.areaM2 * 2.0 - b.distCenter * 0.12) - (a.lenM * 0.5 + a.areaM2 * 2.0 - a.distCenter * 0.12));
+
         const cosTol = Math.cos((16 * Math.PI) / 180);
         const lateralTol = markingType === 'cycle_lane'
             ? 3.60
-            : ((markingType === 'double_solid' || markingType === 'mixed_line') ? 0.85 : 0.35);
+            : ((markingType === 'double_solid' || markingType === 'mixed_line') ? 0.85 : 0.30);
+        const maxLongGapInFrame = (markingType === 'dashed_line' || markingType === 'yellow_dashed' || markingType === 'cycle_lane')
+            ? 3.20
+            : ((markingType === 'double_solid' || markingType === 'mixed_line') ? 0.85 : 0.55);
 
-        const group = [];
-        for (const c of lineComps) {
-            if (alignCos(seed.ux, seed.uz, c.ux, c.uz) < cosTol) continue;
-            const latDist = Math.abs((c.mx - seed.mx) * seed.nx + (c.mz - seed.mz) * seed.nz);
-            if (latDist > lateralTol) continue;
-            group.push(c);
+        const used = new Uint8Array(lineComps.length);
+        const results = [];
+
+        const compProjInterval = (c, ax, az) => {
+            const p0 = c.mx * ax + c.mz * az;
+            const half = c.lenM * 0.5;
+            return [p0 - half, p0 + half];
+        };
+
+        for (let i = 0; i < lineComps.length && results.length < 12; i++) {
+            if (used[i]) continue;
+            const seed = lineComps[i];
+            used[i] = 1;
+            const grp = [seed];
+            let [grpMinU, grpMaxU] = compProjInterval(seed, seed.ux, seed.uz);
+
+            let expanded = true;
+            while (expanded) {
+                expanded = false;
+                for (let j = 0; j < lineComps.length; j++) {
+                    if (used[j]) continue;
+                    const c = lineComps[j];
+                    if (alignCos(seed.ux, seed.uz, c.ux, c.uz) < cosTol) continue;
+                    const latDist = Math.abs((c.mx - seed.mx) * seed.nx + (c.mz - seed.mz) * seed.nz);
+                    if (latDist > lateralTol) continue;
+                    const [cMinU, cMaxU] = compProjInterval(c, seed.ux, seed.uz);
+                    const gap = Math.max(0, Math.max(grpMinU, cMinU) - Math.min(grpMaxU, cMaxU));
+                    if (gap > maxLongGapInFrame) continue;
+                    used[j] = 1;
+                    grp.push(c);
+                    if (cMinU < grpMinU) grpMinU = cMinU;
+                    if (cMaxU > grpMaxU) grpMaxU = cMaxU;
+                    expanded = true;
+                }
+            }
+
+            // Axe moyen pondéré par aire
+            let sumAx = 0, sumAz = 0;
+            for (const c of grp) {
+                const sign = (c.ux * seed.ux + c.uz * seed.uz) >= 0 ? 1 : -1;
+                sumAx += c.ux * sign * c.areaM2;
+                sumAz += c.uz * sign * c.areaM2;
+            }
+            const aNorm = Math.hypot(sumAx, sumAz) || 1;
+            const ax = sumAx / aNorm, az = sumAz / aNorm;
+            const fitted = fitGroupOnAxis(grp, ax, az);
+            if (fitted.lengthM < 0.45) continue;
+
+            const measuredW = (markingType === 'cycle_lane' && fitted.widthM < 0.70)
+                ? def.widthM
+                : clampW(fitted.widthM);
+
+            results.push({
+                detected: true,
+                start: fitted.start,
+                end: fitted.end,
+                lengthM: round3(fitted.lengthM),
+                widthM: measuredW,
+                confidence: Math.min(1, fitted.lengthM / 2.5),
+                elementsCount: grp.length
+            });
         }
-        if (group.length === 0) return { detected: false };
+        return results;
+    }
 
-        // Axe moyen pondéré par aire
-        let sumAx = 0, sumAz = 0;
-        for (const c of group) {
-            const sign = (c.ux * seed.ux + c.uz * seed.uz) >= 0 ? 1 : -1;
-            sumAx += c.ux * sign * c.areaM2;
-            sumAz += c.uz * sign * c.areaM2;
+    function detectRoadMarkingFromBEV(rgba, size, halfSizeM, markingType = 'solid_line') {
+        const all = detectAllRoadMarkingsFromBEV(rgba, size, halfSizeM, markingType);
+        return (all && all.length > 0) ? all[0] : { detected: false };
+    }
+
+    // -------------------------------------------------------------------------
+    // Fusion géométrique de tronçons de marquages adjacents ou superposés (monde XZ)
+    // Permet de reconstituer une ligne entière ou un passage piéton en tournant le GSM
+    // -------------------------------------------------------------------------
+    function tryMergeTwoMarkingParts(partA, partB, markingType = 'solid_line') {
+        if (!partA || !partB || !partA.start || !partA.end || !partB.start || !partB.end) {
+            return { merged: false };
         }
-        const aNorm = Math.hypot(sumAx, sumAz) || 1;
-        const ax = sumAx / aNorm, az = sumAz / aNorm;
-        const fitted = fitGroupOnAxis(group, ax, az);
-        if (fitted.lengthM < 0.50) return { detected: false };
+        const def = WALLONIA_MARKINGS[markingType] || WALLONIA_MARKINGS.solid_line;
+        const a1 = partA.start, a2 = partA.end;
+        const b1 = partB.start, b2 = partB.end;
+        const dax = a2.x - a1.x, daz = a2.z - a1.z;
+        const dbx = b2.x - b1.x, dbz = b2.z - b1.z;
+        const lenA = Math.hypot(dax, daz);
+        const lenB = Math.hypot(dbx, dbz);
+        if (lenA < 0.15 || lenB < 0.15) return { merged: false };
 
-        const measuredW = (markingType === 'cycle_lane' && fitted.widthM < 0.70)
-            ? def.widthM
-            : clampW(fitted.widthM);
+        const uAx = dax / lenA, uAz = daz / lenA;
+        const uBx = dbx / lenB, uBz = dbz / lenB;
+        const dot = uAx * uBx + uAz * uBz;
+        const isWidePattern = (markingType === 'crosswalk' || markingType === 'hatched_zone');
+        const maxAngleDeg = (isWidePattern || markingType === 'yield_line') ? 20 : 16;
+        if (Math.abs(dot) < Math.cos((maxAngleDeg * Math.PI) / 180)) {
+            return { merged: false };
+        }
+
+        // Direction combinée pondérée par la longueur et le nombre d'observations
+        const signB = dot >= 0 ? 1 : -1;
+        const obsA = Math.max(1, Number(partA._obsCount) || 1);
+        const obsB = Math.max(1, Number(partB._obsCount) || 1);
+        const wtA = lenA * Math.min(4, obsA);
+        const wtB = lenB * Math.min(4, obsB);
+        let ux = uAx * wtA + (uBx * signB) * wtB;
+        let uz = uAz * wtA + (uBz * signB) * wtB;
+        const uNorm = Math.hypot(ux, uz);
+        if (uNorm < 1e-6) return { merged: false };
+        ux /= uNorm;
+        uz /= uNorm;
+        const nx = -uz, nz = ux;
+
+        // Intervalles longitudinaux le long de l'axe combiné u
+        const uA1 = a1.x * ux + a1.z * uz;
+        const uA2 = a2.x * ux + a2.z * uz;
+        const uAMin = Math.min(uA1, uA2), uAMax = Math.max(uA1, uA2);
+        const uB1 = b1.x * ux + b1.z * uz;
+        const uB2 = b2.x * ux + b2.z * uz;
+        const uBMin = Math.min(uB1, uB2), uBMax = Math.max(uB1, uB2);
+
+        const longGap = Math.max(0, Math.max(uAMin, uBMin) - Math.min(uAMax, uBMax));
+        let maxLongGap = 0.70;
+        if (markingType === 'crosswalk') maxLongGap = 1.25;
+        else if (markingType === 'yield_line' || markingType === 'hatched_zone') maxLongGap = 1.00;
+        else if (markingType === 'dashed_line' || markingType === 'yellow_dashed' || markingType === 'cycle_lane') maxLongGap = 2.80;
+        if (longGap > maxLongGap) return { merged: false };
+
+        const wA = Number(partA.widthM) || def.widthM;
+        const wB = Number(partB.widthM) || def.widthM;
+        const clampW = (w) => Math.round(Math.max(def.minW || 0.10, Math.min(def.maxW || 6.0, w)) * 100) / 100;
+
+        const mAx = (a1.x + a2.x) * 0.5, mAz = (a1.z + a2.z) * 0.5;
+        const mBx = (b1.x + b2.x) * 0.5, mBz = (b1.z + b2.z) * 0.5;
+        const vA = mAx * nx + mAz * nz;
+        const vB = mBx * nx + mBz * nz;
+
+        let newVMid = (vA * wtA + vB * wtB) / (wtA + wtB);
+        let newWidthM = clampW((wA * wtA + wB * wtB) / (wtA + wtB));
+
+        if (isWidePattern) {
+            // Passage piéton / zone d'évitement : vérifier le chevauchement ou l'adjacence latérale (longueur des bandes)
+            const vAMin = vA - wA * 0.5, vAMax = vA + wA * 0.5;
+            const vBMin = vB - wB * 0.5, vBMax = vB + wB * 0.5;
+            const latGap = Math.max(0, Math.max(vAMin, vBMin) - Math.min(vAMax, vBMax));
+            if (latGap > 0.35) return { merged: false };
+            const unionVMin = Math.min(vAMin, vBMin);
+            const unionVMax = Math.max(vAMax, vBMax);
+            const unionW = unionVMax - unionVMin;
+            if (unionW > (def.maxW || 6.0) + 0.45) return { merged: false };
+            // Si B élargit réellement la bande (ex. passage piéton vu partiellement puis en entier), prendre l'enveloppe
+            const growLow = Math.max(0, vAMin - vBMin);
+            const growHigh = Math.max(0, vBMax - vAMax);
+            if (growLow > 0.12 || growHigh > 0.12) {
+                newWidthM = clampW(unionW);
+                newVMid = (unionVMin + unionVMax) * 0.5;
+            }
+        } else {
+            // Lignes : vérifier le décalage latéral au point de jonction ET l'écart max des 4 extrémités
+            // (évite de fusionner deux bandes parallèles voisines d'un passage piéton espacées de ~0,90 m)
+            const maxLatDist = (markingType === 'double_solid' || markingType === 'mixed_line')
+                ? 0.45
+                : Math.max(0.28, Math.min(0.42, (wA + wB) * 0.55));
+
+            // Point de jonction le long de u (milieu du recouvrement ou milieu du trou)
+            const uJoin = longGap === 0
+                ? (Math.max(uAMin, uBMin) + Math.min(uAMax, uBMax)) * 0.5
+                : (Math.min(uAMax, uBMax) + Math.max(uAMin, uBMin)) * 0.5;
+
+            const evalLineVAtU = (p1, p2, uTarget) => {
+                const pu1 = p1.x * ux + p1.z * uz;
+                const pu2 = p2.x * ux + p2.z * uz;
+                const pv1 = p1.x * nx + p1.z * nz;
+                const pv2 = p2.x * nx + p2.z * nz;
+                const du = pu2 - pu1;
+                if (Math.abs(du) < 1e-4) return (pv1 + pv2) * 0.5;
+                const t = Math.max(-0.5, Math.min(1.5, (uTarget - pu1) / du));
+                return pv1 + (pv2 - pv1) * t;
+            };
+            const stepLat = Math.abs(evalLineVAtU(a1, a2, uJoin) - evalLineVAtU(b1, b2, uJoin));
+            if (stepLat > maxLatDist) return { merged: false };
+
+            const maxEpErr = Math.max(
+                Math.abs((a1.x * nx + a1.z * nz) - newVMid),
+                Math.abs((a2.x * nx + a2.z * nz) - newVMid),
+                Math.abs((b1.x * nx + b1.z * nz) - newVMid),
+                Math.abs((b2.x * nx + b2.z * nz) - newVMid)
+            );
+            if (maxEpErr > maxLatDist * 1.35) return { merged: false };
+        }
+
+        const uMin = Math.min(uAMin, uBMin);
+        const uMax = Math.max(uAMax, uBMax);
+        const newLen = uMax - uMin;
+        const avgY = (((a1.y || 0) + (a2.y || 0)) * 0.5 * wtA + ((b1.y || 0) + (b2.y || 0)) * 0.5 * wtB) / (wtA + wtB);
+
+        const mergedPart = {
+            start: {
+                x: round4(ux * uMin + nx * newVMid),
+                y: round4(avgY),
+                z: round4(uz * uMin + nz * newVMid)
+            },
+            end: {
+                x: round4(ux * uMax + nx * newVMid),
+                y: round4(avgY),
+                z: round4(uz * uMax + nz * newVMid)
+            },
+            widthM: newWidthM,
+            snapped: Boolean(partA.snapped || partB.snapped),
+            _obsCount: Math.min(12, obsA + obsB)
+        };
+
+        const lenGain = Math.max(0, newLen - lenA);
+        const widthGain = isWidePattern ? Math.max(0, newWidthM - wA) : 0;
+        const extendedM = Math.max(lenGain, widthGain);
 
         return {
-            detected: true,
-            start: fitted.start,
-            end: fitted.end,
-            lengthM: round3(fitted.lengthM),
-            widthM: measuredW,
-            confidence: Math.min(1, fitted.lengthM / 3.0),
-            elementsCount: group.length
+            merged: true,
+            part: mergedPart,
+            extendedM: round3(extendedM),
+            lengthM: round3(newLen)
+        };
+    }
+
+    function mergeSegmentIntoMarkingList(partsList, newPart, markingType = 'solid_line') {
+        if (!Array.isArray(partsList) || !newPart || !newPart.start || !newPart.end) {
+            return { action: 'none', index: -1, part: null, mergeCount: 0, extendedM: 0 };
+        }
+        let targetIdx = -1;
+        let bestMerge = null;
+
+        for (let i = 0; i < partsList.length; i++) {
+            const res = tryMergeTwoMarkingParts(partsList[i], newPart, markingType);
+            if (res.merged) {
+                targetIdx = i;
+                bestMerge = res;
+                break;
+            }
+        }
+
+        if (targetIdx === -1) {
+            const cleanPart = {
+                start: { x: round4(newPart.start.x), y: round4(newPart.start.y || 0), z: round4(newPart.start.z) },
+                end: { x: round4(newPart.end.x), y: round4(newPart.end.y || 0), z: round4(newPart.end.z) },
+                widthM: round3(Number(newPart.widthM) || (WALLONIA_MARKINGS[markingType] || WALLONIA_MARKINGS.solid_line).widthM),
+                snapped: Boolean(newPart.snapped),
+                _obsCount: Math.max(1, Number(newPart._obsCount) || 1)
+            };
+            partsList.push(cleanPart);
+            return { action: 'added', index: partsList.length - 1, part: cleanPart, mergeCount: 0, extendedM: round3(distanceXZ(cleanPart.start, cleanPart.end)) };
+        }
+
+        // Fusionner dans targetIdx puis propager en cascade si le tronçon comble un pont entre deux autres tronçons
+        let curPart = bestMerge.part;
+        let totalExtendedM = bestMerge.extendedM;
+        let mergeCount = 1;
+        partsList[targetIdx] = curPart;
+
+        let changed = true;
+        while (changed) {
+            changed = false;
+            for (let j = 0; j < partsList.length; j++) {
+                if (j === targetIdx) continue;
+                const cascade = tryMergeTwoMarkingParts(curPart, partsList[j], markingType);
+                if (cascade.merged) {
+                    curPart = cascade.part;
+                    totalExtendedM = Math.max(totalExtendedM, cascade.extendedM + 0.30);
+                    mergeCount++;
+                    partsList[targetIdx] = curPart;
+                    partsList.splice(j, 1);
+                    if (j < targetIdx) targetIdx--;
+                    changed = true;
+                    break;
+                }
+            }
+        }
+
+        const isSignificant = mergeCount > 1 || totalExtendedM >= 0.16;
+        return {
+            action: isSignificant ? 'merged' : 'duplicate',
+            index: targetIdx,
+            part: curPart,
+            mergeCount,
+            extendedM: round3(totalExtendedM)
         };
     }
 
@@ -960,6 +1422,20 @@
                  0, 0.006, -0.05,  0, 0.006, 0.05
             ]);
 
+            // Jalon vertical / fil à plomb 3D pour visée précise à distance (pointe en V au point exact au sol)
+            this.reticlePoleVerts = new Float32Array([
+                // Tige verticale fine depuis le point de contact exact au sol
+                0, 0.008, 0,         0, 0.50, 0,
+                // Pointe en V (dans les 2 plans orthogonaux pour rester nette sous tout angle)
+                0, 0.008, 0,        -0.055, 0.12, 0,
+                0, 0.008, 0,         0.055, 0.12, 0,
+                0, 0.008, 0,         0, 0.12, -0.055,
+                0, 0.008, 0,         0, 0.12,  0.055,
+                // Petite barre de mire en haut de la tige
+                -0.045, 0.50, 0,     0.045, 0.50, 0,
+                 0, 0.50, -0.045,    0, 0.50,  0.045
+            ]);
+
             // Piquet vertical 3D (hauteur 0.35m) pour matérialiser un point posé
             this.pinVerts = new Float32Array([
                 0, 0.0, 0,   0, 0.35, 0,
@@ -1474,19 +1950,114 @@
             }
         }
 
-        render(proj, view, reticleMatrix, placedAnchors, placedVehicles, currentVehiclePts, liveHitPose = null, placedLandmarks = [], remoteGridBox = null, placedAreas = [], currentArea = null, placedMarkings = [], currentMarking = null, replayOptions = null) {
+        /**
+         * Projette une dalle WalonMap (PICC transparent ou Plan complet) à plat au sol,
+         * centrée sur R1 (groundMap.origin) et orientée selon northYawRad (angle horaire du Nord en repère XR).
+         */
+        _drawGroundMapOverlay(proj, view, groundMap) {
+            if (!groundMap || !groundMap.visible || !groundMap.origin) return;
+            const uri = groundMap.mode === 'plan'
+                ? (groundMap.planUri || groundMap.piccUri)
+                : (groundMap.piccUri || groundMap.planUri);
+            if (!uri) return;
+            const cacheKey = `gmap::${groundMap.mode}::${uri.length}`;
+            const texEntry = this._getOrUploadTexture(cacheKey, uri);
+            if (!texEntry || !texEntry.ready) return;
+
+            const gl = this.gl;
+            const halfM = Number(groundMap.halfSizeM) || 25;
+            const yaw = (Number(groundMap.northYawRad) || 0) + ((Number(groundMap.userOffsetDeg) || 0) * Math.PI) / 180;
+            // En repère XR (+X droite, -Z devant) : Nord = (sin(yaw), -cos(yaw)), Est = (cos(yaw), sin(yaw))
+            const nx = Math.sin(yaw);
+            const nz = -Math.cos(yaw);
+            const ex = Math.cos(yaw);
+            const ez = Math.sin(yaw);
+            const ox = groundMap.origin.x;
+            const oy = (groundMap.origin.y || 0) + 0.011;
+            const oz = groundMap.origin.z;
+
+            const nw = [ox - ex * halfM + nx * halfM, oy, oz - ez * halfM + nz * halfM, 0, 0];
+            const ne = [ox + ex * halfM + nx * halfM, oy, oz + ez * halfM + nz * halfM, 1, 0];
+            const se = [ox + ex * halfM - nx * halfM, oy, oz + ez * halfM - nz * halfM, 1, 1];
+            const sw = [ox - ex * halfM - nx * halfM, oy, oz - ez * halfM - nz * halfM, 0, 1];
+
+            const data = new Float32Array([
+                ...nw, ...sw, ...se,
+                ...nw, ...se, ...ne
+            ]);
+
+            const opacity = Math.max(0.15, Math.min(0.98, Number(groundMap.opacity) || 0.75));
+            gl.enable(gl.BLEND);
+            gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+            gl.depthMask(false);
+            gl.useProgram(this.texProgram);
+            gl.uniformMatrix4fv(this.tProjLoc, false, proj);
+            gl.uniformMatrix4fv(this.tViewLoc, false, view);
+            gl.uniform1f(this.tOpacityLoc, opacity);
+            gl.uniform1f(this.tTintModeLoc, 0.0);
+            gl.uniform3f(this.tTintColorLoc, 1.0, 1.0, 1.0);
+            gl.uniform1f(this.tOrigLumLoc, 0.40);
+            gl.uniform3f(this.tOrigDirLoc, 0.0, 0.0, 0.0);
+            gl.uniform2f(this.tChromaRangeLoc, 0.11, 0.22);
+            gl.uniform1i(this.tTexLoc, 0);
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, texEntry.tex);
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.texQuadBuffer);
+            gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+            gl.enableVertexAttribArray(this.tPosLoc);
+            gl.vertexAttribPointer(this.tPosLoc, 3, gl.FLOAT, false, 20, 0);
+            gl.enableVertexAttribArray(this.tUvLoc);
+            gl.vertexAttribPointer(this.tUvLoc, 2, gl.FLOAT, false, 20, 12);
+            gl.drawArrays(gl.TRIANGLES, 0, 6);
+            gl.disableVertexAttribArray(this.tUvLoc);
+            gl.depthMask(true);
+        }
+
+        render(proj, view, reticleMatrix, placedAnchors, placedVehicles, currentVehiclePts, liveHitPose = null, placedLandmarks = [], remoteGridBox = null, placedAreas = [], currentArea = null, placedMarkings = [], currentMarking = null, replayOptions = null, groundMapOverlay = null) {
             const gl = this.gl;
             gl.enable(gl.BLEND);
             gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
             gl.lineWidth(3);
 
-            // 1. Réticule temps réel
+            // 0. Projection WalonMap PICC au sol (centrée sur R1, sous les repères AR)
+            if (groundMapOverlay) {
+                this._drawGroundMapOverlay(proj, view, groundMapOverlay);
+            }
+
+            // 1. Réticule temps réel (échelle adaptative + jalon vertical au-delà de 2,2 m pour la visée à distance)
             const isNight = Boolean(this.nightMode);
             if (reticleMatrix) {
                 const ringCol = isNight ? [1.0, 0.88, 0.15, 1.0] : [0.18, 0.92, 0.45, 0.95];
                 const crossCol = isNight ? [1.0, 0.96, 0.60, 1.0] : [1.0, 1.0, 1.0, 0.95];
-                this._drawVerts(this.ringVerts, gl.LINE_STRIP, proj, view, reticleMatrix, ringCol);
-                this._drawVerts(this.crossVerts, gl.LINES, proj, view, reticleMatrix, crossCol);
+                const distM = (liveHitPose && Number.isFinite(liveHitPose.distM)) ? liveHitPose.distM : 2.0;
+                const sc = distM <= 2.5 ? 1.0 : Math.min(3.6, 1.0 + (distM - 2.5) * 0.22);
+                const rx = reticleMatrix[12];
+                const ry = reticleMatrix[13];
+                const rz = reticleMatrix[14];
+                const scaledGroundMat = new Float32Array([
+                    sc, 0,  0,  0,
+                    0,  1,  0,  0,
+                    0,  0,  sc, 0,
+                    rx, ry, rz, 1
+                ]);
+                this._drawVerts(this.ringVerts, gl.LINE_STRIP, proj, view, scaledGroundMat, ringCol);
+                this._drawVerts(this.crossVerts, gl.LINES, proj, view, scaledGroundMat, crossCol);
+
+                // Jalon vertical / fil à plomb progressif dès 2,2 m (évite l'écrasement en perspective rasante)
+                if (distM > 2.2 && this.reticlePoleVerts) {
+                    const poleAlpha = Math.min(0.95, (distM - 2.2) / 1.4);
+                    const poleSc = Math.min(2.6, 0.85 + (distM - 2.2) * 0.14);
+                    const poleMat = new Float32Array([
+                        poleSc, 0,      0,      0,
+                        0,      poleSc, 0,      0,
+                        0,      0,      poleSc, 0,
+                        rx,     ry,     rz,     1
+                    ]);
+                    const poleCol = isNight
+                        ? [1.0, 0.92, 0.28, poleAlpha]
+                        : [0.22, 0.98, 0.55, poleAlpha];
+                    this._drawVerts(this.reticlePoleVerts, gl.LINES, proj, view, poleMat, poleCol);
+                }
             }
 
             // 2. Points d'ancrage fixes (clou d'arpentage double losange orange + croix blanche)
@@ -1873,7 +2444,7 @@
 
                 if (mType === 'dashed_line' || mType === 'yellow_dashed') {
                     pushDashed(0, 0.9, 0.7);
-                    if (wM >= 0.22) {
+                    if (wM >= 0.32) {
                         pushDashed(hw, 0.9, 0.7);
                         pushDashed(-hw, 0.9, 0.7);
                     }
@@ -1919,7 +2490,7 @@
                 } else {
                     // solid_line / stop_line
                     pushS(a.x, a.z, b.x, b.z);
-                    if (mType === 'stop_line' || wM >= 0.22) {
+                    if (mType === 'stop_line' || wM >= 0.32) {
                         pushBounds(hw);
                     }
                 }
@@ -1944,7 +2515,13 @@
                         drawMarkingPart3D(currentMarking.type, ptPart, true);
                     }
                 }
-                if (currentMarking.autoCandidate && currentMarking.autoCandidate.start && currentMarking.autoCandidate.end) {
+                if (Array.isArray(currentMarking.autoCandidates)) {
+                    for (const cand of currentMarking.autoCandidates) {
+                        if (cand && cand.start && cand.end) {
+                            drawMarkingPart3D(currentMarking.type, cand, 'auto');
+                        }
+                    }
+                } else if (currentMarking.autoCandidate && currentMarking.autoCandidate.start && currentMarking.autoCandidate.end) {
                     drawMarkingPart3D(currentMarking.type, currentMarking.autoCandidate, 'auto');
                 }
                 if (currentMarking.start) {
@@ -2012,10 +2589,14 @@
             this.gridHighlightAxis = null;
             this._isSlidingFineBar = false;
             this._gridLandscapeLocked = false;
+            this._arVirtualRot = 0;
+            this._arPendingRot = null;
+            this._arPendingRotSince = 0;
             this._lastFocalPx = 600;
             this.gl = null;
             this.renderer = null;
             this.lastHitPose = null;
+            this.lastHitTooFar = null;
 
             // Données de la capture en cours
             this.capture = null;
@@ -2407,8 +2988,209 @@
                 });
             }
             if (btnStartAR) {
-                btnStartAR.addEventListener('click', () => this.startARSession());
+                btnStartAR.addEventListener('click', () => this.openWalonmapPreStartModal());
             }
+
+            // Modale pré-AR WalonMap (choix de R1 à 1:250 ou passer hors ligne)
+            const wmPreModal = document.getElementById('ar-walonmap-prestart-modal');
+            const closeWmPreBtn = document.getElementById('close-ar-wmpre-modal');
+            const wmPreScaleBtn = document.getElementById('ar-wmpre-scale-btn');
+            const wmPreLayerBtn = document.getElementById('ar-wmpre-layer-btn');
+            const wmPreGpsBtn = document.getElementById('ar-wmpre-gps-btn');
+            const wmPreSkipBtn = document.getElementById('btn-ar-wmpre-skip');
+            const wmPreLaunchBtn = document.getElementById('btn-ar-wmpre-launch');
+            const wmPreCanvas = document.getElementById('ar-wmpre-canvas');
+
+            if (closeWmPreBtn) closeWmPreBtn.addEventListener('click', () => this.closeWalonmapPreStartModal(true));
+            if (wmPreModal) {
+                wmPreModal.addEventListener('click', (e) => {
+                    if (window.PlanEditor.isGenuineBackdropClick && window.PlanEditor.isGenuineBackdropClick(e, wmPreModal)) {
+                        this.closeWalonmapPreStartModal(true);
+                    }
+                });
+            }
+            if (wmPreScaleBtn) {
+                wmPreScaleBtn.addEventListener('click', () => {
+                    if (!this._wmPre) return;
+                    this._wmPre.scaleDenom = this._wmPre.scaleDenom === 250 ? 500 : 250;
+                    wmPreScaleBtn.textContent = `1:${this._wmPre.scaleDenom}`;
+                    this._wmPreLoadTiles();
+                });
+            }
+            if (wmPreLayerBtn) {
+                wmPreLayerBtn.addEventListener('click', () => {
+                    if (!this._wmPre) return;
+                    this._wmPre.layerMode = this._wmPre.layerMode === 'plan' ? 'ortho' : 'plan';
+                    wmPreLayerBtn.textContent = this._wmPre.layerMode === 'ortho' ? '🛰️ Ortho' : '🗺️ Plan';
+                    wmPreLayerBtn.classList.toggle('active', this._wmPre.layerMode === 'ortho');
+                    this._wmPreLoadTiles();
+                });
+            }
+            if (wmPreGpsBtn) {
+                wmPreGpsBtn.addEventListener('click', () => this._wmPreRequestGps());
+            }
+            if (wmPreSkipBtn) {
+                wmPreSkipBtn.addEventListener('click', () => {
+                    this.closeWalonmapPreStartModal(false);
+                    this.startARSession(null);
+                });
+            }
+            if (wmPreLaunchBtn) {
+                wmPreLaunchBtn.addEventListener('click', () => {
+                    if (!this._wmPre || !this._wmPre.r1Lb72) return;
+                    this._requestCompassPermissionIfNeeded();
+                    const gmConfig = this._wmPre.groundMapConfig || {
+                        r1Lb72: { ...this._wmPre.r1Lb72 },
+                        halfSizeM: 25,
+                        piccUri: null,
+                        planUri: null,
+                        loading: true
+                    };
+                    if (!this._wmPre.groundMapConfig) {
+                        this._preloadGroundMapForR1(this._wmPre.r1Lb72, gmConfig);
+                    }
+                    this.closeWalonmapPreStartModal(false);
+                    this.startARSession(gmConfig);
+                });
+            }
+            if (wmPreCanvas) {
+                let drag = null;
+                const getPt = (e) => {
+                    const rect = wmPreCanvas.getBoundingClientRect();
+                    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+                };
+                wmPreCanvas.addEventListener('pointerdown', (e) => {
+                    if (!this._wmPre || !this._wmPre.centerLb72) return;
+                    wmPreCanvas.setPointerCapture(e.pointerId);
+                    const p = getPt(e);
+                    drag = { id: e.pointerId, startX: p.x, startY: p.y, moved: false };
+                });
+                wmPreCanvas.addEventListener('pointermove', (e) => {
+                    if (!drag || drag.id !== e.pointerId || !this._wmPre) return;
+                    const p = getPt(e);
+                    const dx = p.x - drag.startX;
+                    const dy = p.y - drag.startY;
+                    if (!drag.moved && Math.hypot(dx, dy) > 8) drag.moved = true;
+                    if (drag.moved) {
+                        this._wmPre.panDx = dx;
+                        this._wmPre.panDy = dy;
+                        this._wmPreDraw();
+                    }
+                });
+                const finishDrag = (e) => {
+                    if (!drag || drag.id !== e.pointerId || !this._wmPre) return;
+                    const p = getPt(e);
+                    const wasMoved = drag.moved;
+                    const dx = p.x - drag.startX;
+                    const dy = p.y - drag.startY;
+                    drag = null;
+                    if (wasMoved && this._wmPre.mPerPx > 0) {
+                        this._wmPre.centerLb72 = {
+                            x: this._wmPre.centerLb72.x - dx * this._wmPre.mPerPx,
+                            y: this._wmPre.centerLb72.y + dy * this._wmPre.mPerPx
+                        };
+                        this._wmPre.panDx = 0;
+                        this._wmPre.panDy = 0;
+                        this._wmPreLoadTiles();
+                    } else if (!wasMoved) {
+                        const lb72 = this._wmPreScreenToLb72(p.x, p.y);
+                        if (lb72) {
+                            this._wmPre.r1Lb72 = lb72;
+                            this._wmPre.groundMapConfig = {
+                                r1Lb72: { ...lb72 },
+                                halfSizeM: 25,
+                                piccUri: null,
+                                planUri: null,
+                                loading: true
+                            };
+                            this._preloadGroundMapForR1(lb72, this._wmPre.groundMapConfig);
+                            const r1Info = document.getElementById('ar-wmpre-r1-info');
+                            if (r1Info) {
+                                r1Info.style.display = 'block';
+                                r1Info.textContent = `📍 R1 pointé (Lambert 72 : ${Math.round(lb72.x)}, ${Math.round(lb72.y)}) — prêt pour la projection PICC au sol`;
+                            }
+                            if (wmPreLaunchBtn) wmPreLaunchBtn.disabled = false;
+                            this._wmPreDraw();
+                        }
+                    }
+                };
+                wmPreCanvas.addEventListener('pointerup', finishDrag);
+                wmPreCanvas.addEventListener('pointercancel', () => {
+                    if (this._wmPre) {
+                        this._wmPre.panDx = 0;
+                        this._wmPre.panDy = 0;
+                        this._wmPreDraw();
+                    }
+                    drag = null;
+                });
+            }
+
+            // Contrôles de la projection WalonMap au sol dans le HUD AR
+            const btnHudGmap = document.getElementById('ar-hud-groundmap-btn');
+            const btnGmapMode = document.getElementById('ar-gmap-mode-btn');
+            const btnGmapCompass = document.getElementById('ar-gmap-compass-btn');
+            const btnGmapHide = document.getElementById('ar-gmap-hide-btn');
+            const gmapOpacityRange = document.getElementById('ar-gmap-opacity-range');
+
+            if (btnHudGmap) {
+                btnHudGmap.addEventListener('click', () => {
+                    const gm = this.capture && this.capture.groundMap;
+                    if (!gm || !gm.origin) return;
+                    gm.visible = !gm.visible;
+                    gm.panelOpen = gm.visible;
+                    this._syncGroundMapHud();
+                    this._flashARMessage(gm.visible ? '🗺️ Carte PICC affichée au sol' : '🗺️ Carte PICC masquée');
+                });
+            }
+            if (btnGmapMode) {
+                btnGmapMode.addEventListener('click', () => {
+                    const gm = this.capture && this.capture.groundMap;
+                    if (!gm) return;
+                    gm.mode = gm.mode === 'plan' ? 'picc' : 'plan';
+                    this._syncGroundMapHud();
+                    this._flashARMessage(gm.mode === 'plan' ? '🗺️ Mode Plan léger + PICC' : '🗺️ Mode PICC transparent');
+                });
+            }
+            if (btnGmapCompass) {
+                btnGmapCompass.addEventListener('click', () => {
+                    const gm = this.capture && this.capture.groundMap;
+                    if (!gm) return;
+                    const yaw = this._computeNorthYawFromCompass();
+                    if (yaw !== null) {
+                        gm.northYawRad = yaw;
+                        gm.userOffsetDeg = 0;
+                        this._syncGroundMapHud();
+                        this._flashARMessage('🧭 Orientation réalignée sur la boussole');
+                    } else {
+                        this._flashARMessage('🧭 Boussole indisponible — utilisez ↺ / ↻ pour aligner');
+                    }
+                });
+            }
+            if (btnGmapHide) {
+                btnGmapHide.addEventListener('click', () => {
+                    const gm = this.capture && this.capture.groundMap;
+                    if (!gm) return;
+                    gm.visible = false;
+                    gm.panelOpen = false;
+                    this._syncGroundMapHud();
+                });
+            }
+            if (gmapOpacityRange) {
+                gmapOpacityRange.addEventListener('input', () => {
+                    const gm = this.capture && this.capture.groundMap;
+                    if (!gm) return;
+                    gm.opacity = Math.max(0.20, Math.min(0.95, (parseInt(gmapOpacityRange.value, 10) || 75) / 100));
+                });
+            }
+            document.querySelectorAll('.ar-gmap-rot-btn').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    const gm = this.capture && this.capture.groundMap;
+                    if (!gm) return;
+                    const delta = parseFloat(btn.dataset.rot) || 0;
+                    gm.userOffsetDeg = ((Number(gm.userOffsetDeg) || 0) + delta) % 360;
+                    this._syncGroundMapHud();
+                });
+            });
             if (btnImportJson && fileInput) {
                 btnImportJson.addEventListener('click', () => {
                     // Sur iOS, un attribut accept trop restrictif peut griser certains fichiers .json dans Fichiers
@@ -2727,10 +3509,16 @@
                         return;
                     }
                     this.capture.autoScanEnabled = !this.capture.autoScanEnabled;
+                    this.capture.autoScanPaused = false;
                     this.capture.currentAutoMarking = null;
+                    this.capture.currentAutoMarkings = [];
+                    this.capture.autoPendingTracks = [];
+                    this.capture.autoIgnoredParts = [];
+                    this.capture.autoLastEventText = '';
+                    this.capture.autoLastEventMs = 0;
                     if (this.capture.autoScanEnabled) {
                         this.capture.currentMarkingStart = null;
-                        this._flashARMessage('🤖 Auto-scan activé : visez la peinture au sol, l\'app détecte tout automatiquement');
+                        this._flashARMessage('🤖 Auto-scan continu activé : balayez la chaussée, chaque ligne est ajoutée et fusionnée automatiquement');
                     } else {
                         this._flashARMessage('📐 Mode manuel activé (2 points + curseur largeur)');
                     }
@@ -2795,6 +3583,11 @@
                         }
                         this.capture.currentMarkingStart = null;
                         this.capture.currentAutoMarking = null;
+                        this.capture.currentAutoMarkings = [];
+                        this.capture.autoPendingTracks = [];
+                        this.capture.autoIgnoredParts = [];
+                        this.capture.autoLastEventText = '';
+                        this.capture.autoLastEventMs = 0;
                         this.capture.currentMarkingType = mtype;
                         const def = WALLONIA_MARKINGS[mtype] || WALLONIA_MARKINGS.solid_line;
                         this.capture.currentMarkingWidthM = def.widthM;
@@ -3746,7 +4539,13 @@
         }
 
         _handleReplayTap() {
-            if (!this.replay || !this.lastHitPose) return;
+            if (!this.replay) return;
+            if (!this.lastHitPose) {
+                if (this.lastHitTooFar) {
+                    this._flashARMessage(`Approchez-vous à moins de ${formatM(MAX_POINTER_DIST_M)} pour pointer avec précision.`);
+                }
+                return;
+            }
             const zone = this._getReplayActiveZone();
             if (!zone || !Array.isArray(zone.anchors) || zone.anchors.length < 2) return;
             if (this.replay.liveAnchors.length >= 2) return;
@@ -3825,6 +4624,12 @@
                         distEl.style.display = 'inline-block';
                     }
                 }
+            } else if (this.lastHitTooFar) {
+                pill.textContent = `🚶 Approchez-vous (${formatM(this.lastHitTooFar.distM)} > ${formatM(MAX_POINTER_DIST_M)})`;
+                pill.className = 'ar-hud-pill too-far';
+                placeBtn.disabled = true;
+                placeBtn.textContent = `🚶 Approchez-vous (max ${formatM(MAX_POINTER_DIST_M)})`;
+                if (distEl) distEl.style.display = 'none';
             } else {
                 pill.textContent = 'Bougez lentement le téléphone vers le sol…';
                 pill.className = 'ar-hud-pill searching';
@@ -3892,6 +4697,11 @@
             const btnClean = document.getElementById('ar-replay-clean-btn');
             const btnUndo = document.getElementById('ar-hud-undo-btn');
             const placeBtn = document.getElementById('ar-hud-place-btn');
+
+            const btnGmap = document.getElementById('ar-hud-groundmap-btn');
+            const barGmap = document.getElementById('ar-groundmap-bar');
+            if (btnGmap) btnGmap.style.display = 'none';
+            if (barGmap) barGmap.style.display = 'none';
 
             if (filtersBar) {
                 filtersBar.style.display = isCalibrated ? 'flex' : 'none';
@@ -3991,10 +4801,424 @@
         }
 
         // ---------------------------------------------------------------------
+        // Pré-étape WalonMap (1:250) : pointer R1 avant le relevé AR + boussole
+        // ---------------------------------------------------------------------
+
+        openWalonmapPreStartModal() {
+            // Sur iPhone hors App Clip, passer directement par le handoff Variant Launch
+            if (this._isIOS && !this.xrSupported) {
+                this.startARSession(null);
+                return;
+            }
+            const modal = document.getElementById('ar-walonmap-prestart-modal');
+            if (!modal) {
+                this.startARSession(null);
+                return;
+            }
+            const parentModal = document.getElementById('ar-survey-modal');
+            this._reopenSurveyModalOnWmPreCancel = Boolean(parentModal && parentModal.style.display === 'flex');
+            if (parentModal) parentModal.style.display = 'none';
+
+            this._wmPre = {
+                scaleDenom: 250,
+                layerMode: 'plan', // 'plan' | 'ortho'
+                centerLb72: null,
+                gpsLb72: null,
+                gpsAccM: null,
+                r1Lb72: null,
+                groundMapConfig: null,
+                baseImg: null,
+                piccImg: null,
+                mPerPx: 0.066146,
+                panDx: 0,
+                panDy: 0,
+                loadSeq: 0
+            };
+
+            const scaleBtn = document.getElementById('ar-wmpre-scale-btn');
+            const layerBtn = document.getElementById('ar-wmpre-layer-btn');
+            const launchBtn = document.getElementById('btn-ar-wmpre-launch');
+            const r1Info = document.getElementById('ar-wmpre-r1-info');
+            if (scaleBtn) scaleBtn.textContent = '1:250';
+            if (layerBtn) {
+                layerBtn.textContent = '🗺️ Plan';
+                layerBtn.classList.remove('active');
+            }
+            if (launchBtn) launchBtn.disabled = true;
+            if (r1Info) r1Info.style.display = 'none';
+
+            modal.style.display = 'flex';
+            this._wmPreDraw();
+            this._wmPreRequestGps();
+
+            // Adapter la carte 1:250 immédiatement si l'utilisateur bascule entre portrait et paysage
+            if (this._wmPreResizeHandler) {
+                window.removeEventListener('resize', this._wmPreResizeHandler);
+                window.removeEventListener('orientationchange', this._wmPreResizeHandler);
+            }
+            let wmPreResizeTimer = null;
+            this._wmPreResizeHandler = () => {
+                if (!this._wmPre) return;
+                this._wmPreDraw();
+                clearTimeout(wmPreResizeTimer);
+                wmPreResizeTimer = setTimeout(() => {
+                    if (this._wmPre && this._wmPre.centerLb72) {
+                        this._wmPreLoadTiles();
+                    }
+                }, 220);
+            };
+            window.addEventListener('resize', this._wmPreResizeHandler);
+            window.addEventListener('orientationchange', this._wmPreResizeHandler);
+        }
+
+        closeWalonmapPreStartModal(reopenParent = false) {
+            if (this._wmPreResizeHandler) {
+                window.removeEventListener('resize', this._wmPreResizeHandler);
+                window.removeEventListener('orientationchange', this._wmPreResizeHandler);
+                this._wmPreResizeHandler = null;
+            }
+            const modal = document.getElementById('ar-walonmap-prestart-modal');
+            if (modal) modal.style.display = 'none';
+            if (reopenParent && this._reopenSurveyModalOnWmPreCancel) {
+                const parentModal = document.getElementById('ar-survey-modal');
+                if (parentModal) parentModal.style.display = 'flex';
+            }
+            this._reopenSurveyModalOnWmPreCancel = false;
+        }
+
+        _wmPreSetStatus(text, kind = '') {
+            const el = document.getElementById('ar-wmpre-status');
+            if (!el) return;
+            el.textContent = text;
+            el.className = 'ar-wmpre-status' + (kind ? ` ${kind}` : '');
+        }
+
+        _wmPreRequestGps() {
+            if (!this._wmPre) return;
+            if (!navigator.geolocation) {
+                this._wmPreSetStatus('⚠️ GPS indisponible — utilisez « Passer (sans carte) »', 'warn');
+                return;
+            }
+            this._wmPreSetStatus('📍 Localisation GPS en cours…');
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    if (!this._wmPre) return;
+                    const lat = pos.coords.latitude;
+                    const lon = pos.coords.longitude;
+                    const acc = Math.round(pos.coords.accuracy || 0);
+                    const conv = window.PlanEditor && window.PlanEditor.wgs84ToLb72;
+                    const lb72 = conv ? conv(lat, lon) : null;
+                    if (!lb72 || lb72.x < 15000 || lb72.x > 305000 || lb72.y < 15000 || lb72.y > 260000) {
+                        this._wmPreSetStatus('⚠️ Position hors Wallonie — utilisez « Passer »', 'warn');
+                        return;
+                    }
+                    this._wmPre.gpsLb72 = lb72;
+                    this._wmPre.gpsAccM = acc;
+                    this._wmPre.centerLb72 = { ...lb72 };
+                    this._wmPreSetStatus(`📍 GPS OK (±${acc} m) • 1:${this._wmPre.scaleDenom}`, 'ok');
+                    this._wmPreLoadTiles();
+                },
+                (err) => {
+                    if (!this._wmPre) return;
+                    const msg = (err && err.code === 1)
+                        ? '⚠️ GPS refusé — autorisez la position ou cliquez sur « Passer »'
+                        : '⚠️ GPS indisponible — cliquez sur « Passer (sans carte) »';
+                    this._wmPreSetStatus(msg, 'warn');
+                },
+                { enableHighAccuracy: true, timeout: 8000, maximumAge: 15000 }
+            );
+        }
+
+        async _wmPreLoadTiles() {
+            const st = this._wmPre;
+            if (!st || !st.centerLb72) return;
+            const canvas = document.getElementById('ar-wmpre-canvas');
+            const loadingEl = document.getElementById('ar-wmpre-loading');
+            if (!canvas) return;
+
+            const rect = canvas.getBoundingClientRect();
+            const cssW = Math.max(160, Math.round(rect.width || 340));
+            const cssH = Math.max(120, Math.round(rect.height || 300));
+            const scaleDenom = st.scaleDenom || 250;
+            // À 96 DPI (~37.8 px/cm), 1:250 => 0.06615 m/px ; 1:500 => 0.1323 m/px
+            const mPerPx = scaleDenom / 3779.527559;
+            st.mPerPx = mPerPx;
+            const halfW = (cssW * mPerPx) / 2;
+            const halfH = (cssH * mPerPx) / 2;
+
+            const lb72ToLb08 = window.PlanEditor && window.PlanEditor.lb72ToLb08;
+            if (!lb72ToLb08) {
+                this._wmPreSetStatus('⚠️ Module WalonMap indisponible — cliquez sur « Passer »', 'warn');
+                return;
+            }
+            const c08 = lb72ToLb08(st.centerLb72.x, st.centerLb72.y);
+            const seq = ++st.loadSeq;
+            if (loadingEl) loadingEl.style.display = 'block';
+
+            const baseUrl = st.layerMode === 'ortho'
+                ? buildWalonmapOrthoExportUrl(st.centerLb72, halfW, halfH, cssW, cssH)
+                : buildWalonmapLb08ExportUrl(AR_WM_LEGER_URL, c08, halfW, halfH, cssW, cssH, {
+                    transparent: false,
+                    maxScale250: true
+                });
+            const piccUrl = buildWalonmapLb08ExportUrl(AR_WM_PICC_URL, c08, halfW, halfH, cssW, cssH, {
+                transparent: true,
+                layers: AR_WM_PICC_LAYERS
+            });
+
+            const [baseRes, piccRes] = await Promise.allSettled([
+                loadImageCors(baseUrl, 8000),
+                loadImageCors(piccUrl, 8000)
+            ]);
+            if (!this._wmPre || this._wmPre.loadSeq !== seq) return;
+            if (loadingEl) loadingEl.style.display = 'none';
+
+            const baseImg = baseRes.status === 'fulfilled' ? baseRes.value : null;
+            const piccImg = piccRes.status === 'fulfilled' ? piccRes.value : null;
+            if (!baseImg && !piccImg) {
+                this._wmPreSetStatus('⚠️ Réseau indisponible (WalonMap) — utilisez « Passer »', 'warn');
+                return;
+            }
+            st.baseImg = baseImg;
+            st.piccImg = piccImg;
+            const accTxt = st.gpsAccM ? ` (±${st.gpsAccM} m)` : '';
+            this._wmPreSetStatus(`✅ WalonMap 1:${scaleDenom}${accTxt} — touchez R1`, 'ok');
+            this._wmPreDraw();
+        }
+
+        _wmPreScreenToLb72(sx, sy) {
+            const st = this._wmPre;
+            const canvas = document.getElementById('ar-wmpre-canvas');
+            if (!st || !st.centerLb72 || !canvas || !(st.mPerPx > 0)) return null;
+            const rect = canvas.getBoundingClientRect();
+            const cx = (rect.width || 340) / 2;
+            const cy = (rect.height || 300) / 2;
+            return {
+                x: st.centerLb72.x + (sx - cx) * st.mPerPx,
+                y: st.centerLb72.y - (sy - cy) * st.mPerPx
+            };
+        }
+
+        _wmPreLb72ToScreen(lb72) {
+            const st = this._wmPre;
+            const canvas = document.getElementById('ar-wmpre-canvas');
+            if (!st || !st.centerLb72 || !lb72 || !canvas || !(st.mPerPx > 0)) return null;
+            const rect = canvas.getBoundingClientRect();
+            const cx = (rect.width || 340) / 2;
+            const cy = (rect.height || 300) / 2;
+            return {
+                x: cx + (lb72.x - st.centerLb72.x) / st.mPerPx + (st.panDx || 0),
+                y: cy - (lb72.y - st.centerLb72.y) / st.mPerPx + (st.panDy || 0)
+            };
+        }
+
+        _wmPreDraw() {
+            const st = this._wmPre;
+            const canvas = document.getElementById('ar-wmpre-canvas');
+            if (!canvas || !st) return;
+            const rect = canvas.getBoundingClientRect();
+            const w = Math.max(160, Math.round(rect.width || 340));
+            const h = Math.max(120, Math.round(rect.height || 300));
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+                canvas.width = Math.round(w * dpr);
+                canvas.height = Math.round(h * dpr);
+            }
+            const ctx = canvas.getContext('2d');
+            ctx.save();
+            ctx.scale(dpr, dpr);
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(0, 0, w, h);
+
+            if (st.baseImg || st.piccImg) {
+                const dx = st.panDx || 0;
+                const dy = st.panDy || 0;
+                if (st.baseImg) ctx.drawImage(st.baseImg, dx, dy, w, h);
+                else {
+                    ctx.fillStyle = '#f8fafc';
+                    ctx.fillRect(dx, dy, w, h);
+                }
+                if (st.piccImg) ctx.drawImage(st.piccImg, dx, dy, w, h);
+            } else {
+                ctx.fillStyle = '#94a3b8';
+                ctx.font = '13px system-ui, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('En attente de la carte WalonMap…', w / 2, h / 2);
+            }
+
+            // Position GPS bleue + cercle d'incertitude
+            if (st.gpsLb72) {
+                const gp = this._wmPreLb72ToScreen(st.gpsLb72);
+                if (gp) {
+                    if (st.gpsAccM > 0 && st.mPerPx > 0) {
+                        const rPx = Math.min(180, st.gpsAccM / st.mPerPx);
+                        ctx.fillStyle = 'rgba(59, 130, 246, 0.16)';
+                        ctx.strokeStyle = 'rgba(59, 130, 246, 0.55)';
+                        ctx.lineWidth = 1.2;
+                        ctx.beginPath();
+                        ctx.arc(gp.x, gp.y, rPx, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.stroke();
+                    }
+                    ctx.fillStyle = '#2563eb';
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.lineWidth = 2.5;
+                    ctx.beginPath();
+                    ctx.arc(gp.x, gp.y, 6, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.stroke();
+                }
+            }
+
+            // Marqueur R1 orange si choisi par l'utilisateur
+            if (st.r1Lb72) {
+                const rp = this._wmPreLb72ToScreen(st.r1Lb72);
+                if (rp) {
+                    ctx.strokeStyle = '#ff7a18';
+                    ctx.lineWidth = 2.5;
+                    ctx.beginPath();
+                    ctx.arc(rp.x, rp.y, 12, 0, Math.PI * 2);
+                    ctx.stroke();
+                    ctx.beginPath();
+                    ctx.moveTo(rp.x - 16, rp.y); ctx.lineTo(rp.x + 16, rp.y);
+                    ctx.moveTo(rp.x, rp.y - 16); ctx.lineTo(rp.x, rp.y + 16);
+                    ctx.stroke();
+                    ctx.fillStyle = '#ea580c';
+                    ctx.fillRect(rp.x + 11, rp.y - 22, 26, 17);
+                    ctx.fillStyle = '#ffffff';
+                    ctx.font = 'bold 11px system-ui, sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.fillText('R1', rp.x + 24, rp.y - 10);
+                }
+            }
+
+            // Repère Nord discret en haut à gauche
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+            ctx.fillRect(8, 8, 28, 28);
+            ctx.fillStyle = '#ef4444';
+            ctx.font = 'bold 13px system-ui, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('N', 22, 27);
+
+            ctx.restore();
+        }
+
+        async _preloadGroundMapForR1(r1Lb72, targetConfig) {
+            if (!r1Lb72 || !targetConfig) return;
+            targetConfig.loading = true;
+            try {
+                const res = await buildGroundMapTextures(r1Lb72, targetConfig.halfSizeM || 25);
+                targetConfig.piccUri = res.piccUri;
+                targetConfig.planUri = res.planUri;
+                targetConfig.loading = false;
+                if (this.capture && this.capture.groundMap === targetConfig) {
+                    this._syncGroundMapHud();
+                }
+            } catch (err) {
+                targetConfig.loading = false;
+                targetConfig.error = err && err.message ? err.message : 'Erreur chargement carte';
+                if (this.capture && this.capture.groundMap === targetConfig) {
+                    this._syncGroundMapHud();
+                }
+            }
+        }
+
+        _requestCompassPermissionIfNeeded() {
+            try {
+                if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+                    DeviceOrientationEvent.requestPermission().catch(() => {});
+                }
+            } catch (_) { /* ignoré */ }
+        }
+
+        _startCompassListener() {
+            this._stopCompassListener();
+            this._lastCompassHeadingDeg = null;
+            this._compassHandler = (ev) => {
+                let heading = null;
+                if (typeof ev.webkitCompassHeading === 'number' && Number.isFinite(ev.webkitCompassHeading)) {
+                    heading = ev.webkitCompassHeading;
+                } else if (typeof ev.alpha === 'number' && Number.isFinite(ev.alpha)) {
+                    // Sur Android Chrome (deviceorientationabsolute), alpha tourne dans le sens anti-horaire depuis le Nord
+                    heading = (360 - ev.alpha) % 360;
+                }
+                if (heading === null) return;
+                heading = ((heading % 360) + 360) % 360;
+                if (this._lastCompassHeadingDeg === null) {
+                    this._lastCompassHeadingDeg = heading;
+                } else {
+                    // Lissage circulaire léger
+                    let diff = heading - this._lastCompassHeadingDeg;
+                    if (diff > 180) diff -= 360;
+                    if (diff < -180) diff += 360;
+                    this._lastCompassHeadingDeg = ((this._lastCompassHeadingDeg + diff * 0.25) % 360 + 360) % 360;
+                }
+            };
+            window.addEventListener('deviceorientationabsolute', this._compassHandler, true);
+            window.addEventListener('deviceorientation', this._compassHandler, true);
+        }
+
+        _stopCompassListener() {
+            if (this._compassHandler) {
+                window.removeEventListener('deviceorientationabsolute', this._compassHandler, true);
+                window.removeEventListener('deviceorientation', this._compassHandler, true);
+                this._compassHandler = null;
+            }
+            this._lastCompassHeadingDeg = null;
+        }
+
+        _computeNorthYawFromCompass() {
+            if (!this.lastViewerPose || this._lastCompassHeadingDeg === null) return null;
+            const camYaw = Math.atan2(this.lastViewerPose.fwdX || 0, -(this.lastViewerPose.fwdZ || -1));
+            const compassRad = (this._lastCompassHeadingDeg * Math.PI) / 180;
+            return camYaw - compassRad;
+        }
+
+        _syncGroundMapHud() {
+            const bar = document.getElementById('ar-groundmap-bar');
+            const btnToggle = document.getElementById('ar-hud-groundmap-btn');
+            const titleEl = document.getElementById('ar-groundmap-title');
+            const modeBtn = document.getElementById('ar-gmap-mode-btn');
+            const opRange = document.getElementById('ar-gmap-opacity-range');
+
+            const gm = this.capture && this.capture.groundMap;
+            const zone = this._getActiveCaptureZone();
+            const hasOrigin = Boolean(gm && gm.origin && zone && zone.anchors && zone.anchors.length >= 1);
+
+            if (btnToggle) {
+                btnToggle.style.display = hasOrigin ? 'inline-flex' : 'none';
+                btnToggle.classList.toggle('active', Boolean(hasOrigin && gm.visible));
+            }
+            if (bar) {
+                bar.style.display = (hasOrigin && gm.visible && gm.panelOpen) ? 'flex' : 'none';
+            }
+            if (!hasOrigin) return;
+
+            if (titleEl) {
+                if (gm.loading) {
+                    titleEl.textContent = '⏳ Chargement carte PICC au sol…';
+                } else if (gm.error) {
+                    titleEl.textContent = '⚠️ Carte WalonMap indisponible (hors ligne)';
+                } else {
+                    const deg = Math.round(Number(gm.userOffsetDeg) || 0);
+                    const degTxt = deg !== 0 ? ` (${deg > 0 ? '+' : ''}${deg}°)` : '';
+                    titleEl.textContent = `🗺️ Carte ${gm.mode === 'plan' ? 'Plan + PICC' : 'PICC'} au sol${degTxt}`;
+                }
+            }
+            if (modeBtn) {
+                modeBtn.textContent = gm.mode === 'plan' ? 'Plan' : 'PICC';
+                modeBtn.classList.toggle('active', gm.mode === 'plan');
+            }
+            if (opRange) {
+                opRange.value = String(Math.round((Number(gm.opacity) || 0.75) * 100));
+            }
+        }
+
+        // ---------------------------------------------------------------------
         // Session WebXR AR (Android Chrome & iPhone Variant Launch App Clip)
         // ---------------------------------------------------------------------
 
-        async startARSession() {
+        async startARSession(groundMapConfig = null) {
             // Sur iPhone / iPad hors App Clip (WebXR non encore présent), activer Variant Launch à la demande uniquement maintenant
             if (this._isIOS && !this.xrSupported) {
                 await this._triggerIOSVariantLaunch('capture');
@@ -4007,6 +5231,20 @@
             }
 
             this.replay = null;
+            let groundMap = null;
+            if (groundMapConfig && groundMapConfig.r1Lb72) {
+                groundMap = groundMapConfig;
+                groundMap.halfSizeM = groundMap.halfSizeM || 25;
+                groundMap.mode = groundMap.mode || 'picc';
+                groundMap.opacity = Number(groundMap.opacity) || 0.75;
+                groundMap.visible = false;
+                groundMap.panelOpen = false;
+                groundMap.origin = null;
+                groundMap.northYawRad = 0;
+                groundMap.userOffsetDeg = 0;
+                this._startCompassListener();
+            }
+
             // Initialiser l'état de capture multi-zones (chaque zone possède ses 2 repères + véhicules + repères uniques + zones au sol + marquages)
             this.capture = {
                 zones: [
@@ -4024,9 +5262,16 @@
                 currentMarkingWidthM: WALLONIA_MARKINGS.solid_line.widthM,
                 currentMarkingChained: Boolean(WALLONIA_MARKINGS.solid_line.defaultChained),
                 autoScanEnabled: false,
+                autoScanPaused: false,
                 currentAutoMarking: null,
+                currentAutoMarkings: [],
+                autoPendingTracks: [],
+                autoIgnoredParts: [],
+                autoLastEventText: '',
+                autoLastEventMs: 0,
                 lastAutoDetectMs: 0,
                 showCapturedItems: true,
+                groundMap,
                 nextLetterCode: 65,     // 'A'
                 nextAnchorNumber: 1,    // R1, R2, R3, R4...
                 nextLandmarkNumber: 1,  // P1, P2, ...
@@ -4058,7 +5303,9 @@
         }
 
         async _openWebXRSession(mode = 'capture') {
+            this._applyVirtualARRotation(0);
             const overlayEl = document.getElementById('ar-xr-overlay');
+            const rootEl = document.getElementById('ar-xr-root') || overlayEl;
             const glCanvas = document.getElementById('ar-xr-canvas');
             if (!overlayEl || !glCanvas) return;
 
@@ -4076,21 +5323,28 @@
             glCanvas.style.display = 'block';
             if (this._xrResizeHandler) {
                 window.removeEventListener('resize', this._xrResizeHandler);
+                window.removeEventListener('orientationchange', this._xrResizeHandler);
             }
-            this._xrResizeHandler = syncXRCanvasSize;
+            this._xrResizeHandler = () => {
+                syncXRCanvasSize();
+                setTimeout(syncXRCanvasSize, 160);
+            };
             window.addEventListener('resize', this._xrResizeHandler);
+            window.addEventListener('orientationchange', this._xrResizeHandler);
 
             // Empêcher les clics sur le HUD DOM Overlay de déclencher un événement XR select involontaire
             if (this._overlayBeforeXRSelectHandler) {
-                overlayEl.removeEventListener('beforexrselect', this._overlayBeforeXRSelectHandler);
+                rootEl.removeEventListener('beforexrselect', this._overlayBeforeXRSelectHandler);
             }
             this._overlayBeforeXRSelectHandler = (ev) => {
                 if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
             };
-            overlayEl.addEventListener('beforexrselect', this._overlayBeforeXRSelectHandler);
+            rootEl.addEventListener('beforexrselect', this._overlayBeforeXRSelectHandler);
 
             this.lastViewerPose = null;
             this.lastHitPose = null;
+            this.lastHitTooFar = null;
+            this._applyVirtualARRotation(0);
 
             try {
                 const gl = glCanvas.getContext('webgl', { xrCompatible: true, alpha: true, premultipliedAlpha: true, antialias: true });
@@ -4103,12 +5357,12 @@
                     {
                         requiredFeatures: ['hit-test'],
                         optionalFeatures: ['dom-overlay', 'local-floor', 'light-estimation', 'camera-access'],
-                        domOverlay: { root: overlayEl }
+                        domOverlay: { root: rootEl }
                     },
                     {
                         requiredFeatures: ['hit-test'],
                         optionalFeatures: ['dom-overlay'],
-                        domOverlay: { root: overlayEl }
+                        domOverlay: { root: rootEl }
                     },
                     {
                         requiredFeatures: ['hit-test']
@@ -4175,6 +5429,7 @@
                 });
 
                 this.closeModal();
+                if (rootEl && rootEl !== overlayEl) rootEl.style.display = 'block';
                 overlayEl.style.display = 'flex';
                 if (mode === 'replay' && this.replay) {
                     this._setReplayCleanView(false);
@@ -4246,15 +5501,56 @@
                 if (results.length > 0) {
                     const hitPose = results[0].getPose(this.xrRefSpace);
                     if (hitPose) {
-                        hitMatrix = hitPose.transform.matrix;
-                        this.lastHitPose = {
-                            x: hitMatrix[12],
-                            y: hitMatrix[13],
-                            z: hitMatrix[14]
-                        };
+                        const rawMat = hitPose.transform.matrix;
+                        let hx = rawMat[12];
+                        let hy = rawMat[13];
+                        let hz = rawMat[14];
+                        const horizDist = this.lastViewerPose
+                            ? Math.hypot(hx - this.lastViewerPose.x, hz - this.lastViewerPose.z)
+                            : 2.0;
+                        const distCam = this.lastViewerPose
+                            ? Math.hypot(hx - this.lastViewerPose.x, hy - this.lastViewerPose.y, hz - this.lastViewerPose.z)
+                            : 2.0;
+
+                        if (horizDist > MAX_POINTER_DIST_M) {
+                            // Limiter la projection du pointeur à quelques mètres devant l'utilisateur : oblige à se déplacer
+                            this.lastHitPose = null;
+                            this.lastHitTooFar = { distM: horizDist, y: hy };
+                        } else {
+                            this.lastHitTooFar = null;
+                            // Lissage anti-tremblement doux au-delà de 2,2 m pour stabiliser la visée fine
+                            if (this.lastHitPose && distCam > 2.2) {
+                                const prev = this.lastHitPose;
+                                const step = Math.hypot(hx - prev.x, hy - prev.y, hz - prev.z);
+                                if (step < 0.35) {
+                                    let alpha = Math.max(0.35, Math.min(0.75, 1.0 - (distCam - 2.2) * 0.16));
+                                    if (step > 0.16) {
+                                        // Transition douce vers 1.0 sur mouvement volontaire pour éviter toute latence
+                                        const t = (step - 0.16) / 0.19;
+                                        alpha = alpha + (1.0 - alpha) * t;
+                                    }
+                                    hx = prev.x + (hx - prev.x) * alpha;
+                                    hy = prev.y + (hy - prev.y) * alpha;
+                                    hz = prev.z + (hz - prev.z) * alpha;
+                                }
+                            }
+
+                            hitMatrix = new Float32Array(rawMat);
+                            hitMatrix[12] = hx;
+                            hitMatrix[13] = hy;
+                            hitMatrix[14] = hz;
+                            this.lastHitPose = {
+                                x: hx,
+                                y: hy,
+                                z: hz,
+                                distM: distCam,
+                                horizDistM: horizDist
+                            };
+                        }
                     }
                 } else {
                     this.lastHitPose = null;
+                    this.lastHitTooFar = null;
                 }
             }
 
@@ -4270,6 +5566,7 @@
                 const m = (pose.views && pose.views[0] && pose.views[0].transform)
                     ? pose.views[0].transform.matrix
                     : pose.transform.matrix;
+                this._updateVirtualAROrientation(m);
                 const rLen = Math.hypot(-m[8], -m[9], -m[10]) || 1;
                 const rayX = -m[8] / rLen;
                 const rayY = -m[9] / rLen;
@@ -4382,13 +5679,14 @@
                 const currentAreaRender = (this.capture && this.capture.currentAreaPts && this.capture.currentAreaPts.length > 0)
                     ? { type: this.capture.currentAreaType || 'debris', points: this.capture.currentAreaPts }
                     : null;
-                const autoCandidate = (this.capture && this.capture.captureMode === 'marking' && this.capture.autoScanEnabled && this.cameraAccessAvailable)
-                    ? this.capture.currentAutoMarking
-                    : null;
+                const autoCandidates = (this.capture && this.capture.captureMode === 'marking' && this.capture.autoScanEnabled && !this.capture.autoScanPaused && this.cameraAccessAvailable && Array.isArray(this.capture.currentAutoMarkings))
+                    ? this.capture.currentAutoMarkings
+                    : [];
+                const autoCandidate = autoCandidates.length > 0 ? autoCandidates[0] : null;
                 const hasActiveMarking = Boolean(
                     this.capture && (
                         this.capture.currentMarkingStart ||
-                        autoCandidate ||
+                        autoCandidates.length > 0 ||
                         (Array.isArray(this.capture.currentMarkingParts) && this.capture.currentMarkingParts.length > 0)
                     )
                 );
@@ -4399,6 +5697,7 @@
                         start: this.capture.currentMarkingStart,
                         parts: this.capture.currentMarkingParts || [],
                         autoCandidate,
+                        autoCandidates,
                         snapDir: (this.capture.currentMarkingStart && this.capture.currentMarkingStart.snapDir) || null
                     }
                     : null;
@@ -4412,6 +5711,9 @@
                     !hasActiveMarking
                 );
                 const activeGridBox = isGridActive ? this._computeRemoteGridWorldBox() : null;
+                const activeGroundMap = (this.capture && this.capture.groundMap && this.capture.groundMap.visible && this.capture.groundMap.origin && activeZone && activeZone.anchors.length >= 1)
+                    ? this.capture.groundMap
+                    : null;
                 for (let vi = 0; vi < pose.views.length; vi++) {
                     const view = pose.views[vi];
                     if (vi === 0 && view.camera && this.xrGLBinding) {
@@ -4422,11 +5724,18 @@
                             const snapRes = this._runCameraSnapOnView(view, req.hitPose, req.expectYellow);
                             req.resolve(snapRes);
                         }
-                        if (this.capture && this.capture.captureMode === 'marking' && this.capture.autoScanEnabled && activeZone && activeZone.anchors.length === 2 && this.lastHitPose && this.lastViewerPose) {
-                            const nowMs = Date.now();
-                            if (nowMs - (this._lastAutoScanMs || 0) >= 220) {
-                                this._lastAutoScanMs = nowMs;
-                                this._runAutoScanBEVOnView(view, this.lastHitPose, this.lastViewerPose);
+                        if (this.capture && this.capture.captureMode === 'marking' && this.capture.autoScanEnabled && !this.capture.autoScanPaused && activeZone && activeZone.anchors.length === 2 && this.lastViewerPose) {
+                            const bevCenter = this.lastHitPose || (this.lastHitTooFar ? {
+                                x: this.lastViewerPose.x + (this.lastViewerPose.fwdX || 0) * 2.8,
+                                y: Number.isFinite(this.lastHitTooFar.y) ? this.lastHitTooFar.y : (activeZone.anchors[0] ? (activeZone.anchors[0].y || 0) : 0),
+                                z: this.lastViewerPose.z + (this.lastViewerPose.fwdZ || -1) * 2.8
+                            } : null);
+                            if (bevCenter) {
+                                const nowMs = Date.now();
+                                if (nowMs - (this._lastAutoScanMs || 0) >= 220) {
+                                    this._lastAutoScanMs = nowMs;
+                                    this._runAutoScanBEVOnView(view, bevCenter, this.lastViewerPose);
+                                }
                             }
                         }
                     } else if (vi === 0 && this._pendingMarkingSnap) {
@@ -4449,7 +5758,9 @@
                         renderedAreas,
                         currentAreaRender,
                         renderedMarkings,
-                        currentMarkingRender
+                        currentMarkingRender,
+                        null,
+                        activeGroundMap
                     );
                     if (vi === 0) {
                         if (activeGridBox) {
@@ -4693,52 +6004,207 @@
                 gl.enable(gl.BLEND);
 
                 const mType = this.capture.currentMarkingType || 'solid_line';
-                const det = detectRoadMarkingFromBEV(this._bevPixels, bevSize, halfSizeM, mType);
+                const mDef = WALLONIA_MARKINGS[mType] || WALLONIA_MARKINGS.solid_line;
+                const dets = detectAllRoadMarkingsFromBEV(this._bevPixels, bevSize, halfSizeM, mType);
                 const nowMs = Date.now();
-                if (det && det.detected) {
-                    const toWorld = (s) => ({
-                        x: cx + s.sx * rx + s.sz * fx,
-                        y: cy,
-                        z: cz + s.sx * rz + s.sz * fz
-                    });
-                    const rawStart = toWorld(det.start);
-                    const rawEnd = toWorld(det.end);
-                    const prev = this.capture.currentAutoMarking;
-                    if (prev && prev.type === mType && distanceXZ(prev.start, rawStart) < 1.2 && distanceXZ(prev.end, rawEnd) < 1.2) {
-                        const a = 0.38;
-                        this.capture.currentAutoMarking = {
-                            type: mType,
-                            start: {
-                                x: prev.start.x * (1 - a) + rawStart.x * a,
-                                y: cy,
-                                z: prev.start.z * (1 - a) + rawStart.z * a
-                            },
-                            end: {
-                                x: prev.end.x * (1 - a) + rawEnd.x * a,
-                                y: cy,
-                                z: prev.end.z * (1 - a) + rawEnd.z * a
-                            },
-                            widthM: round3(prev.widthM * (1 - a) + det.widthM * a),
-                            lengthM: round3(distanceXZ(rawStart, rawEnd)),
-                            elementsCount: det.elementsCount,
-                            snapped: true
-                        };
-                    } else {
-                        this.capture.currentAutoMarking = {
-                            type: mType,
-                            start: rawStart,
-                            end: rawEnd,
-                            widthM: det.widthM,
-                            lengthM: det.lengthM,
-                            elementsCount: det.elementsCount,
-                            snapped: true
-                        };
+
+                if (!Array.isArray(this.capture.currentMarkingParts)) this.capture.currentMarkingParts = [];
+                if (!Array.isArray(this.capture.autoPendingTracks)) this.capture.autoPendingTracks = [];
+                if (!Array.isArray(this.capture.autoIgnoredParts)) this.capture.autoIgnoredParts = [];
+
+                // Purger les pistes en attente obsolètes (> 1,1 s) et les suppressions expirées (> 20 s)
+                this.capture.autoPendingTracks = this.capture.autoPendingTracks.filter(tr =>
+                    tr && tr.type === mType && (nowMs - tr.lastSeenMs) <= 1100
+                );
+                this.capture.autoIgnoredParts = this.capture.autoIgnoredParts.filter(ig =>
+                    ig && ig.type === mType && (nowMs - ig.ts) <= 20000
+                );
+
+                const zone = this._getActiveCaptureZone();
+                const toWorld = (s) => ({
+                    x: cx + s.sx * rx + s.sz * fx,
+                    y: cy,
+                    z: cz + s.sx * rz + s.sz * fz
+                });
+
+                const isIgnoredByUndo = (candPart) => {
+                    for (const ig of this.capture.autoIgnoredParts) {
+                        const test = tryMergeTwoMarkingParts(ig.part, candPart, mType);
+                        if (test.merged && test.extendedM < 0.35) return true;
                     }
+                    return false;
+                };
+
+                // Vérifier si un segment correspond déjà à un marquage validé dans zone.markings du même type
+                const checkAgainstCommitted = (candPart, applyMerge) => {
+                    if (!zone || !Array.isArray(zone.markings)) return null;
+                    for (const mk of zone.markings) {
+                        if (!mk || mk.type !== mType) continue;
+                        if (!Array.isArray(mk.parts) || mk.parts.length === 0) {
+                            if (mk.start && mk.end) {
+                                mk.parts = [{ start: mk.start, end: mk.end, widthM: mk.widthM || mDef.widthM, snapped: Boolean(mk.snapped) }];
+                            } else {
+                                continue;
+                            }
+                        }
+                        for (let pi = 0; pi < mk.parts.length; pi++) {
+                            const res = tryMergeTwoMarkingParts(mk.parts[pi], candPart, mType);
+                            if (res.merged) {
+                                if (res.extendedM < 0.22) {
+                                    return { status: 'duplicate' };
+                                }
+                                if (applyMerge) {
+                                    const mergeRes = mergeSegmentIntoMarkingList(mk.parts, candPart, mType);
+                                    if (mk.parts.length > 0) {
+                                        mk.start = mk.parts[0].start;
+                                        mk.end = mk.parts[mk.parts.length - 1].end;
+                                        mk.widthM = round3(mk.parts.reduce((s, p) => s + (Number(p.widthM) || mDef.widthM), 0) / mk.parts.length);
+                                    }
+                                    return { status: 'extended_committed', part: mergeRes.part, extendedM: mergeRes.extendedM };
+                                }
+                                return { status: 'can_extend_committed' };
+                            }
+                        }
+                    }
+                    return null;
+                };
+
+                let addedCount = 0;
+                let mergedCount = 0;
+                let lastMergedLen = 0;
+                let lastConfirmedW = null;
+
+                if (Array.isArray(dets) && dets.length > 0) {
                     this.capture.lastAutoDetectMs = nowMs;
-                    this.capture.currentMarkingWidthM = this.capture.currentAutoMarking.widthM;
-                    this._syncMarkingWidthUI();
-                } else if (nowMs - (this.capture.lastAutoDetectMs || 0) > 750) {
-                    this.capture.currentAutoMarking = null;
+                    for (const det of dets) {
+                        if (!det || !det.start || !det.end) continue;
+                        const wStart = toWorld(det.start);
+                        const wEnd = toWorld(det.end);
+                        const midX = (wStart.x + wEnd.x) * 0.5;
+                        const midZ = (wStart.z + wEnd.z) * 0.5;
+                        // Limiter les détections BEV fiables à 6,2 m autour de l'opérateur (évite les lignes lointaines floues)
+                        const distFromCam = Math.hypot(midX - viewerPose.x, midZ - viewerPose.z);
+                        if (distFromCam > 6.2) continue;
+
+                        const candPart = {
+                            type: mType,
+                            start: wStart,
+                            end: wEnd,
+                            widthM: det.widthM,
+                            lengthM: round3(distanceXZ(wStart, wEnd)),
+                            elementsCount: det.elementsCount,
+                            snapped: true
+                        };
+
+                        if (isIgnoredByUndo(candPart)) continue;
+
+                        // Si déjà entièrement couvert par un marquage validé, ignorer immédiatement
+                        const committedPre = checkAgainstCommitted(candPart, false);
+                        if (committedPre && committedPre.status === 'duplicate') continue;
+
+                        // Si déjà entièrement couvert par un tronçon en cours, rafraîchir doucement sans dupliquer
+                        let alreadyCoveredInCurrent = false;
+                        for (let ci = 0; ci < this.capture.currentMarkingParts.length; ci++) {
+                            const curTest = tryMergeTwoMarkingParts(this.capture.currentMarkingParts[ci], candPart, mType);
+                            if (curTest.merged && curTest.extendedM < 0.14) {
+                                alreadyCoveredInCurrent = true;
+                                break;
+                            }
+                        }
+                        if (alreadyCoveredInCurrent) continue;
+
+                        // Suivi temporel anti-faux-positifs : confirmation sur 2 détections cohérentes (~0,44 s)
+                        let matchedTrackIdx = -1;
+                        for (let ti = 0; ti < this.capture.autoPendingTracks.length; ti++) {
+                            const tr = this.capture.autoPendingTracks[ti];
+                            const mTest = tryMergeTwoMarkingParts(tr, candPart, mType);
+                            if (mTest.merged) {
+                                matchedTrackIdx = ti;
+                                tr.start = mTest.part.start;
+                                tr.end = mTest.part.end;
+                                tr.widthM = mTest.part.widthM;
+                                tr.lengthM = round3(distanceXZ(tr.start, tr.end));
+                                tr.hits = (tr.hits || 1) + 1;
+                                tr.lastSeenMs = nowMs;
+                                break;
+                            }
+                        }
+
+                        if (matchedTrackIdx === -1) {
+                            this.capture.autoPendingTracks.push({
+                                type: mType,
+                                start: candPart.start,
+                                end: candPart.end,
+                                widthM: candPart.widthM,
+                                lengthM: candPart.lengthM,
+                                hits: 1,
+                                lastSeenMs: nowMs,
+                                snapped: true
+                            });
+                            continue;
+                        }
+
+                        const track = this.capture.autoPendingTracks[matchedTrackIdx];
+                        if (track.hits >= 2) {
+                            // Confirmé ! Essayer d'abord d'étendre un marquage validé adjacent, sinon ajouter/fusionner dans currentMarkingParts
+                            this.capture.autoPendingTracks.splice(matchedTrackIdx, 1);
+                            const committedMerge = checkAgainstCommitted(track, true);
+                            if (committedMerge && committedMerge.status === 'extended_committed') {
+                                mergedCount++;
+                                if (committedMerge.part) {
+                                    lastMergedLen = distanceXZ(committedMerge.part.start, committedMerge.part.end);
+                                    lastConfirmedW = committedMerge.part.widthM;
+                                }
+                            } else if (!committedMerge || committedMerge.status !== 'duplicate') {
+                                if (this.capture.currentMarkingParts.length < 80) {
+                                    const res = mergeSegmentIntoMarkingList(this.capture.currentMarkingParts, track, mType);
+                                    if (res.action === 'added') {
+                                        addedCount++;
+                                        if (res.part) lastConfirmedW = res.part.widthM;
+                                    } else if (res.action === 'merged') {
+                                        mergedCount++;
+                                        if (res.part) {
+                                            lastMergedLen = distanceXZ(res.part.start, res.part.end);
+                                            lastConfirmedW = res.part.widthM;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Aperçu vert temps réel pour les pistes en cours de confirmation (1re détection)
+                this.capture.currentAutoMarkings = this.capture.autoPendingTracks.map(tr => ({
+                    type: mType,
+                    start: tr.start,
+                    end: tr.end,
+                    widthM: tr.widthM,
+                    lengthM: tr.lengthM,
+                    snapped: true
+                }));
+                this.capture.currentAutoMarking = this.capture.currentAutoMarkings.length > 0
+                    ? this.capture.currentAutoMarkings[0]
+                    : null;
+
+                if (addedCount > 0 || mergedCount > 0) {
+                    if (Number.isFinite(lastConfirmedW)) {
+                        this.capture.currentMarkingWidthM = lastConfirmedW;
+                        this._syncMarkingWidthUI();
+                    }
+                    const pCount = this.capture.currentMarkingParts.length;
+                    let msg = '';
+                    if (mergedCount > 0 && addedCount === 0) {
+                        msg = `🔗 Lignes adjacentes fusionnées (${formatM(lastMergedLen)})`;
+                    } else if (addedCount > 0 && mergedCount > 0) {
+                        msg = `🤖 +${addedCount} ligne(s) & ${mergedCount} fusion(s) (${pCount} tronçons)`;
+                    } else {
+                        msg = `🤖 +${addedCount} ${mDef.label.toLowerCase()} détectée (${pCount} au total)`;
+                    }
+                    this.capture.autoLastEventText = msg;
+                    this.capture.autoLastEventMs = nowMs;
+                    this._flashARMessage(msg);
+                    this._updateARHud();
                 }
             } catch (e) {
                 console.warn('⚠️ [AR] Erreur Auto-scan BEV:', e);
@@ -4784,6 +6250,10 @@
                 return;
             }
             this.capture.currentMarkingStart = null;
+            this.capture.currentAutoMarking = null;
+            this.capture.currentAutoMarkings = [];
+            this.capture.autoPendingTracks = [];
+            this.capture.autoScanPaused = false;
             this.capture.captureMode = (mode === 'landmark' || mode === 'grid' || mode === 'area' || mode === 'marking') ? mode : 'vehicle';
             if (this.capture.captureMode === 'grid' && !this.capture.gridBox) {
                 this._initOrRecenterGridBox(false);
@@ -4841,8 +6311,11 @@
 
                     const onMove = (ev) => {
                         if (!this.capture || !this.capture.gridBox) return;
-                        const dx = ev.clientX - startX;
-                        const dy = ev.clientY - startY;
+                        const rawDx = ev.clientX - startX;
+                        const rawDy = ev.clientY - startY;
+                        const vRot = this._arVirtualRot || 0;
+                        const dx = vRot === 90 ? rawDy : (vRot === -90 ? -rawDy : rawDx);
+                        const dy = vRot === 90 ? -rawDx : (vRot === -90 ? rawDx : rawDy);
                         const shiftLat = dx * metersPerPx;
                         this.capture.gridBox.originX = startOriginX + dragRightX * shiftLat;
                         this.capture.gridBox.originZ = startOriginZ + dragRightZ * shiftLat;
@@ -4892,8 +6365,11 @@
 
                     const onMove = (ev) => {
                         if (!this.capture || !this.capture.gridBox) return;
-                        const dx = ev.clientX - startX;
-                        const dy = ev.clientY - startY;
+                        const rawDx = ev.clientX - startX;
+                        const rawDy = ev.clientY - startY;
+                        const vRot = this._arVirtualRot || 0;
+                        const dx = vRot === 90 ? rawDy : (vRot === -90 ? -rawDy : rawDx);
+                        const dy = vRot === 90 ? -rawDx : (vRot === -90 ? rawDx : rawDy);
                         if (Math.hypot(dx, dy) < 4) return;
                         this.capture.gridBox[axis] = drag(dx, dy, startBox);
                         this._syncGridFineBarUI();
@@ -5040,7 +6516,7 @@
                 if (this._lightSamples.length >= 6) return; // Déjà mesuré par light-estimation
                 const hour = new Date().getHours();
                 const isNightHours = (hour >= 19 || hour < 7);
-                if (isNightHours || !this.lastHitPose) {
+                if (isNightHours || (!this.lastHitPose && !this.lastHitTooFar)) {
                     this._triggerLowLightDetected(isNightHours ? 'horaire nocturne' : 'détection sol lente');
                 }
             }, 4500);
@@ -5079,6 +6555,80 @@
             } catch (e) { /* ignore */ }
         }
 
+        _updateVirtualAROrientation(m) {
+            const overlayEl = document.getElementById('ar-xr-overlay');
+            if (!overlayEl || !m) return;
+            const rootEl = document.getElementById('ar-xr-root');
+            const rw = (rootEl && rootEl.clientWidth) || window.innerWidth;
+            const rh = (rootEl && rootEl.clientHeight) || window.innerHeight;
+            // Si le navigateur a déjà basculé nativement en paysage (tablette / WebXR natif), ne pas double-pivoter
+            if (rw > rh) {
+                if (this._arVirtualRot !== 0) {
+                    this._applyVirtualARRotation(0);
+                }
+                return;
+            }
+            // Maintenir la taille exacte de l'overlay pivoté alignée sur :xr-overlay (pixel-perfect pour les noms 3D)
+            if (this._arVirtualRot !== 0) {
+                const wantW = rh + 'px';
+                const wantH = rw + 'px';
+                if (overlayEl.style.width !== wantW) overlayEl.style.width = wantW;
+                if (overlayEl.style.height !== wantH) overlayEl.style.height = wantH;
+            }
+            // Android Chrome WebXR verrouille souvent le viewport en portrait : on détecte le roulis réel via la matrice 3D ARCore/ARKit
+            const rightUp = m[1]; // composante Y monde de l'axe +X écran
+            const topUp   = m[5]; // composante Y monde de l'axe +Y écran
+            // Si le GSM pointe droit vers le sol ou le ciel, figer l'orientation actuelle pour éviter tout saut
+            if (Math.hypot(rightUp, topUp) < 0.38) return;
+
+            const rollDeg = Math.atan2(rightUp, topUp) * (180 / Math.PI);
+            const cur = this._arVirtualRot || 0;
+            let target = cur;
+            if (cur === 0) {
+                if (rollDeg >= 55 && rollDeg <= 130) target = 90;
+                else if (rollDeg <= -55 && rollDeg >= -130) target = -90;
+            } else if (cur === 90) {
+                if (Math.abs(rollDeg) <= 35) target = 0;
+                else if (rollDeg <= -60 && rollDeg >= -130) target = -90;
+            } else if (cur === -90) {
+                if (Math.abs(rollDeg) <= 35) target = 0;
+                else if (rollDeg >= 60 && rollDeg <= 130) target = 90;
+            }
+
+            const now = Date.now();
+            if (target !== cur) {
+                if (this._arPendingRot !== target) {
+                    this._arPendingRot = target;
+                    this._arPendingRotSince = now;
+                } else if (now - (this._arPendingRotSince || 0) >= 280) {
+                    this._applyVirtualARRotation(target);
+                    this._arPendingRot = null;
+                }
+            } else {
+                this._arPendingRot = null;
+            }
+        }
+
+        _applyVirtualARRotation(rotDeg) {
+            this._arVirtualRot = rotDeg || 0;
+            const overlayEl = document.getElementById('ar-xr-overlay');
+            if (!overlayEl) return;
+            const rootEl = document.getElementById('ar-xr-root');
+            const isLand = this._arVirtualRot !== 0;
+            overlayEl.classList.toggle('ar-xr-virtual-land', isLand);
+            overlayEl.classList.toggle('ar-xr-rot-90', this._arVirtualRot === 90);
+            overlayEl.classList.toggle('ar-xr-rot-m90', this._arVirtualRot === -90);
+            if (isLand) {
+                const rw = (rootEl && rootEl.clientWidth) || window.innerWidth;
+                const rh = (rootEl && rootEl.clientHeight) || window.innerHeight;
+                overlayEl.style.width = rh + 'px';
+                overlayEl.style.height = rw + 'px';
+            } else {
+                overlayEl.style.width = '';
+                overlayEl.style.height = '';
+            }
+        }
+
         async _toggleGridOrientation() {
             const btn = document.getElementById('ar-grid-orient-btn');
             try {
@@ -5095,6 +6645,9 @@
                 } else if (typeof screen.orientation.unlock === 'function') {
                     screen.orientation.unlock();
                     this._gridLandscapeLocked = false;
+            this._arVirtualRot = 0;
+            this._arPendingRot = null;
+            this._arPendingRotSince = 0;
                     if (btn) btn.classList.remove('active');
                     this._flashARMessage('📱 Rotation libre réactivée');
                 }
@@ -5116,6 +6669,19 @@
 
             const ndcX = cx / cw;
             const ndcY = cy / cw;
+            const vRot = this._arVirtualRot || 0;
+            if (vRot === 90) {
+                return {
+                    x: (0.5 - ndcY * 0.5) * W,
+                    y: (0.5 - ndcX * 0.5) * H
+                };
+            }
+            if (vRot === -90) {
+                return {
+                    x: (0.5 + ndcY * 0.5) * W,
+                    y: (0.5 + ndcX * 0.5) * H
+                };
+            }
             return {
                 x: (ndcX * 0.5 + 0.5) * W,
                 y: (0.5 - ndcY * 0.5) * H
@@ -5234,9 +6800,9 @@
 
             const hudTop = rootOverlay.querySelector('.ar-hud-top');
             const hudBot = rootOverlay.querySelector('.ar-hud-bottom');
-            const topSafe = (hudTop ? hudTop.getBoundingClientRect().bottom : 120) + 18;
-            const botSafe = (hudBot ? hudBot.getBoundingClientRect().top : (H - 110)) - 20;
-            const isLandscape = W > H && H < 540;
+            const topSafe = (hudTop ? hudTop.offsetHeight : 100) + 18;
+            const botSafe = H - (hudBot ? hudBot.offsetHeight : 95) - 18;
+            const isLandscape = W > H && H <= 560;
             const fineBarHeight = isLandscape ? 42 : 50;
             const chipMaxY = Math.max(topSafe + 30, botSafe - fineBarHeight - 16);
 
@@ -5290,19 +6856,49 @@
             const ptFront  = P(hl + 0.25, y0 + heightM * 0.45, 0) || { x: bbox.maxX + 12, y: bbox.cy - 22 };
             const ptSide   = P(0, y0 + heightM * 0.45, hw + 0.25) || { x: bbox.cx, y: bbox.maxY + 10 };
 
-            placeEl('ar-handle-center', ptCenter.x, ptCenter.y, 28);
-            placeEl('ar-chip-rot',  bbox.cx, bbox.minY - 22, 42);
-            placeEl('ar-chip-len',  ptFront.x, ptFront.y, 46);
-            placeEl('ar-chip-wid',  ptSide.x, ptSide.y, 46);
-            placeEl('ar-chip-hei',  bbox.minX - 28, bbox.cy, 46);
-            placeEl('ar-chip-dist', bbox.maxX + 28, bbox.cy, 46);
+            const handleIds = [
+                'ar-handle-center',
+                'ar-chip-rot',
+                'ar-chip-len',
+                'ar-chip-wid',
+                'ar-chip-hei',
+                'ar-chip-dist'
+            ];
+            const sizes = {};
+            for (const id of handleIds) {
+                const el = document.getElementById(id);
+                if (el) {
+                    sizes[id] = { w: el.offsetWidth || 0, h: el.offsetHeight || 0 };
+                }
+            }
 
-            // Positionner le slider fin contextuel sous la box (gelé pendant le glisser pour éviter tout saut)
+            const layout = computeNonOverlappingGridLayout({
+                W,
+                H,
+                topSafe,
+                chipMaxY,
+                bbox,
+                ptCenter,
+                ptFront,
+                ptSide,
+                sizes
+            });
+
+            for (const id of handleIds) {
+                const pos = layout.positions[id];
+                const el = pos ? document.getElementById(id) : null;
+                if (el) {
+                    el.style.left = `${pos.x.toFixed(1)}px`;
+                    el.style.top = `${pos.y.toFixed(1)}px`;
+                }
+            }
+
+            // Positionner le slider fin contextuel sous la box et sous toutes les puces (jamais de chevauchement)
             const fineBar = document.getElementById('ar-grid-fine-bar');
             const leaderLine = document.getElementById('ar-grid-leader-line');
             if (fineBar && !this._isSlidingFineBar) {
                 const barX = W / 2;
-                const desiredY = bbox.maxY + 46;
+                const desiredY = Math.max(bbox.maxY + 46, layout.lowestChipBottom + fineBarHeight / 2 + 12);
                 const barY = clamp(desiredY, topSafe + 70, botSafe - fineBarHeight / 2);
                 fineBar.style.left = `${barX.toFixed(1)}px`;
                 fineBar.style.top = `${barY.toFixed(1)}px`;
@@ -5543,6 +7139,13 @@
 
             const zone = this._getActiveCaptureZone();
             const isGridMode = Boolean(this.capture && this.capture.captureMode === 'grid' && zone && zone.anchors.length === 2);
+            const isContinuousAutoMarking = Boolean(
+                this.capture &&
+                this.capture.captureMode === 'marking' &&
+                this.capture.autoScanEnabled &&
+                this.cameraAccessAvailable &&
+                zone && zone.anchors.length === 2
+            );
 
             if (isGridMode) {
                 pill.textContent = 'Mode Gabarit 3D actif ✓';
@@ -5555,6 +7158,53 @@
                     distEl.style.display = 'inline-block';
                 }
                 if (driftBanner) driftBanner.style.display = 'none';
+                return;
+            }
+
+            if (isContinuousAutoMarking) {
+                const paused = Boolean(this.capture.autoScanPaused);
+                const pCount = (this.capture.currentMarkingParts || []).length;
+                const pendingCnt = (this.capture.currentAutoMarkings || []).length;
+                const hasGround = Boolean(this.lastHitPose || this.lastHitTooFar);
+                if (paused) {
+                    pill.textContent = '⏸️ Scan auto en pause';
+                    pill.className = 'ar-hud-pill searching';
+                } else if (hasGround) {
+                    pill.textContent = pCount > 0
+                        ? `🤖 Scan auto actif (${pCount} ligne${pCount > 1 ? 's' : ''})`
+                        : '🤖 Scan auto continu actif ✓';
+                    pill.className = 'ar-hud-pill locked';
+                } else {
+                    pill.textContent = '🤖 Orientez le téléphone vers la chaussée…';
+                    pill.className = 'ar-hud-pill searching';
+                }
+                placeBtn.disabled = false;
+                placeBtn.textContent = paused
+                    ? '▶️ Reprendre le scan auto'
+                    : (pCount > 0 ? `⏸️ Pause scan auto (${pCount} détectée${pCount > 1 ? 's' : ''})` : '⏸️ Mettre le scan auto en pause');
+
+                const snapBadge = document.getElementById('ar-marking-snap-badge');
+                if (snapBadge) {
+                    const recentEvt = this.capture.autoLastEventText && (Date.now() - (this.capture.autoLastEventMs || 0) < 2800);
+                    if (paused) {
+                        snapBadge.className = 'ar-marking-snap-badge';
+                        snapBadge.textContent = '⏸️ En pause — validez ou corrigez';
+                    } else if (recentEvt) {
+                        snapBadge.className = 'ar-marking-snap-badge locked';
+                        snapBadge.textContent = this.capture.autoLastEventText;
+                    } else if (pendingCnt > 0) {
+                        snapBadge.className = 'ar-marking-snap-badge locked';
+                        snapBadge.textContent = `🤖 Analyse en cours (${pendingCnt} ligne${pendingCnt > 1 ? 's' : ''} repérée${pendingCnt > 1 ? 's' : ''})…`;
+                    } else if (pCount > 0) {
+                        snapBadge.className = 'ar-marking-snap-badge locked';
+                        snapBadge.textContent = `🤖 ${pCount} tronçon${pCount > 1 ? 's' : ''} • tournez pour fusionner`;
+                    } else {
+                        snapBadge.className = 'ar-marking-snap-badge';
+                        snapBadge.textContent = '🤖 Balayez la chaussée (ajout & fusion auto)';
+                    }
+                }
+                if (driftBanner) driftBanner.style.display = 'none';
+                if (distEl) distEl.style.display = 'none';
                 return;
             }
 
@@ -5732,6 +7382,13 @@
                         distEl.style.display = 'none';
                     }
                 }
+            } else if (this.lastHitTooFar) {
+                pill.textContent = `🚶 Approchez-vous (${formatM(this.lastHitTooFar.distM)} > ${formatM(MAX_POINTER_DIST_M)})`;
+                pill.className = 'ar-hud-pill too-far';
+                placeBtn.disabled = true;
+                placeBtn.textContent = `🚶 Approchez-vous (max ${formatM(MAX_POINTER_DIST_M)})`;
+                if (driftBanner) driftBanner.style.display = 'none';
+                if (distEl) distEl.style.display = 'none';
             } else {
                 const vlStatus = this._vlaunchTrackingStatus;
                 if (this._isIOS && vlStatus && vlStatus !== 'normal') {
@@ -5784,7 +7441,27 @@
                 return;
             }
 
-            if (!this.lastHitPose) return;
+            // Mode Auto-scan continu : le bouton principal sert à mettre en pause / reprendre (même sans réticule proche)
+            if (zone.anchors.length === 2 && this.capture.captureMode === 'marking' && this.capture.autoScanEnabled && this.cameraAccessAvailable) {
+                this.capture.autoScanPaused = !this.capture.autoScanPaused;
+                if (this.capture.autoScanPaused) {
+                    this.capture.autoPendingTracks = [];
+                    this.capture.currentAutoMarkings = [];
+                    this.capture.currentAutoMarking = null;
+                    this._flashARMessage('⏸️ Scan auto en pause — validez, annulez ou reprenez quand vous êtes prêt.');
+                } else {
+                    this._flashARMessage('▶️ Scan auto repris — balayez la chaussée pour ajouter et fusionner les lignes.');
+                }
+                this._updateARHud();
+                return;
+            }
+
+            if (!this.lastHitPose) {
+                if (this.lastHitTooFar) {
+                    this._flashARMessage(`Approchez-vous à moins de ${formatM(MAX_POINTER_DIST_M)} pour pointer avec précision.`);
+                }
+                return;
+            }
             if (this.capture.driftBlocked && zone.anchors.length === 2 && this.capture.currentVehiclePts.length === 0) {
                 this._flashARMessage(`Zone ${zone.id} dépassée (> ${MAX_DRIFT_RADIUS_M} m) : démarrez une nouvelle zone d'ancrage.`);
                 return;
@@ -5801,18 +7478,43 @@
                 const labelInput = document.getElementById('ar-hud-anchor-input');
                 const customLabel = labelInput ? labelInput.value.trim() : '';
                 const finalLabel = customLabel || `Ancrage ${anchorNum}`;
-                zone.anchors.push({
+                const newAnchor = {
                     id: `R${anchorNum}`,
                     label: finalLabel,
                     x: pt.x,
                     y: pt.y,
                     z: pt.z
-                });
+                };
+                const gm = this.capture.groundMap;
+                if (gm && zone.id === 1 && zone.anchors.length === 0 && gm.r1Lb72) {
+                    newAnchor.lb72 = { x: round3(gm.r1Lb72.x), y: round3(gm.r1Lb72.y) };
+                }
+                zone.anchors.push(newAnchor);
                 if (labelInput) {
                     labelInput.value = '';
                     labelInput.blur();
                 }
-                this._flashARMessage(`✓ R${anchorNum} posé (Zone ${zone.id}) : ${finalLabel}`);
+
+                // Activer / masquer la projection WalonMap PICC au sol
+                if (gm && zone.id === 1 && zone.anchors.length === 1) {
+                    gm.origin = { x: pt.x, y: pt.y, z: pt.z };
+                    const compassYaw = this._computeNorthYawFromCompass();
+                    if (compassYaw !== null) {
+                        gm.northYawRad = compassYaw;
+                    } else if (this.lastViewerPose) {
+                        gm.northYawRad = Math.atan2(this.lastViewerPose.fwdX || 0, -(this.lastViewerPose.fwdZ || -1));
+                    }
+                    gm.userOffsetDeg = 0;
+                    gm.visible = true;
+                    gm.panelOpen = true;
+                    this._flashARMessage(`🗺️ R1 posé — Carte PICC projetée au sol (ajustez ↺/↻ si besoin pour choisir R2)`);
+                } else if (gm && zone.id === 1 && zone.anchors.length === 2) {
+                    gm.visible = false;
+                    gm.panelOpen = false;
+                    this._flashARMessage(`✓ R${anchorNum} posé (Zone ${zone.id}) : ${finalLabel}`);
+                } else {
+                    this._flashARMessage(`✓ R${anchorNum} posé (Zone ${zone.id}) : ${finalLabel}`);
+                }
                 this._updateARHud();
                 return;
             }
@@ -5841,33 +7543,10 @@
                 return;
             }
 
-            // Étape 2-marking : Auto-scan Vue du ciel (1 clic) ou fallback Manuel 2 points + Snap-to-line
+            // Étape 2-marking : Mode Manuel 2 points + Snap-to-line (le mode Auto continu est géré automatiquement en flux vidéo)
             if (this.capture.captureMode === 'marking') {
                 const mType = this.capture.currentMarkingType || 'solid_line';
                 const mDef = WALLONIA_MARKINGS[mType] || WALLONIA_MARKINGS.solid_line;
-
-                if (this.capture.autoScanEnabled && this.cameraAccessAvailable) {
-                    const cand = this.capture.currentAutoMarking;
-                    if (!cand || !cand.start || !cand.end) {
-                        this._flashARMessage('🤖 Aucune peinture détectée — cadrez mieux la chaussée ou appuyez sur « 🤖 Auto » pour passer en Manuel.');
-                        return;
-                    }
-                    if (!Array.isArray(this.capture.currentMarkingParts)) this.capture.currentMarkingParts = [];
-                    const newPart = {
-                        start: { x: round4(cand.start.x), y: round4(cand.start.y || 0), z: round4(cand.start.z) },
-                        end: { x: round4(cand.end.x), y: round4(cand.end.y || 0), z: round4(cand.end.z) },
-                        widthM: round3(Number(cand.widthM) || mDef.widthM),
-                        snapped: true
-                    };
-                    this.capture.currentMarkingParts.push(newPart);
-                    this.capture.currentMarkingWidthM = newPart.widthM;
-                    this.capture.currentAutoMarking = null;
-                    const pCount = this.capture.currentMarkingParts.length;
-                    const dLen = distanceXZ(newPart.start, newPart.end);
-                    this._flashARMessage(`🤖 ${mDef.label} capturé (${formatM(dLen)} × ${formatM(newPart.widthM)}) — avancez pour un autre tronçon ou « ✓ Valider marquage »`);
-                    this._updateARHud();
-                    return;
-                }
 
                 const snapRes = await this._requestCameraSnap(pt, mDef.yellow);
                 const finalPt = (snapRes && snapRes.snappedPt) ? snapRes.snappedPt : pt;
@@ -6044,6 +7723,9 @@
             this.capture.history.push({ type: 'marking', zoneId: zone.id });
             this.capture.currentMarkingParts = [];
             this.capture.currentMarkingStart = null;
+            this.capture.autoPendingTracks = [];
+            this.capture.currentAutoMarkings = [];
+            this.capture.currentAutoMarking = null;
             if (!silent) {
                 const pTxt = clonedParts.length > 1 ? `${clonedParts.length} tronçons • ` : '';
                 this._flashARMessage(`✓ ${mDef.label} fusionné (${pTxt}${formatM(totalLen)} × ${formatM(avgW)})`);
@@ -6274,7 +7956,15 @@
                 if (this.capture.currentMarkingStart && !this.capture.currentMarkingStart.fromChain) {
                     this.capture.currentMarkingStart = null;
                 } else if (parts.length > 0) {
-                    parts.pop();
+                    const removedPart = parts.pop();
+                    if (removedPart && this.capture.autoScanEnabled) {
+                        if (!Array.isArray(this.capture.autoIgnoredParts)) this.capture.autoIgnoredParts = [];
+                        this.capture.autoIgnoredParts.push({
+                            type: this.capture.currentMarkingType || 'solid_line',
+                            part: removedPart,
+                            ts: Date.now()
+                        });
+                    }
                     if (this.capture.currentMarkingChained && parts.length > 0) {
                         const prevEnd = parts[parts.length - 1].end;
                         this.capture.currentMarkingStart = { x: prevEnd.x, y: prevEnd.y || 0, z: prevEnd.z, snapDir: null, snapped: false, fromChain: true };
@@ -6282,7 +7972,16 @@
                         this.capture.currentMarkingStart = null;
                     }
                 } else if (Array.isArray(zone.markings) && zone.markings.length > 0) {
-                    zone.markings.pop();
+                    const removedMk = zone.markings.pop();
+                    if (removedMk && this.capture.autoScanEnabled) {
+                        if (!Array.isArray(this.capture.autoIgnoredParts)) this.capture.autoIgnoredParts = [];
+                        const mkParts = (Array.isArray(removedMk.parts) && removedMk.parts.length > 0)
+                            ? removedMk.parts
+                            : ((removedMk.start && removedMk.end) ? [{ start: removedMk.start, end: removedMk.end, widthM: removedMk.widthM }] : []);
+                        for (const p of mkParts) {
+                            this.capture.autoIgnoredParts.push({ type: removedMk.type || 'solid_line', part: p, ts: Date.now() });
+                        }
+                    }
                     this.capture.nextMarkingNumber = Math.max(1, this.capture.nextMarkingNumber - 1);
                     this._removeLastHistoryOfType(zone.id, 'marking');
                 }
@@ -6404,7 +8103,8 @@
                 btnGridRecenter.style.display = showGridUI ? 'inline-flex' : 'none';
             }
             if (btnGridOrient) {
-                btnGridOrient.style.display = showGridUI ? 'inline-flex' : 'none';
+                // La rotation paysage AR est désormais 100% automatique via le gyroscope WebXR
+                btnGridOrient.style.display = 'none';
             }
             if (rootOverlay) {
                 rootOverlay.classList.toggle('ar-grid-active', showGridUI);
@@ -6412,6 +8112,7 @@
             if (showGridUI && this.capture.gridBox) {
                 this._syncGridFineBarUI(true);
             }
+            this._syncGroundMapHud();
 
             if (aCount === 0) {
                 if (stepEl) stepEl.textContent = `Zone ${zone.id} — Repère fixe R${nextAnchorNum} (1/2)`;
@@ -6447,7 +8148,11 @@
                     }
                 }
                 if (subEl) {
-                    if (pCount > 0) {
+                    if (this.capture.autoScanEnabled && this.cameraAccessAvailable) {
+                        subEl.textContent = pCount > 0
+                            ? 'Balayez la chaussée : les lignes adjacentes fusionnent automatiquement. Appuyez sur « ✓ Valider marquage » une fois terminé.'
+                            : 'Mode auto continu : déplacez et tournez le GSM pour détecter et fusionner automatiquement chaque ligne blanche.';
+                    } else if (pCount > 0) {
                         subEl.textContent = 'Ajustez la largeur visuellement, ajoutez un tronçon suivant ou appuyez sur « ✓ Valider marquage ».';
                     } else {
                         subEl.textContent = this.capture.currentMarkingStart
@@ -6668,6 +8373,12 @@
             this._bevPixels = null;
             this._lastAutoScanMs = 0;
             this.lastHitPose = null;
+            this.lastHitTooFar = null;
+            this._stopCompassListener();
+            const gmapBar = document.getElementById('ar-groundmap-bar');
+            const gmapBtn = document.getElementById('ar-hud-groundmap-btn');
+            if (gmapBar) gmapBar.style.display = 'none';
+            if (gmapBtn) gmapBtn.style.display = 'none';
             this._setNightMode(false);
             this._hideLowLightBanner();
 
@@ -6678,14 +8389,20 @@
             }
             if (this._xrResizeHandler) {
                 window.removeEventListener('resize', this._xrResizeHandler);
+                window.removeEventListener('orientationchange', this._xrResizeHandler);
                 this._xrResizeHandler = null;
             }
+            this._applyVirtualARRotation(0);
             const overlayEl = document.getElementById('ar-xr-overlay');
+            const rootEl = document.getElementById('ar-xr-root') || overlayEl;
+            if (rootEl && this._overlayBeforeXRSelectHandler) {
+                rootEl.removeEventListener('beforexrselect', this._overlayBeforeXRSelectHandler);
+                this._overlayBeforeXRSelectHandler = null;
+            }
+            if (rootEl && rootEl !== overlayEl) {
+                rootEl.style.display = 'none';
+            }
             if (overlayEl) {
-                if (this._overlayBeforeXRSelectHandler) {
-                    overlayEl.removeEventListener('beforexrselect', this._overlayBeforeXRSelectHandler);
-                    this._overlayBeforeXRSelectHandler = null;
-                }
                 overlayEl.style.display = 'none';
                 overlayEl.classList.remove('ar-grid-active', 'ar-replay-mode', 'ar-replay-clean-view');
             }
@@ -6709,6 +8426,9 @@
                     }
                 } catch (e) { /* ignore */ }
                 this._gridLandscapeLocked = false;
+            this._arVirtualRot = 0;
+            this._arPendingRot = null;
+            this._arPendingRotSince = 0;
                 const btnOrient = document.getElementById('ar-grid-orient-btn');
                 if (btnOrient) btnOrient.classList.remove('active');
             }
@@ -6841,7 +8561,10 @@
                         label: a1.label || `Ancrage ${r1Num}`,
                         x: Number(a1.x),
                         z: Number(a1.z),
-                        ...(a1.inherited ? { inherited: true } : {})
+                        ...(a1.inherited ? { inherited: true } : {}),
+                        ...(a1.lb72 && Number.isFinite(Number(a1.lb72.x)) && Number.isFinite(Number(a1.lb72.y))
+                            ? { lb72: { x: Number(a1.lb72.x), y: Number(a1.lb72.y) } }
+                            : {})
                     },
                     { id: a2.id || `R${r2Num}`, label: a2.label || `Ancrage ${r2Num}`, x: Number(a2.x), z: Number(a2.z) }
                 ];
@@ -8113,6 +9836,215 @@
         }
     }
 
+    // Disposition anti-chevauchement des 6 poignées de la Box 3D (centre + Rot, L, l, H, P)
+    // Garantit un écartement lisible même lorsque la box est très petite (véhicule éloigné / inaccessible)
+    function computeNonOverlappingGridLayout({ W, H, topSafe, chipMaxY, bbox, ptCenter, ptFront, ptSide, sizes }) {
+        const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+        const ids = [
+            'ar-handle-center',
+            'ar-chip-rot',
+            'ar-chip-hei',
+            'ar-chip-dist',
+            'ar-chip-wid',
+            'ar-chip-len'
+        ];
+        const defaults = {
+            'ar-handle-center': { w: 44, h: 44 },
+            'ar-chip-rot':      { w: 66, h: 28 },
+            'ar-chip-len':      { w: 82, h: 28 },
+            'ar-chip-wid':      { w: 82, h: 28 },
+            'ar-chip-hei':      { w: 82, h: 28 },
+            'ar-chip-dist':     { w: 76, h: 28 }
+        };
+        const gap = 8;
+        const sideMargin = 8;
+        const safeMinY = topSafe;
+        const safeMaxY = Math.max(safeMinY + 34, chipMaxY);
+        const availH = Math.max(60, safeMaxY - safeMinY);
+
+        const getSize = (id) => {
+            const s = sizes && sizes[id];
+            const d = defaults[id] || { w: 78, h: 28 };
+            return {
+                w: (s && s.w > 10) ? s.w : d.w,
+                h: (s && s.h > 10) ? s.h : d.h
+            };
+        };
+
+        const cSize = getSize('ar-handle-center');
+        const cHw = cSize.w / 2 + gap / 2;
+        const cHh = cSize.h / 2 + gap / 2;
+        const cX = clamp(ptCenter.x, sideMargin + cHw, W - sideMargin - cHw);
+        const cY = clamp(ptCenter.y, safeMinY + cHh, safeMaxY - cHh);
+
+        const boxW = Math.max(0, bbox.maxX - bbox.minX);
+        const boxH = Math.max(0, bbox.maxY - bbox.minY);
+        // En dessous de ~150×90 px (box lointaine/petite), utiliser une couronne pentagonale stable sans chevauchement
+        const largeT = clamp(Math.min((boxW - 140) / 110, (boxH - 85) / 70), 0, 1);
+
+        const rx = Math.min(134, Math.max(96, W * 0.29));
+        const ry = Math.min(78, Math.max(48, availH * 0.34));
+
+        const haloTargets = {
+            'ar-handle-center': { x: cX, y: cY },
+            'ar-chip-rot':      { x: cX,             y: cY - ry },
+            'ar-chip-hei':      { x: cX - rx * 0.94, y: cY - ry * 0.36 },
+            'ar-chip-dist':     { x: cX + rx * 0.94, y: cY - ry * 0.36 },
+            'ar-chip-wid':      { x: cX - rx * 0.78, y: cY + ry * 0.72 },
+            'ar-chip-len':      { x: cX + rx * 0.78, y: cY + ry * 0.72 }
+        };
+        const faceTargets = {
+            'ar-handle-center': { x: cX, y: cY },
+            'ar-chip-rot':      { x: bbox.cx,        y: bbox.minY - 24 },
+            'ar-chip-hei':      { x: bbox.minX - 42, y: bbox.cy },
+            'ar-chip-dist':     { x: bbox.maxX + 42, y: bbox.cy },
+            'ar-chip-wid':      { x: ptSide.x,       y: ptSide.y },
+            'ar-chip-len':      { x: ptFront.x,      y: ptFront.y }
+        };
+
+        const items = ids.map((id, idx) => {
+            const sz = getSize(id);
+            const hw = sz.w / 2 + gap / 2;
+            const hh = sz.h / 2 + gap / 2;
+            const ht = haloTargets[id];
+            const ft = faceTargets[id];
+            const ix = ht.x + (ft.x - ht.x) * largeT;
+            const iy = ht.y + (ft.y - ht.y) * largeT;
+            return {
+                id,
+                idx,
+                isCenter: id === 'ar-handle-center',
+                w: sz.w,
+                h: sz.h,
+                hw,
+                hh,
+                x: clamp(ix, sideMargin + hw, W - sideMargin - hw),
+                y: clamp(iy, safeMinY + hh, safeMaxY - hh)
+            };
+        });
+
+        const clampItem = (it) => {
+            it.x = clamp(it.x, sideMargin + it.hw, W - sideMargin - it.hw);
+            it.y = clamp(it.y, safeMinY + it.hh, safeMaxY - it.hh);
+        };
+
+        // Relaxation AABB itérative (24 passes) pour séparer toute paire en collision (y compris contre les bords)
+        for (let iter = 0; iter < 24; iter++) {
+            let moved = false;
+            for (let i = 0; i < items.length; i++) {
+                for (let j = i + 1; j < items.length; j++) {
+                    const a = items[i];
+                    const b = items[j];
+                    const dx = b.x - a.x;
+                    const dy = b.y - a.y;
+                    const ox = (a.hw + b.hw) - Math.abs(dx);
+                    const oy = (a.hh + b.hh) - Math.abs(dy);
+                    if (ox > 0.5 && oy > 0.5) {
+                        moved = true;
+                        const wA = a.isCenter ? 0.15 : (b.isCenter ? 0.85 : 0.5);
+                        const wB = 1 - wA;
+                        const signX = dx === 0 ? ((i < j) ? 1 : -1) : (dx > 0 ? 1 : -1);
+                        const signY = dy === 0 ? ((i < j) ? 1 : -1) : (dy > 0 ? 1 : -1);
+
+                        if (ox < oy) {
+                            a.x -= signX * (ox + 1) * wA;
+                            b.x += signX * (ox + 1) * wB;
+                            clampItem(a);
+                            clampItem(b);
+                            // Si coincé contre un bord horizontal, écarter sur l'axe orthogonal (vertical)
+                            const remOx = (a.hw + b.hw) - Math.abs(b.x - a.x);
+                            if (remOx > 0.5) {
+                                a.y -= signY * (oy + 1) * wA;
+                                b.y += signY * (oy + 1) * wB;
+                                clampItem(a);
+                                clampItem(b);
+                            }
+                        } else {
+                            a.y -= signY * (oy + 1) * wA;
+                            b.y += signY * (oy + 1) * wB;
+                            clampItem(a);
+                            clampItem(b);
+                            // Si coincé contre un bord vertical (ex. paysage compact), écarter horizontalement
+                            const remOy = (a.hh + b.hh) - Math.abs(b.y - a.y);
+                            if (remOy > 0.5) {
+                                a.x -= signX * (ox + 1) * wA;
+                                b.x += signX * (ox + 1) * wB;
+                                clampItem(a);
+                                clampItem(b);
+                            }
+                        }
+                    }
+                }
+            }
+            if (!moved) break;
+        }
+
+        // Vérification finale : si la bande verticale est très étroite (paysage serré) et qu'il reste un chevauchement,
+        // basculer les 5 puces dans un dock horizontal ordonné sans aucun chevauchement juste au-dessus du slider.
+        let hasResidualOverlap = false;
+        for (let i = 0; i < items.length && !hasResidualOverlap; i++) {
+            for (let j = i + 1; j < items.length; j++) {
+                const a = items[i], b = items[j];
+                if ((a.hw + b.hw) - Math.abs(b.x - a.x) > 1.5 && (a.hh + b.hh) - Math.abs(b.y - a.y) > 1.5) {
+                    hasResidualOverlap = true;
+                    break;
+                }
+            }
+        }
+
+        if (hasResidualOverlap) {
+            const centerItem = items[0];
+            const chips = items.slice(1);
+            const totalW = chips.reduce((s, c) => s + c.w, 0) + gap * (chips.length - 1);
+            if (totalW <= W - sideMargin * 2) {
+                // 1 seule rangée horizontale centrée en bas de la zone sûre
+                let curX = (W - totalW) / 2;
+                const rowY = safeMaxY - (chips[0].h / 2) - 2;
+                for (const c of chips) {
+                    c.x = curX + c.w / 2;
+                    c.y = rowY;
+                    curX += c.w + gap;
+                }
+                // Placer la poignée centrale clairement au-dessus de la rangée si elle chevauche
+                const minClearY = rowY - (chips[0].h / 2) - (centerItem.h / 2) - gap;
+                if (centerItem.y > minClearY) {
+                    centerItem.y = clamp(minClearY, safeMinY + centerItem.h / 2, safeMaxY - centerItem.h / 2);
+                }
+            } else {
+                // 2 rangées propres (3 en haut, 2 en bas) si l'écran est étroit
+                const row1 = chips.slice(0, 3);
+                const row2 = chips.slice(3);
+                const rowH = chips[0].h + gap;
+                const y2 = safeMaxY - chips[0].h / 2 - 2;
+                const y1 = Math.max(safeMinY + chips[0].h / 2, y2 - rowH);
+                const placeRow = (arr, y) => {
+                    const rw = arr.reduce((s, c) => s + c.w, 0) + gap * (arr.length - 1);
+                    let cx = Math.max(sideMargin, (W - rw) / 2);
+                    for (const c of arr) {
+                        c.x = cx + c.w / 2;
+                        c.y = y;
+                        cx += c.w + gap;
+                    }
+                };
+                placeRow(row1, y1);
+                placeRow(row2, y2);
+                const minClearY = y1 - chips[0].h / 2 - centerItem.h / 2 - gap;
+                if (centerItem.y > minClearY) {
+                    centerItem.y = clamp(minClearY, safeMinY + centerItem.h / 2, y1);
+                }
+            }
+        }
+
+        const positions = {};
+        let lowestChipBottom = safeMinY;
+        for (const it of items) {
+            positions[it.id] = { x: it.x, y: it.y };
+            const bot = it.y + it.h / 2;
+            if (bot > lowestChipBottom) lowestChipBottom = bot;
+        }
+        return { positions, lowestChipBottom };
+    }
+
     // Export namespace + utilitaires géométriques pour tests unitaires Node.js
     window.PlanEditor = window.PlanEditor || {};
     window.PlanEditor.ARSurveyManager = ARSurveyManager;
@@ -8121,12 +10053,16 @@
         polygonAreaXZ,
         isPointInPolygon2D,
         computeVehicleFromARPoints,
-        computeARToPlanTransform
+        computeARToPlanTransform,
+        computeNonOverlappingGridLayout
     };
     window.PlanEditor.ARRoadSnap = {
         WALLONIA_MARKINGS,
         detectRoadLineFromRGBA,
         detectRoadMarkingFromBEV,
+        detectAllRoadMarkingsFromBEV,
+        tryMergeTwoMarkingParts,
+        mergeSegmentIntoMarkingList,
         mulMat4,
         invertMat4,
         unprojectNdcToGround

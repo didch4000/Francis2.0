@@ -2770,7 +2770,41 @@
             }
             syncMobileBtns();
 
-            // 2. Forcer le démarrage en plein écran sur mobile (natif + dès le 1er geste si bloqué par le navigateur)
+            // 2. Adaptation dynamique Portrait / Paysage sur GSM (tient compte de screen.orientation pour éviter les faux déclenchements clavier virtuel)
+            const syncMobileOrientation = () => {
+                const isMobileUI = document.body.classList.contains('ui-mode-mobile');
+                const orientType = (typeof screen !== 'undefined' && screen.orientation && screen.orientation.type)
+                    ? screen.orientation.type
+                    : '';
+                const isScreenLand = orientType
+                    ? orientType.startsWith('landscape')
+                    : (window.innerWidth > window.innerHeight);
+                const isMobileLandscape = Boolean(
+                    isMobileUI &&
+                    isScreenLand &&
+                    window.innerWidth > window.innerHeight &&
+                    window.innerHeight <= 560
+                );
+                const changed = document.body.classList.contains('mobile-landscape') !== isMobileLandscape;
+                document.body.classList.toggle('mobile-landscape', isMobileLandscape);
+                if (changed) {
+                    window.dispatchEvent(new CustomEvent('mobile-orientation-change', {
+                        detail: { isLandscape: isMobileLandscape }
+                    }));
+                }
+            };
+            const scheduleSyncOrientation = () => {
+                syncMobileOrientation();
+                setTimeout(syncMobileOrientation, 160);
+            };
+            window.addEventListener('resize', syncMobileOrientation);
+            window.addEventListener('orientationchange', scheduleSyncOrientation);
+            if (typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.addEventListener === 'function') {
+                screen.orientation.addEventListener('change', scheduleSyncOrientation);
+            }
+            syncMobileOrientation();
+
+            // 3. Forcer le démarrage en plein écran sur mobile (natif + dès le 1er geste si bloqué par le navigateur)
             this.setupMobileAutoFullscreen(deviceType);
         }
 
