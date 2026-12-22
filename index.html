@@ -7,15 +7,15 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#1e293b">
-    <link rel="manifest" href="manifest.json?v=20261222-175622">
-    <link rel="icon" type="image/jpeg" href="logo.jpg?v=20261222-175622">
-    <link rel="apple-touch-icon" href="logo.jpg?v=20261222-175622">
+    <link rel="manifest" href="manifest.json?v=20261222-193506">
+    <link rel="icon" type="image/jpeg" href="logo.jpg?v=20261222-193506">
+    <link rel="apple-touch-icon" href="logo.jpg?v=20261222-193506">
     <title>Francis 2.0</title>
     <!-- Ajout de la bibliothèque Fabric.js -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
     <!-- Ajout de la bibliothèque jsPDF -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=20261222-175622">
+    <link rel="stylesheet" href="style.css?v=20261222-193506">
     <!-- Variant Launch SDK (WebXR AR sur iPhone via App Clip — palier gratuit 3 000 vues/mois)
          IMPORTANT : le script n'est JAMAIS chargé sur PC, Android ni en navigation Safari normale.
          Il est injecté ici UNIQUEMENT sur iOS lorsque la page est ouverte via l'App Clip pour un relevé AR (?ar_ios=1). -->
@@ -82,7 +82,20 @@
                 <button id="btn-draw" class="tool" title="Dessiner Ligne">〰️</button>
                 <button id="btn-curve" class="tool" title="Dessiner Courbe">︵</button>
                 <button id="btn-circle" class="tool" title="Dessiner Cercle">⚪</button>
-                <button id="btn-eraser" class="tool" title="Gomme : effacer (rendre transparent) sur le calque image actif">🧽</button>
+                <button id="btn-eraser" class="tool" title="Gomme : effacer (rendre transparent) sur le calque image actif">
+                    <svg width="18" height="18" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="vertical-align: middle; display: inline-block;">
+                        <!-- Ombre légère sous la gomme -->
+                        <line x1="4" y1="20.5" x2="18.5" y2="20.5" stroke="#94a3b8" stroke-width="1.6" stroke-linecap="round"/>
+                        <!-- Partie bleue (bas-gauche) -->
+                        <path d="M9.6 10.2 L4.1 15.7 C3.3 16.5 3.3 17.8 4.1 18.6 L5.6 20.1 C6.4 20.9 7.7 20.9 8.5 20.1 L13.8 14.8 Z" fill="#2563eb" stroke="#1e293b" stroke-width="1.5" stroke-linejoin="round"/>
+                        <!-- Partie rouge (haut-droite) -->
+                        <path d="M14.8 4.6 C15.6 3.8 16.9 3.8 17.7 4.6 L20.2 7.1 C21.0 7.9 21.0 9.2 20.2 10.0 L13.8 14.8 L9.6 10.2 Z" fill="#ef4444" stroke="#1e293b" stroke-width="1.5" stroke-linejoin="round"/>
+                        <!-- Reflet subtil sur la face rouge -->
+                        <line x1="15.3" y1="6.4" x2="18.4" y2="9.5" stroke="rgba(255,255,255,0.45)" stroke-width="1.3" stroke-linecap="round"/>
+                        <!-- Bande de séparation nette -->
+                        <line x1="9.6" y1="10.2" x2="13.8" y2="14.8" stroke="#ffffff" stroke-width="1.1"/>
+                    </svg>
+                </button>
             </div>
             <div class="tool-group" id="measure-tools">
                 <strong>Mesures :</strong>
@@ -1976,26 +1989,26 @@
     </script>
     
     <!-- 2. Ensuite les modules dans l'ordre de dépendance -->
-    <script src="vehicles/catalog.js?v=20261222-175622"></script>
-    <script src="vehicles/ar3d-catalog.js?v=20261222-175622"></script>
-    <script src="modules/state.js?v=20261222-175622"></script>
-    <script src="modules/layers.js?v=20261222-175622"></script>
-    <script src="modules/shape-selection.js?v=20261222-175622"></script>
-    <script src="modules/canvas.js?v=20261222-175622"></script>
-    <script src="modules/tools.js?v=20261222-175622"></script>
-    <script src="modules/project.js?v=20261222-175622"></script>
-    <script src="modules/ui.js?v=20261222-175622"></script>
-    <script src="modules/export.js?v=20261222-175622"></script>
-    <script src="modules/walonmap.js?v=20261222-175622"></script>
-    <script src="modules/events.js?v=20261222-175622"></script>
-	<script src="modules/projections.js?v=20261222-175622"></script>
-    <script src="modules/layer-transform.js?v=20261222-175622"></script>
+    <script src="vehicles/catalog.js?v=20261222-193506"></script>
+    <script src="vehicles/ar3d-catalog.js?v=20261222-193506"></script>
+    <script src="modules/state.js?v=20261222-193506"></script>
+    <script src="modules/layers.js?v=20261222-193506"></script>
+    <script src="modules/shape-selection.js?v=20261222-193506"></script>
+    <script src="modules/canvas.js?v=20261222-193506"></script>
+    <script src="modules/tools.js?v=20261222-193506"></script>
+    <script src="modules/project.js?v=20261222-193506"></script>
+    <script src="modules/ui.js?v=20261222-193506"></script>
+    <script src="modules/export.js?v=20261222-193506"></script>
+    <script src="modules/walonmap.js?v=20261222-193506"></script>
+    <script src="modules/events.js?v=20261222-193506"></script>
+	<script src="modules/projections.js?v=20261222-193506"></script>
+    <script src="modules/layer-transform.js?v=20261222-193506"></script>
     <!-- 2bis. Mode guidé (primo-utilisateurs) -->
-    <script src="modules/guide.js?v=20261222-175622"></script>
+    <script src="modules/guide.js?v=20261222-193506"></script>
     <!-- 2bis-ar. Relevé véhicules en Réalité Augmentée (WebXR Android & iPhone via Variant Launch) -->
-    <script src="modules/ar-models.js?v=20261222-175622"></script>
-    <script src="modules/ar-survey.js?v=20261222-175622"></script>
+    <script src="modules/ar-models.js?v=20261222-193506"></script>
+    <script src="modules/ar-survey.js?v=20261222-193506"></script>
     <!-- 3. Enfin l'initialisation -->
-    <script src="app.js?v=20261222-175622"></script>
+    <script src="app.js?v=20261222-193506"></script>
 </body>
 </html>

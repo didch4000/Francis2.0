@@ -117,6 +117,9 @@
 
             document.addEventListener('layers-updated', () => {
                 this.updateLayersPanel();
+                if (this.state.workflowState === 'ready_for_drawing') {
+                    this.updateSpecialToolsAvailability();
+                }
             });
 
             document.addEventListener('update-ui-tools-state', () => {
@@ -305,8 +308,10 @@
                         this.enableAllDrawingTools();
                     } else {
                         // Quand un autre calque que le calque dessin est sélectionné
-                        // (la gomme reste disponible pour effacer le calque image actif)
-                        this.disableAllToolsAndGroupsExcept(['btn-layer-move', 'btn-eraser']);
+                        // (la gomme reste disponible uniquement si le calque image actif est visible)
+                        const activeVisible = activeLayer && activeLayer.visible !== false;
+                        const allowed = activeVisible ? ['btn-layer-move', 'btn-eraser'] : ['btn-layer-move'];
+                        this.disableAllToolsAndGroupsExcept(allowed);
                         if (activeLayer) {
                             this.toolsManager.setMode('layer-move');
                         }
@@ -362,6 +367,17 @@
                         if (!btn.disabled && !groupeGrise) continue;
                         const r = btn.getBoundingClientRect();
                         if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+                            // Gomme : grisée si calque dessin actif ou calque actif masqué
+                            if (btn.id === 'btn-eraser') {
+                                const activeLayer = this.state.getActiveLayer();
+                                if (!calqueInactif) {
+                                    return { btn, msg: "La gomme s'utilise uniquement sur un calque image (sélectionnez un calque image)." };
+                                }
+                                if (!activeLayer || activeLayer.visible === false) {
+                                    return { btn, msg: "Rendez le calque actif visible pour pouvoir utiliser la gomme." };
+                                }
+                                return null;
+                            }
                             // « Ajouter Objet » : causes spécifiques véhicule/repère
                             if (id === 'object-tools' && !calqueInactif &&
                                 OBJETS_AVEC_LB.includes(btn.id)) {
@@ -463,7 +479,7 @@
             const allToolButtons = document.querySelectorAll('.toolbar button.tool');
             allToolButtons.forEach(btn => {
                 // Ne pas toucher aux boutons qui ont des règles spécifiques
-                if (btn.id !== 'btn-scale' && btn.id !== 'add-image-btn' && btn.id !== 'add-image-layer-btn') {
+                if (btn.id !== 'btn-scale' && btn.id !== 'btn-eraser' && btn.id !== 'add-image-btn' && btn.id !== 'add-image-layer-btn') {
                     btn.disabled = false;
                 }
             });
@@ -487,6 +503,16 @@
             }
 
             document.getElementById('btn-add-landmark').disabled = !isDrawingLayerActive || !baselineExists || !scaleCalibrated;
+
+            // Outil gomme : grisé si le calque dessin est actif ou si le calque actif n'est pas visible
+            const btnEraser = document.getElementById('btn-eraser');
+            if (btnEraser) {
+                const canUseEraser = Boolean(activeLayer && !isDrawingLayerActive && activeLayer.visible !== false);
+                btnEraser.disabled = !canUseEraser;
+                if (!canUseEraser && this.state.currentMode === 'eraser' && this.toolsManager) {
+                    this.toolsManager.setMode(isDrawingLayerActive ? 'select' : 'layer-move');
+                }
+            }
         }
 
         updateLayersPanel() {

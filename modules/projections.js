@@ -641,8 +641,8 @@
             const zOrder = {
                 'isLandmark': 1,
                 'default': 2,
+                'isBaseline': 2.5,
                 'isVehicle': 3,
-                'isBaseline': 4,
                 'isBaselineLabel': 4,
                 'isZeroPoint': 4,
                 'isProjectionElement': 5,
@@ -650,20 +650,11 @@
                 'isScaleBar': 5
             };
 
-            const realisticVehicleIds = new Set(
-                canvas.getObjects()
-                    .filter(o => o && o.isVehicle && o.vehicleStyle === 'realistic' && o.id)
-                    .map(o => o.id)
-            );
-
             const getZ = (obj) => {
-                // Option 4 : pour les véhicules icône réaliste, les lignes pointillées de cote passent sous le véhicule
-                // (les textes d'abscisse/ordonnée restent au premier plan à z = 5)
-                if (obj.isProjectionElement &&
-                    obj.projectionRole === 'line' &&
-                    obj.projectionVehicleId &&
-                    realisticVehicleIds.has(obj.projectionVehicleId)) {
-                    return 2.5;
+                // Les lignes pointillées de cote passent sous les véhicules (z = 2.6 < 3)
+                // tandis que les textes d'abscisse/ordonnée restent au premier plan (z = 5).
+                if (obj.isProjectionElement && obj.projectionRole === 'line') {
+                    return 2.6;
                 }
                 for (const key in zOrder) {
                     if (obj[key]) return zOrder[key];

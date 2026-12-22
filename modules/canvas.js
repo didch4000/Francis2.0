@@ -2294,17 +2294,27 @@ setupSelectionEvents(canvas) {
 
         reorderObjectsOnCanvas(canvas) {
             if (!canvas) return;
-            
-            // DÉSACTIVÉ : La réorganisation automatique interfère avec les changements d'ordre manuels
-            // Ne réorganiser que les objets spéciaux qui doivent vraiment être dans un ordre spécifique
-            const specialObjects = canvas.getObjects().filter(obj => 
-                obj.isProjectionElement || obj.isMeasurement || obj.isScaleBar
+
+            // Préserver l'ordre manuel des dessins libres (default) tout en garantissant
+            // la hiérarchie stricte :
+            //   ligne de base < lignes pointillées de cote < véhicules < LB & point 0 < textes de cotes / mesures / échelle
+            const all = canvas.getObjects();
+            const baselines = all.filter(obj => obj.isBaseline);
+            const projectionLines = all.filter(obj => obj.isProjectionElement && obj.projectionRole === 'line');
+            const vehicles = all.filter(obj => obj.isVehicle);
+            const baselineMarkers = all.filter(obj => obj.isBaselineLabel || obj.isZeroPoint);
+            const topAnnotations = all.filter(obj =>
+                (obj.isProjectionElement && obj.projectionRole !== 'line') ||
+                obj.isMeasurement ||
+                obj.isScaleBar
             );
-            
-            // Remettre seulement les objets spéciaux au premier plan
-            specialObjects.forEach(obj => canvas.bringToFront(obj));
-            
-            // Rendu léger sans réorganisation complète
+
+            baselines.forEach(obj => canvas.bringToFront(obj));
+            projectionLines.forEach(obj => canvas.bringToFront(obj));
+            vehicles.forEach(obj => canvas.bringToFront(obj));
+            baselineMarkers.forEach(obj => canvas.bringToFront(obj));
+            topAnnotations.forEach(obj => canvas.bringToFront(obj));
+
             canvas.renderAll();
         }
 
