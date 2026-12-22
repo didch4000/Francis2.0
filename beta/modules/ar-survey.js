@@ -4540,21 +4540,6 @@
 
         _handleReplayTap() {
             if (!this.replay) return;
-            // Mode Auto-scan continu : le bouton principal sert à mettre en pause / reprendre (même sans réticule proche)
-            if (zone.anchors.length === 2 && this.capture.captureMode === 'marking' && this.capture.autoScanEnabled && this.cameraAccessAvailable) {
-                this.capture.autoScanPaused = !this.capture.autoScanPaused;
-                if (this.capture.autoScanPaused) {
-                    this.capture.autoPendingTracks = [];
-                    this.capture.currentAutoMarkings = [];
-                    this.capture.currentAutoMarking = null;
-                    this._flashARMessage('⏸️ Scan auto en pause — validez, annulez ou reprenez quand vous êtes prêt.');
-                } else {
-                    this._flashARMessage('▶️ Scan auto repris — balayez la chaussée pour ajouter et fusionner les lignes.');
-                }
-                this._updateARHud();
-                return;
-            }
-
             if (!this.lastHitPose) {
                 if (this.lastHitTooFar) {
                     this._flashARMessage(`Approchez-vous à moins de ${formatM(MAX_POINTER_DIST_M)} pour pointer avec précision.`);
