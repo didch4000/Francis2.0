@@ -2589,6 +2589,9 @@
             this.gridHighlightAxis = null;
             this._isSlidingFineBar = false;
             this._gridLandscapeLocked = false;
+            this._arVirtualRot = 0;
+            this._arPendingRot = null;
+            this._arPendingRotSince = 0;
             this._lastFocalPx = 600;
             this.gl = null;
             this.renderer = null;
@@ -4529,6 +4532,7 @@
         _setReplayCleanView(enabled) {
             if (!this.replay) return;
             this.replay.cleanView = Boolean(enabled);
+            this._applyVirtualARRotation(0);
             const overlayEl = document.getElementById('ar-xr-overlay');
             const restoreBtn = document.getElementById('ar-replay-restore-hud-btn');
             if (overlayEl) overlayEl.classList.toggle('ar-replay-clean-view', this.replay.cleanView);
@@ -4656,6 +4660,7 @@
             const zone = this._getReplayActiveZone();
             if (!zone) return;
 
+            this._applyVirtualARRotation(0);
             const overlayEl = document.getElementById('ar-xr-overlay');
             if (overlayEl) {
                 overlayEl.classList.add('ar-replay-mode');
@@ -5315,6 +5320,7 @@
         }
 
         async _openWebXRSession(mode = 'capture') {
+            this._applyVirtualARRotation(0);
             const overlayEl = document.getElementById('ar-xr-overlay');
             const glCanvas = document.getElementById('ar-xr-canvas');
             if (!overlayEl || !glCanvas) return;
@@ -5354,6 +5360,7 @@
             this.lastViewerPose = null;
             this.lastHitPose = null;
             this.lastHitTooFar = null;
+            this._applyVirtualARRotation(0);
 
             try {
                 const gl = glCanvas.getContext('webgl', { xrCompatible: true, alpha: true, premultipliedAlpha: true, antialias: true });
@@ -5574,6 +5581,7 @@
                 const m = (pose.views && pose.views[0] && pose.views[0].transform)
                     ? pose.views[0].transform.matrix
                     : pose.transform.matrix;
+                this._updateVirtualAROrientation(m);
                 const rLen = Math.hypot(-m[8], -m[9], -m[10]) || 1;
                 const rayX = -m[8] / rLen;
                 const rayY = -m[9] / rLen;
@@ -6318,8 +6326,11 @@
 
                     const onMove = (ev) => {
                         if (!this.capture || !this.capture.gridBox) return;
-                        const dx = ev.clientX - startX;
-                        const dy = ev.clientY - startY;
+                        const rawDx = ev.clientX - startX;
+                        const rawDy = ev.clientY - startY;
+                        const vRot = this._arVirtualRot || 0;
+                        const dx = vRot === 90 ? rawDy : (vRot === -90 ? -rawDy : rawDx);
+                        const dy = vRot === 90 ? -rawDx : (vRot === -90 ? rawDx : rawDy);
                         const shiftLat = dx * metersPerPx;
                         this.capture.gridBox.originX = startOriginX + dragRightX * shiftLat;
                         this.capture.gridBox.originZ = startOriginZ + dragRightZ * shiftLat;
@@ -6369,8 +6380,11 @@
 
                     const onMove = (ev) => {
                         if (!this.capture || !this.capture.gridBox) return;
-                        const dx = ev.clientX - startX;
-                        const dy = ev.clientY - startY;
+                        const rawDx = ev.clientX - startX;
+                        const rawDy = ev.clientY - startY;
+                        const vRot = this._arVirtualRot || 0;
+                        const dx = vRot === 90 ? rawDy : (vRot === -90 ? -rawDy : rawDx);
+                        const dy = vRot === 90 ? -rawDx : (vRot === -90 ? rawDx : rawDy);
                         if (Math.hypot(dx, dy) < 4) return;
                         this.capture.gridBox[axis] = drag(dx, dy, startBox);
                         this._syncGridFineBarUI();
@@ -6465,6 +6479,7 @@
 
         _setNightMode(enabled) {
             this.nightMode = Boolean(enabled);
+            this._applyVirtualARRotation(0);
             const overlayEl = document.getElementById('ar-xr-overlay');
             const btnNight = document.getElementById('ar-hud-night-btn');
             if (overlayEl) overlayEl.classList.toggle('ar-night-mode', this.nightMode);
@@ -6556,6 +6571,59 @@
             } catch (e) { /* ignore */ }
         }
 
+        _updateVirtualAROrientation(m) {
+            const overlayEl = document.getElementById('ar-xr-overlay');
+            if (!overlayEl || !m) return;
+            // Si le navigateur a déjà basculé nativement en paysage (tablette / WebXR natif), ne pas double-pivoter
+            if (window.innerWidth > window.innerHeight) {
+                if (this._arVirtualRot !== 0) {
+                    this._applyVirtualARRotation(0);
+                }
+                return;
+            }
+            // Android Chrome WebXR verrouille souvent le viewport en portrait : on détecte le roulis réel via la matrice 3D ARCore/ARKit
+            const rightUp = m[1]; // composante Y monde de l'axe +X écran
+            const topUp   = m[5]; // composante Y monde de l'axe +Y écran
+            // Si le GSM pointe droit vers le sol ou le ciel, figer l'orientation actuelle pour éviter tout saut
+            if (Math.hypot(rightUp, topUp) < 0.38) return;
+
+            const rollDeg = Math.atan2(rightUp, topUp) * (180 / Math.PI);
+            const cur = this._arVirtualRot || 0;
+            let target = cur;
+            if (cur === 0) {
+                if (rollDeg >= 55 && rollDeg <= 130) target = 90;
+                else if (rollDeg <= -55 && rollDeg >= -130) target = -90;
+            } else if (cur === 90) {
+                if (Math.abs(rollDeg) <= 35) target = 0;
+                else if (rollDeg <= -60 && rollDeg >= -130) target = -90;
+            } else if (cur === -90) {
+                if (Math.abs(rollDeg) <= 35) target = 0;
+                else if (rollDeg >= 60 && rollDeg <= 130) target = 90;
+            }
+
+            const now = Date.now();
+            if (target !== cur) {
+                if (this._arPendingRot !== target) {
+                    this._arPendingRot = target;
+                    this._arPendingRotSince = now;
+                } else if (now - (this._arPendingRotSince || 0) >= 280) {
+                    this._applyVirtualARRotation(target);
+                    this._arPendingRot = null;
+                }
+            } else {
+                this._arPendingRot = null;
+            }
+        }
+
+        _applyVirtualARRotation(rotDeg) {
+            this._arVirtualRot = rotDeg || 0;
+            const overlayEl = document.getElementById('ar-xr-overlay');
+            if (!overlayEl) return;
+            overlayEl.classList.toggle('ar-xr-virtual-land', this._arVirtualRot !== 0);
+            overlayEl.classList.toggle('ar-xr-rot-90', this._arVirtualRot === 90);
+            overlayEl.classList.toggle('ar-xr-rot-m90', this._arVirtualRot === -90);
+        }
+
         async _toggleGridOrientation() {
             const btn = document.getElementById('ar-grid-orient-btn');
             try {
@@ -6572,6 +6640,9 @@
                 } else if (typeof screen.orientation.unlock === 'function') {
                     screen.orientation.unlock();
                     this._gridLandscapeLocked = false;
+            this._arVirtualRot = 0;
+            this._arPendingRot = null;
+            this._arPendingRotSince = 0;
                     if (btn) btn.classList.remove('active');
                     this._flashARMessage('📱 Rotation libre réactivée');
                 }
@@ -6593,6 +6664,19 @@
 
             const ndcX = cx / cw;
             const ndcY = cy / cw;
+            const vRot = this._arVirtualRot || 0;
+            if (vRot === 90) {
+                return {
+                    x: (0.5 - ndcY * 0.5) * W,
+                    y: (0.5 - ndcX * 0.5) * H
+                };
+            }
+            if (vRot === -90) {
+                return {
+                    x: (0.5 + ndcY * 0.5) * W,
+                    y: (0.5 + ndcX * 0.5) * H
+                };
+            }
             return {
                 x: (ndcX * 0.5 + 0.5) * W,
                 y: (0.5 - ndcY * 0.5) * H
@@ -6711,8 +6795,8 @@
 
             const hudTop = rootOverlay.querySelector('.ar-hud-top');
             const hudBot = rootOverlay.querySelector('.ar-hud-bottom');
-            const topSafe = (hudTop ? hudTop.getBoundingClientRect().bottom : 120) + 18;
-            const botSafe = (hudBot ? hudBot.getBoundingClientRect().top : (H - 110)) - 20;
+            const topSafe = (hudTop ? hudTop.offsetHeight : 100) + 18;
+            const botSafe = H - (hudBot ? hudBot.offsetHeight : 95) - 18;
             const isLandscape = W > H && H <= 560;
             const fineBarHeight = isLandscape ? 42 : 50;
             const chipMaxY = Math.max(topSafe + 30, botSafe - fineBarHeight - 16);
@@ -8014,7 +8098,8 @@
                 btnGridRecenter.style.display = showGridUI ? 'inline-flex' : 'none';
             }
             if (btnGridOrient) {
-                btnGridOrient.style.display = showGridUI ? 'inline-flex' : 'none';
+                // La rotation paysage AR est désormais 100% automatique via le gyroscope WebXR
+                btnGridOrient.style.display = 'none';
             }
             if (rootOverlay) {
                 rootOverlay.classList.toggle('ar-grid-active', showGridUI);
@@ -8302,6 +8387,7 @@
                 window.removeEventListener('orientationchange', this._xrResizeHandler);
                 this._xrResizeHandler = null;
             }
+            this._applyVirtualARRotation(0);
             const overlayEl = document.getElementById('ar-xr-overlay');
             if (overlayEl) {
                 if (this._overlayBeforeXRSelectHandler) {
@@ -8331,6 +8417,9 @@
                     }
                 } catch (e) { /* ignore */ }
                 this._gridLandscapeLocked = false;
+            this._arVirtualRot = 0;
+            this._arPendingRot = null;
+            this._arPendingRotSince = 0;
                 const btnOrient = document.getElementById('ar-grid-orient-btn');
                 if (btnOrient) btnOrient.classList.remove('active');
             }

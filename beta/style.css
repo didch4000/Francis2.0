@@ -7405,3 +7405,164 @@ body.ui-mode-mobile.mobile-landscape .ar-rsetup-footer .ar-btn.replay {
         font-size: 12px;
     }
 }
+
+/* ============================================================================
+   Rotation virtuelle automatique du HUD WebXR AR sur Android Chrome
+   (Android Chrome verrouille souvent WebXR immersive-ar en portrait : on pivote
+   le DOM Overlay de ±90° en suivant la gravité 3D de la caméra ARCore/ARKit)
+   ============================================================================ */
+.ar-xr-overlay.ar-xr-virtual-land {
+    width: 100vh;
+    height: 100vw;
+    width: 100dvh;
+    height: 100dvw;
+    top: 50%;
+    left: 50%;
+    right: auto;
+    bottom: auto;
+    transform-origin: center center;
+    box-sizing: border-box;
+    padding: 8px 18px 8px 18px;
+}
+
+.ar-xr-overlay.ar-xr-rot-90 {
+    transform: translate(-50%, -50%) rotate(90deg);
+}
+
+.ar-xr-overlay.ar-xr-rot-m90 {
+    transform: translate(-50%, -50%) rotate(-90deg);
+}
+
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-header-row { margin-bottom: 3px; }
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-pill { padding: 3px 9px; font-size: 11px; }
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-close { padding: 4px 10px; font-size: 11.5px; }
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-instruction {
+    padding: 4px 9px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 8px;
+}
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-mode-switch {
+    margin-bottom: 0;
+    flex: 0 1 auto;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+}
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-mode-btn { padding: 3px 7px; font-size: 11px; flex-shrink: 0; }
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-step { font-size: 12.5px; margin-bottom: 0; }
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-substep {
+    font-size: 11px;
+    line-height: 1.25;
+    margin-top: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+}
+.ar-xr-overlay.ar-xr-virtual-land.ar-grid-active .ar-hud-substep,
+.ar-xr-overlay.ar-xr-virtual-land.ar-grid-active .ar-hud-summary,
+.ar-xr-overlay.ar-xr-virtual-land.ar-replay-mode .ar-hud-substep { display: none !important; }
+.ar-xr-overlay.ar-xr-virtual-land #ar-hud-anchor-name-box,
+.ar-xr-overlay.ar-xr-virtual-land #ar-hud-poi-box {
+    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    margin-top: 2px;
+}
+.ar-xr-overlay.ar-xr-virtual-land #ar-hud-anchor-name-box .ar-hud-anchor-input,
+.ar-xr-overlay.ar-xr-virtual-land #ar-hud-poi-box .ar-hud-anchor-input {
+    flex: 0 0 185px;
+    min-width: 140px;
+    padding: 4px 8px;
+    font-size: 13px;
+}
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-chips,
+.ar-xr-overlay.ar-xr-virtual-land .ar-marking-chips,
+.ar-xr-overlay.ar-xr-virtual-land .ar-replay-filters-bar {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    gap: 4px;
+    padding-bottom: 1px;
+}
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-chip,
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-poi-chip,
+.ar-xr-overlay.ar-xr-virtual-land .ar-marking-chip,
+.ar-xr-overlay.ar-xr-virtual-land .ar-replay-filter-chip {
+    flex-shrink: 0;
+    padding: 3px 7px;
+    font-size: 11px;
+}
+.ar-xr-overlay.ar-xr-virtual-land #ar-hud-area-box {
+    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    margin-top: 2px;
+}
+.ar-xr-overlay.ar-xr-virtual-land #ar-hud-marking-box { width: 100%; gap: 3px; margin-top: 2px; }
+.ar-xr-overlay.ar-xr-virtual-land .ar-marking-width-bar { padding: 2px 6px; gap: 5px; }
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-live-dist { margin-top: 0; font-size: 11.5px; padding: 2px 7px; }
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-summary { margin-top: 3px; padding: 2px 8px; font-size: 11px; }
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-drift-banner,
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-lowlight-banner { margin-top: 3px; padding: 4px 8px; font-size: 11px; }
+
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-bottom,
+.ar-xr-overlay.ar-xr-virtual-land.ar-replay-mode .ar-hud-bottom {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 7px;
+}
+.ar-xr-overlay.ar-xr-virtual-land .ar-groundmap-bar {
+    flex: 1 0 100%;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 8px;
+    margin-bottom: 0;
+    gap: 6px;
+    overflow-x: auto;
+}
+.ar-xr-overlay.ar-xr-virtual-land .ar-groundmap-row { flex-wrap: nowrap; gap: 5px; }
+.ar-xr-overlay.ar-xr-virtual-land .ar-replay-fine-panel {
+    flex: 1 0 100%;
+    padding: 5px 8px;
+    gap: 4px;
+    max-height: 44vw;
+    overflow-y: auto;
+}
+.ar-xr-overlay.ar-xr-virtual-land .ar-replay-style-btn,
+.ar-xr-overlay.ar-xr-virtual-land .ar-replay-faces-btn,
+.ar-xr-overlay.ar-xr-virtual-land .ar-replay-toggle-btn { padding: 3px 7px; font-size: 11px; }
+.ar-xr-overlay.ar-xr-virtual-land .ar-replay-nudge-btn { min-width: 30px; height: 26px; font-size: 12px; }
+.ar-xr-overlay.ar-xr-virtual-land .ar-replay-models-panel { flex: 1 0 100%; padding: 6px 8px; max-height: 44vw; }
+.ar-xr-overlay.ar-xr-virtual-land .ar-replay-models-panel-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 6px;
+}
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-quick-row {
+    flex: 1 0 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    justify-content: flex-end;
+    gap: 5px;
+    margin-bottom: 0;
+}
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-quick-row .ar-hud-mini-btn,
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-eye-toggle { flex-shrink: 0; padding: 4px 8px; font-size: 11px; }
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-btn-row { flex: 0 1 auto; gap: 5px; }
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-btn.secondary,
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-btn.success,
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-btn.area-close { padding: 6px 10px; font-size: 12px; flex: 0 0 auto; }
+.ar-xr-overlay.ar-xr-virtual-land .ar-hud-btn.capture { padding: 8px 12px; font-size: 13.5px; flex: 1 1 170px; }
+.ar-xr-overlay.ar-xr-virtual-land .ar-grid-fine-bar { width: min(calc(100dvh - 40px), 420px); padding: 5px 10px; }
+.ar-xr-overlay.ar-xr-virtual-land .ar-replay-restore-btn { top: 14px; right: 16px; padding: 6px 11px; font-size: 12px; }
