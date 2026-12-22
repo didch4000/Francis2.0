@@ -4532,7 +4532,6 @@
         _setReplayCleanView(enabled) {
             if (!this.replay) return;
             this.replay.cleanView = Boolean(enabled);
-            this._applyVirtualARRotation(0);
             const overlayEl = document.getElementById('ar-xr-overlay');
             const restoreBtn = document.getElementById('ar-replay-restore-hud-btn');
             if (overlayEl) overlayEl.classList.toggle('ar-replay-clean-view', this.replay.cleanView);
@@ -4660,7 +4659,6 @@
             const zone = this._getReplayActiveZone();
             if (!zone) return;
 
-            this._applyVirtualARRotation(0);
             const overlayEl = document.getElementById('ar-xr-overlay');
             if (overlayEl) {
                 overlayEl.classList.add('ar-replay-mode');
@@ -5322,6 +5320,7 @@
         async _openWebXRSession(mode = 'capture') {
             this._applyVirtualARRotation(0);
             const overlayEl = document.getElementById('ar-xr-overlay');
+            const rootEl = document.getElementById('ar-xr-root') || overlayEl;
             const glCanvas = document.getElementById('ar-xr-canvas');
             if (!overlayEl || !glCanvas) return;
 
@@ -5350,12 +5349,12 @@
 
             // Empêcher les clics sur le HUD DOM Overlay de déclencher un événement XR select involontaire
             if (this._overlayBeforeXRSelectHandler) {
-                overlayEl.removeEventListener('beforexrselect', this._overlayBeforeXRSelectHandler);
+                rootEl.removeEventListener('beforexrselect', this._overlayBeforeXRSelectHandler);
             }
             this._overlayBeforeXRSelectHandler = (ev) => {
                 if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
             };
-            overlayEl.addEventListener('beforexrselect', this._overlayBeforeXRSelectHandler);
+            rootEl.addEventListener('beforexrselect', this._overlayBeforeXRSelectHandler);
 
             this.lastViewerPose = null;
             this.lastHitPose = null;
@@ -5373,12 +5372,12 @@
                     {
                         requiredFeatures: ['hit-test'],
                         optionalFeatures: ['dom-overlay', 'local-floor', 'light-estimation', 'camera-access'],
-                        domOverlay: { root: overlayEl }
+                        domOverlay: { root: rootEl }
                     },
                     {
                         requiredFeatures: ['hit-test'],
                         optionalFeatures: ['dom-overlay'],
-                        domOverlay: { root: overlayEl }
+                        domOverlay: { root: rootEl }
                     },
                     {
                         requiredFeatures: ['hit-test']
@@ -5445,6 +5444,7 @@
                 });
 
                 this.closeModal();
+                if (rootEl && rootEl !== overlayEl) rootEl.style.display = 'block';
                 overlayEl.style.display = 'flex';
                 if (mode === 'replay' && this.replay) {
                     this._setReplayCleanView(false);
@@ -6479,7 +6479,6 @@
 
         _setNightMode(enabled) {
             this.nightMode = Boolean(enabled);
-            this._applyVirtualARRotation(0);
             const overlayEl = document.getElementById('ar-xr-overlay');
             const btnNight = document.getElementById('ar-hud-night-btn');
             if (overlayEl) overlayEl.classList.toggle('ar-night-mode', this.nightMode);
@@ -6574,12 +6573,22 @@
         _updateVirtualAROrientation(m) {
             const overlayEl = document.getElementById('ar-xr-overlay');
             if (!overlayEl || !m) return;
+            const rootEl = document.getElementById('ar-xr-root');
+            const rw = (rootEl && rootEl.clientWidth) || window.innerWidth;
+            const rh = (rootEl && rootEl.clientHeight) || window.innerHeight;
             // Si le navigateur a déjà basculé nativement en paysage (tablette / WebXR natif), ne pas double-pivoter
-            if (window.innerWidth > window.innerHeight) {
+            if (rw > rh) {
                 if (this._arVirtualRot !== 0) {
                     this._applyVirtualARRotation(0);
                 }
                 return;
+            }
+            // Maintenir la taille exacte de l'overlay pivoté alignée sur :xr-overlay (pixel-perfect pour les noms 3D)
+            if (this._arVirtualRot !== 0) {
+                const wantW = rh + 'px';
+                const wantH = rw + 'px';
+                if (overlayEl.style.width !== wantW) overlayEl.style.width = wantW;
+                if (overlayEl.style.height !== wantH) overlayEl.style.height = wantH;
             }
             // Android Chrome WebXR verrouille souvent le viewport en portrait : on détecte le roulis réel via la matrice 3D ARCore/ARKit
             const rightUp = m[1]; // composante Y monde de l'axe +X écran
@@ -6619,9 +6628,20 @@
             this._arVirtualRot = rotDeg || 0;
             const overlayEl = document.getElementById('ar-xr-overlay');
             if (!overlayEl) return;
-            overlayEl.classList.toggle('ar-xr-virtual-land', this._arVirtualRot !== 0);
+            const rootEl = document.getElementById('ar-xr-root');
+            const isLand = this._arVirtualRot !== 0;
+            overlayEl.classList.toggle('ar-xr-virtual-land', isLand);
             overlayEl.classList.toggle('ar-xr-rot-90', this._arVirtualRot === 90);
             overlayEl.classList.toggle('ar-xr-rot-m90', this._arVirtualRot === -90);
+            if (isLand) {
+                const rw = (rootEl && rootEl.clientWidth) || window.innerWidth;
+                const rh = (rootEl && rootEl.clientHeight) || window.innerHeight;
+                overlayEl.style.width = rh + 'px';
+                overlayEl.style.height = rw + 'px';
+            } else {
+                overlayEl.style.width = '';
+                overlayEl.style.height = '';
+            }
         }
 
         async _toggleGridOrientation() {
@@ -8389,11 +8409,15 @@
             }
             this._applyVirtualARRotation(0);
             const overlayEl = document.getElementById('ar-xr-overlay');
+            const rootEl = document.getElementById('ar-xr-root') || overlayEl;
+            if (rootEl && this._overlayBeforeXRSelectHandler) {
+                rootEl.removeEventListener('beforexrselect', this._overlayBeforeXRSelectHandler);
+                this._overlayBeforeXRSelectHandler = null;
+            }
+            if (rootEl && rootEl !== overlayEl) {
+                rootEl.style.display = 'none';
+            }
             if (overlayEl) {
-                if (this._overlayBeforeXRSelectHandler) {
-                    overlayEl.removeEventListener('beforexrselect', this._overlayBeforeXRSelectHandler);
-                    this._overlayBeforeXRSelectHandler = null;
-                }
                 overlayEl.style.display = 'none';
                 overlayEl.classList.remove('ar-grid-active', 'ar-replay-mode', 'ar-replay-clean-view');
             }

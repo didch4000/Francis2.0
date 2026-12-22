@@ -3396,11 +3396,22 @@ body.fullscreen-active .layers-panel.hidden {
     background: transparent;
 }
 
-/* DOM Overlay plein écran WebXR (Android Chrome & iPhone Variant Launch) */
-.ar-xr-overlay {
+/* Conteneur racine DOM Overlay plein écran WebXR (:xr-overlay verrouille sa taille/transform) */
+.ar-xr-root {
     position: fixed;
     inset: 0;
     z-index: 30000;
+    pointer-events: none;
+    overflow: hidden;
+}
+
+/* Scène interne du HUD WebXR AR (enfant de :xr-overlay → librement pivotable en ±90° paysage) */
+.ar-xr-overlay {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -7412,6 +7423,7 @@ body.ui-mode-mobile.mobile-landscape .ar-rsetup-footer .ar-btn.replay {
    le DOM Overlay de ±90° en suivant la gravité 3D de la caméra ARCore/ARKit)
    ============================================================================ */
 .ar-xr-overlay.ar-xr-virtual-land {
+    position: absolute;
     width: 100vh;
     height: 100vw;
     width: 100dvh;
