@@ -147,28 +147,11 @@
             throw new Error('Impossible de charger la carte WalonMap');
         }
 
-        const drawGuides = (ctx, isDarkBg) => {
+        const drawGuides = (ctx) => {
             const cx = sizePx / 2;
             const cy = sizePx / 2;
-            const pxPerM = sizePx / (2 * halfSizeM);
             ctx.save();
-            // Cercles métriques discrets (5, 10, 15, 20 m)
-            ctx.setLineDash([8, 8]);
-            ctx.lineWidth = 2;
-            ctx.strokeStyle = isDarkBg ? 'rgba(56, 189, 248, 0.70)' : 'rgba(37, 99, 235, 0.55)';
-            ctx.font = 'bold 20px system-ui, sans-serif';
             ctx.textAlign = 'center';
-            for (const rM of [5, 10, 15, 20]) {
-                const rPx = rM * pxPerM;
-                ctx.beginPath();
-                ctx.arc(cx, cy, rPx, 0, Math.PI * 2);
-                ctx.stroke();
-                ctx.fillStyle = isDarkBg ? 'rgba(15, 23, 42, 0.80)' : 'rgba(255, 255, 255, 0.85)';
-                ctx.fillRect(cx - 26, cy - rPx - 12, 52, 24);
-                ctx.fillStyle = isDarkBg ? '#7dd3fc' : '#1d4ed8';
-                ctx.fillText(`${rM}m`, cx, cy - rPx + 7);
-            }
-            ctx.setLineDash([]);
 
             // Flèche Nord (haut de l'image = Nord)
             const nY = 46;
