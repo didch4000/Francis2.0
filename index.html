@@ -7,15 +7,15 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#1e293b">
-    <link rel="manifest" href="manifest.json?v=20261223-115042">
-    <link rel="icon" type="image/jpeg" href="logo.jpg?v=20261223-115042">
-    <link rel="apple-touch-icon" href="logo.jpg?v=20261223-115042">
+    <link rel="manifest" href="manifest.json?v=20261223-120158">
+    <link rel="icon" type="image/jpeg" href="logo.jpg?v=20261223-120158">
+    <link rel="apple-touch-icon" href="logo.jpg?v=20261223-120158">
     <title>Francis 2.0</title>
     <!-- Ajout de la bibliothèque Fabric.js -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
     <!-- Ajout de la bibliothèque jsPDF -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=20261223-115042">
+    <link rel="stylesheet" href="style.css?v=20261223-120158">
     <!-- Variant Launch SDK (WebXR AR sur iPhone via App Clip — palier gratuit 3 000 vues/mois)
          IMPORTANT : le script n'est JAMAIS chargé sur PC, Android ni en navigation Safari normale.
          Il est injecté ici UNIQUEMENT sur iOS lorsque la page est ouverte via l'App Clip pour un relevé AR (?ar_ios=1). -->
@@ -1338,7 +1338,7 @@
                 <div class="ar-actions-grid">
                     <div class="ar-card">
                         <h3>1. Sur le terrain (Android ou iPhone)</h3>
-                        <p>Visez <strong>2 repères fixes</strong> (bordure, avaloir, poteau…) puis les <strong>3 points au sol</strong> de chaque véhicule (Arrière, Avant, Côté) via ARCore ou ARKit.</p>
+                        <p>Visez <strong>2 repères fixes</strong> (bordure, avaloir, poteau…) puis les <strong>3 points au sol</strong> de chaque véhicule (Arrière, Avant, Côté).</p>
                         <button type="button" id="btn-ar-start-session" class="ar-btn primary" disabled>
                             📷 Démarrer le relevé AR
                         </button>
@@ -2017,26 +2017,26 @@
     </script>
     
     <!-- 2. Ensuite les modules dans l'ordre de dépendance -->
-    <script src="vehicles/catalog.js?v=20261223-115042"></script>
-    <script src="vehicles/ar3d-catalog.js?v=20261223-115042"></script>
-    <script src="modules/state.js?v=20261223-115042"></script>
-    <script src="modules/layers.js?v=20261223-115042"></script>
-    <script src="modules/shape-selection.js?v=20261223-115042"></script>
-    <script src="modules/canvas.js?v=20261223-115042"></script>
-    <script src="modules/tools.js?v=20261223-115042"></script>
-    <script src="modules/project.js?v=20261223-115042"></script>
-    <script src="modules/ui.js?v=20261223-115042"></script>
-    <script src="modules/export.js?v=20261223-115042"></script>
-    <script src="modules/walonmap.js?v=20261223-115042"></script>
-    <script src="modules/events.js?v=20261223-115042"></script>
-	<script src="modules/projections.js?v=20261223-115042"></script>
-    <script src="modules/layer-transform.js?v=20261223-115042"></script>
+    <script src="vehicles/catalog.js?v=20261223-120158"></script>
+    <script src="vehicles/ar3d-catalog.js?v=20261223-120158"></script>
+    <script src="modules/state.js?v=20261223-120158"></script>
+    <script src="modules/layers.js?v=20261223-120158"></script>
+    <script src="modules/shape-selection.js?v=20261223-120158"></script>
+    <script src="modules/canvas.js?v=20261223-120158"></script>
+    <script src="modules/tools.js?v=20261223-120158"></script>
+    <script src="modules/project.js?v=20261223-120158"></script>
+    <script src="modules/ui.js?v=20261223-120158"></script>
+    <script src="modules/export.js?v=20261223-120158"></script>
+    <script src="modules/walonmap.js?v=20261223-120158"></script>
+    <script src="modules/events.js?v=20261223-120158"></script>
+	<script src="modules/projections.js?v=20261223-120158"></script>
+    <script src="modules/layer-transform.js?v=20261223-120158"></script>
     <!-- 2bis. Mode guidé (primo-utilisateurs) -->
-    <script src="modules/guide.js?v=20261223-115042"></script>
+    <script src="modules/guide.js?v=20261223-120158"></script>
     <!-- 2bis-ar. Relevé véhicules en Réalité Augmentée (WebXR Android & iPhone via Variant Launch) -->
-    <script src="modules/ar-models.js?v=20261223-115042"></script>
-    <script src="modules/ar-survey.js?v=20261223-115042"></script>
+    <script src="modules/ar-models.js?v=20261223-120158"></script>
+    <script src="modules/ar-survey.js?v=20261223-120158"></script>
     <!-- 3. Enfin l'initialisation -->
-    <script src="app.js?v=20261223-115042"></script>
+    <script src="app.js?v=20261223-120158"></script>
 </body>
 </html>
