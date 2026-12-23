@@ -10,6 +10,17 @@
   - `canvas.js`, `events.js`, `tools.js`, `ui.js`, `layers.js`, `layer-transform.js`, `projections.js`, `shape-selection.js`, `state.js`, `project.js`, `export.js`, `guide.js`, `walonmap.js`.
 - **Catalogue de véhicules (`vehicles/`)** : véhicules réalistes + `catalog.js`.
 
+## Synchronisation Git automatique (début de session sur PC)
+`C:\Users\dider\Documents\GitHub\Francis2.0` est le **dossier de travail unique** sur PC (l'utilisateur travaille aussi en ligne depuis son GSM ou son travail via Antigravity Web).
+- **Au début de chaque session sur PC** (avant toute première modification de code), exécuter automatiquement :
+  ```powershell
+  git fetch --all --prune
+  git pull --ff-only
+  ```
+  (en synchronisant `main` et `beta` en `--ff-only`).
+- En cas d'échec `--ff-only` (modifications locales non poussées ou conflit), **ne jamais forcer ni écraser** : prévenir l'utilisateur immédiatement.
+- Si hors-ligne, signaler l'échec réseau et continuer localement.
+
 ## Règle d'or de déploiement (Bêta vs Production)
 Des utilisateurs utilisent l'application en production à la racine (`https://didch4000.github.io/Francis2.0/`).
 
