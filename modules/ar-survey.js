@@ -244,12 +244,82 @@
     // -------------------------------------------------------------------------
     // Auto-scan « Vue du ciel » (BEV) : détection automatique multi-lignes + fusion adjacente
     // Entrée : image RGBA carrée size×size redressée au sol sur [-halfSizeM, +halfSizeM]²
-    // Sortie : Array<{ start: { sx, sz }, end: { sx, sz }, widthM, lengthM, confidence, elementsCount }>
+    //          options.whiteLevel ∈ [0, 100] (défaut 45) : niveau de blanc exigé (plus élevé = moins de faux positifs)
+    // Sortie : Array<{ start: { sx, sz }, end: { sx, sz }, widthM, lengthM, confidence, elementsCount, whiteScore }>
     // -------------------------------------------------------------------------
-    function detectAllRoadMarkingsFromBEV(rgba, size, halfSizeM, markingType = 'solid_line') {
+    const DEFAULT_AUTO_WHITE_LEVEL = 45;
+
+    function clampAutoWhiteLevel(level) {
+        const n = Number(level);
+        if (!Number.isFinite(n)) return DEFAULT_AUTO_WHITE_LEVEL;
+        return Math.max(0, Math.min(100, Math.round(n)));
+    }
+
+    function getAutoWhiteThresholds(whiteLevel = DEFAULT_AUTO_WHITE_LEVEL, expectYellow = false) {
+        const s = clampAutoWhiteLevel(whiteLevel);
+        if (expectYellow) {
+            return {
+                level: s,
+                minYScore: 16 + 0.42 * s,
+                minR: 95 + 0.90 * s,
+                minG: 80 + 0.80 * s,
+                minDelta: 4 + 0.24 * s
+            };
+        }
+        return {
+            level: s,
+            minLum: 65 + 1.35 * s,
+            minDelta: 8 + 0.34 * s,
+            maxChroma: 80 - 0.48 * s
+        };
+    }
+
+    function computeGroupWhiteScore(group, expectYellow = false, floorLevel = 0) {
+        if (!Array.isArray(group) || group.length === 0) return clampAutoWhiteLevel(floorLevel);
+        let totalN = 0;
+        let sumLum = 0;
+        let sumDelta = 0;
+        let sumChroma = 0;
+        let sumR = 0;
+        let sumG = 0;
+        let sumY = 0;
+        for (const c of group) {
+            const w = Math.max(1, Number(c.n) || 1);
+            totalN += w;
+            sumLum += (c.avgLum || 0) * w;
+            sumDelta += (c.avgDelta || 0) * w;
+            sumChroma += (c.avgChroma || 0) * w;
+            sumR += (c.avgR || 0) * w;
+            sumG += (c.avgG || 0) * w;
+            sumY += (c.avgYScore || 0) * w;
+        }
+        if (totalN <= 0) return clampAutoWhiteLevel(floorLevel);
+        const avgLum = sumLum / totalN;
+        const avgDelta = sumDelta / totalN;
+        const avgChroma = sumChroma / totalN;
+        let rawScore;
+        if (expectYellow) {
+            const sY = ((sumY / totalN) - 16) / 0.42;
+            const sR = ((sumR / totalN) - 95) / 0.90;
+            const sG = ((sumG / totalN) - 80) / 0.80;
+            const sD = (avgDelta - 4) / 0.24;
+            rawScore = Math.min(sY, sR, sG, sD);
+        } else {
+            const sLum = (avgLum - 65) / 1.35;
+            const sDelta = (avgDelta - 8) / 0.34;
+            const sChroma = (80 - avgChroma) / 0.48;
+            rawScore = Math.min(sLum, sDelta, sChroma);
+        }
+        const floor = clampAutoWhiteLevel(floorLevel);
+        return Math.max(floor, Math.min(100, Math.round(rawScore)));
+    }
+
+    function detectAllRoadMarkingsFromBEV(rgba, size, halfSizeM, markingType = 'solid_line', options = {}) {
         if (!rgba || size < 48 || halfSizeM <= 0.5) return [];
         const def = WALLONIA_MARKINGS[markingType] || WALLONIA_MARKINGS.solid_line;
         const expectYellow = Boolean(def.yellow);
+        const whiteLevel = clampAutoWhiteLevel(options && options.whiteLevel);
+        const thr = getAutoWhiteThresholds(whiteLevel, expectYellow);
         const total = size * size;
         const mPerPx = (2 * halfSizeM) / size;
         const pxAreaM2 = mPerPx * mPerPx;
@@ -257,6 +327,7 @@
         // 1. Luminance + validité alpha + SAT (image intégrale) pour seuillage adaptatif local
         const lum = new Uint8Array(total);
         const valid = new Uint8Array(total);
+        const localDelta = new Float32Array(total);
         const satSum = new Float64Array((size + 1) * (size + 1));
         const satCnt = new Uint32Array((size + 1) * (size + 1));
         const stride = size + 1;
@@ -284,7 +355,7 @@
             }
         }
 
-        // 2. Masque binaire de peinture (résistant aux ombres grâce au contraste local ±0,65 m)
+        // 2. Masque binaire de peinture (résistant aux ombres grâce au contraste local ±0,65 m + curseur niveau de blanc)
         const rad = Math.max(8, Math.round(0.65 / mPerPx));
         const rawMask = new Uint8Array(total);
         for (let y = 0; y < size; y++) {
@@ -309,12 +380,14 @@
                 const p4 = idx * 4;
                 const r = rgba[p4], g = rgba[p4 + 1], b = rgba[p4 + 2];
                 const l = lum[idx];
+                const delta = l - meanL;
+                localDelta[idx] = delta > 0 ? delta : 0;
                 if (expectYellow) {
                     const yScore = ((r + g) * 0.5) - b;
-                    if (yScore > 28 && r > 120 && g > 100 && l > meanL + 10) rawMask[idx] = 1;
+                    if (yScore > thr.minYScore && r > thr.minR && g > thr.minG && delta > thr.minDelta) rawMask[idx] = 1;
                 } else {
                     const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-                    if (l > 110 && l > meanL + 22 && chroma < 58) rawMask[idx] = 1;
+                    if (l > thr.minLum && delta > thr.minDelta && chroma < thr.maxChroma) rawMask[idx] = 1;
                 }
             }
         }
@@ -360,6 +433,7 @@
             if (pixIdx.length < minPxCount) continue;
 
             let sumX = 0, sumZ = 0;
+            let sumLum = 0, sumDelta = 0, sumChroma = 0, sumR = 0, sumG = 0, sumYScore = 0;
             const n = pixIdx.length;
             const ptsX = new Float32Array(n);
             const ptsZ = new Float32Array(n);
@@ -373,6 +447,16 @@
                 ptsZ[k] = sz;
                 sumX += sx;
                 sumZ += sz;
+                const p4 = p * 4;
+                const r = rgba[p4], g = rgba[p4 + 1], b = rgba[p4 + 2];
+                sumLum += lum[p];
+                sumDelta += localDelta[p];
+                sumChroma += (Math.max(r, g, b) - Math.min(r, g, b));
+                if (expectYellow) {
+                    sumR += r;
+                    sumG += g;
+                    sumYScore += (((r + g) * 0.5) - b);
+                }
             }
             const mx = sumX / n, mz = sumZ / n;
             let cxx = 0, czz = 0, cxz = 0;
@@ -404,7 +488,13 @@
             const distCenter = Math.hypot(mx, mz);
             comps.push({
                 mx, mz, ux, uz, nx, nz, minU, maxU, minV, maxV,
-                lenM, widM, areaM2, fillRatio, distCenter, ptsX, ptsZ, n
+                lenM, widM, areaM2, fillRatio, distCenter, ptsX, ptsZ, n,
+                avgLum: sumLum / n,
+                avgDelta: sumDelta / n,
+                avgChroma: sumChroma / n,
+                avgR: sumR / n,
+                avgG: sumG / n,
+                avgYScore: sumYScore / n
             });
         }
         if (comps.length === 0) return [];
@@ -503,7 +593,8 @@
                     lengthM: round3(fitted.lengthM),
                     widthM: clampW(medBarLen),
                     confidence: Math.min(1, grp.length / 5),
-                    elementsCount: grp.length
+                    elementsCount: grp.length,
+                    whiteScore: computeGroupWhiteScore(grp, expectYellow, whiteLevel)
                 });
             }
             results.sort((a, b) => b.elementsCount - a.elementsCount || b.lengthM - a.lengthM);
@@ -540,7 +631,8 @@
                 lengthM: round3(fitted.lengthM),
                 widthM: clampW(fitted.widthM),
                 confidence: Math.min(1, aligned.length / 4),
-                elementsCount: aligned.length
+                elementsCount: aligned.length,
+                whiteScore: computeGroupWhiteScore(aligned, expectYellow, whiteLevel)
             }];
         }
 
@@ -572,7 +664,8 @@
                 lengthM: round3(fitted.lengthM),
                 widthM: clampW(fitted.widthM),
                 confidence: Math.min(1, near.length / 4),
-                elementsCount: near.length
+                elementsCount: near.length,
+                whiteScore: computeGroupWhiteScore(near, expectYellow, whiteLevel)
             }];
         }
 
@@ -659,14 +752,15 @@
                 lengthM: round3(fitted.lengthM),
                 widthM: measuredW,
                 confidence: Math.min(1, fitted.lengthM / 2.5),
-                elementsCount: grp.length
+                elementsCount: grp.length,
+                whiteScore: computeGroupWhiteScore(grp, expectYellow, whiteLevel)
             });
         }
         return results;
     }
 
-    function detectRoadMarkingFromBEV(rgba, size, halfSizeM, markingType = 'solid_line') {
-        const all = detectAllRoadMarkingsFromBEV(rgba, size, halfSizeM, markingType);
+    function detectRoadMarkingFromBEV(rgba, size, halfSizeM, markingType = 'solid_line', options = {}) {
+        const all = detectAllRoadMarkingsFromBEV(rgba, size, halfSizeM, markingType, options);
         return (all && all.length > 0) ? all[0] : { detected: false };
     }
 
@@ -793,6 +887,13 @@
         const newLen = uMax - uMin;
         const avgY = (((a1.y || 0) + (a2.y || 0)) * 0.5 * wtA + ((b1.y || 0) + (b2.y || 0)) * 0.5 * wtB) / (wtA + wtB);
 
+        const hasWsA = Number.isFinite(partA.whiteScore);
+        const hasWsB = Number.isFinite(partB.whiteScore);
+        const mergedWhiteScore = (hasWsA && hasWsB)
+            ? Math.round((partA.whiteScore * wtA + partB.whiteScore * wtB) / (wtA + wtB))
+            : (hasWsA ? Math.round(partA.whiteScore) : (hasWsB ? Math.round(partB.whiteScore) : null));
+        const mergedAutoDetected = Boolean(partA.autoDetected && partB.autoDetected);
+
         const mergedPart = {
             start: {
                 x: round4(ux * uMin + nx * newVMid),
@@ -806,7 +907,9 @@
             },
             widthM: newWidthM,
             snapped: Boolean(partA.snapped || partB.snapped),
-            _obsCount: Math.min(12, obsA + obsB)
+            _obsCount: Math.min(12, obsA + obsB),
+            autoDetected: mergedAutoDetected,
+            whiteScore: mergedWhiteScore
         };
 
         const lenGain = Math.max(0, newLen - lenA);
@@ -843,7 +946,9 @@
                 end: { x: round4(newPart.end.x), y: round4(newPart.end.y || 0), z: round4(newPart.end.z) },
                 widthM: round3(Number(newPart.widthM) || (WALLONIA_MARKINGS[markingType] || WALLONIA_MARKINGS.solid_line).widthM),
                 snapped: Boolean(newPart.snapped),
-                _obsCount: Math.max(1, Number(newPart._obsCount) || 1)
+                _obsCount: Math.max(1, Number(newPart._obsCount) || 1),
+                autoDetected: Boolean(newPart.autoDetected),
+                whiteScore: Number.isFinite(newPart.whiteScore) ? Math.round(newPart.whiteScore) : null
             };
             partsList.push(cleanPart);
             return { action: 'added', index: partsList.length - 1, part: cleanPart, mergeCount: 0, extendedM: round3(distanceXZ(cleanPart.start, cleanPart.end)) };
@@ -3557,6 +3662,35 @@
                 applyMarkingWidth(def.widthM);
             });
 
+            const whiteRange = document.getElementById('ar-marking-white-range');
+            const whiteMinus = document.getElementById('ar-marking-white-minus');
+            const whitePlus = document.getElementById('ar-marking-white-plus');
+            const whiteReset = document.getElementById('ar-marking-white-reset');
+            if (whiteRange) {
+                whiteRange.addEventListener('input', () => {
+                    this._setAutoWhiteLevel(parseInt(whiteRange.value, 10));
+                });
+            }
+            if (whiteMinus) {
+                whiteMinus.addEventListener('click', () => {
+                    if (!this.capture) return;
+                    const cur = Number.isFinite(this.capture.autoWhiteLevel) ? this.capture.autoWhiteLevel : DEFAULT_AUTO_WHITE_LEVEL;
+                    this._setAutoWhiteLevel(cur - 5);
+                });
+            }
+            if (whitePlus) {
+                whitePlus.addEventListener('click', () => {
+                    if (!this.capture) return;
+                    const cur = Number.isFinite(this.capture.autoWhiteLevel) ? this.capture.autoWhiteLevel : DEFAULT_AUTO_WHITE_LEVEL;
+                    this._setAutoWhiteLevel(cur + 5);
+                });
+            }
+            if (whiteReset) {
+                whiteReset.addEventListener('click', () => {
+                    this._setAutoWhiteLevel(DEFAULT_AUTO_WHITE_LEVEL);
+                });
+            }
+
             document.querySelectorAll('.ar-marking-chip').forEach((btn) => {
                 btn.addEventListener('click', () => {
                     const mtype = btn.dataset.mtype || 'solid_line';
@@ -3569,6 +3703,7 @@
                         this.capture.currentAutoMarkings = [];
                         this.capture.autoPendingTracks = [];
                         this.capture.autoIgnoredParts = [];
+                        this.capture.autoFilteredOutParts = [];
                         this.capture.autoLastEventText = '';
                         this.capture.autoLastEventMs = 0;
                         this.capture.currentMarkingType = mtype;
@@ -5246,10 +5381,12 @@
                 currentMarkingChained: Boolean(WALLONIA_MARKINGS.solid_line.defaultChained),
                 autoScanEnabled: false,
                 autoScanPaused: false,
+                autoWhiteLevel: DEFAULT_AUTO_WHITE_LEVEL,
                 currentAutoMarking: null,
                 currentAutoMarkings: [],
                 autoPendingTracks: [],
                 autoIgnoredParts: [],
+                autoFilteredOutParts: [],
                 autoLastEventText: '',
                 autoLastEventMs: 0,
                 lastAutoDetectMs: 0,
@@ -5988,12 +6125,14 @@
 
                 const mType = this.capture.currentMarkingType || 'solid_line';
                 const mDef = WALLONIA_MARKINGS[mType] || WALLONIA_MARKINGS.solid_line;
-                const dets = detectAllRoadMarkingsFromBEV(this._bevPixels, bevSize, halfSizeM, mType);
+                const whiteLevel = clampAutoWhiteLevel(this.capture.autoWhiteLevel);
+                const dets = detectAllRoadMarkingsFromBEV(this._bevPixels, bevSize, halfSizeM, mType, { whiteLevel });
                 const nowMs = Date.now();
 
                 if (!Array.isArray(this.capture.currentMarkingParts)) this.capture.currentMarkingParts = [];
                 if (!Array.isArray(this.capture.autoPendingTracks)) this.capture.autoPendingTracks = [];
                 if (!Array.isArray(this.capture.autoIgnoredParts)) this.capture.autoIgnoredParts = [];
+                if (!Array.isArray(this.capture.autoFilteredOutParts)) this.capture.autoFilteredOutParts = [];
 
                 // Purger les pistes en attente obsolètes (> 1,1 s) et les suppressions expirées (> 20 s)
                 this.capture.autoPendingTracks = this.capture.autoPendingTracks.filter(tr =>
@@ -6069,6 +6208,7 @@
                         const distFromCam = Math.hypot(midX - viewerPose.x, midZ - viewerPose.z);
                         if (distFromCam > 6.2) continue;
 
+                        const detWhiteScore = Number.isFinite(det.whiteScore) ? Math.round(det.whiteScore) : whiteLevel;
                         const candPart = {
                             type: mType,
                             start: wStart,
@@ -6076,7 +6216,9 @@
                             widthM: det.widthM,
                             lengthM: round3(distanceXZ(wStart, wEnd)),
                             elementsCount: det.elementsCount,
-                            snapped: true
+                            snapped: true,
+                            autoDetected: true,
+                            whiteScore: detWhiteScore
                         };
 
                         if (isIgnoredByUndo(candPart)) continue;
@@ -6085,11 +6227,17 @@
                         const committedPre = checkAgainstCommitted(candPart, false);
                         if (committedPre && committedPre.status === 'duplicate') continue;
 
-                        // Si déjà entièrement couvert par un tronçon en cours, rafraîchir doucement sans dupliquer
+                        // Si déjà entièrement couvert par un tronçon en cours, rafraîchir doucement son whiteScore sans dupliquer
                         let alreadyCoveredInCurrent = false;
                         for (let ci = 0; ci < this.capture.currentMarkingParts.length; ci++) {
-                            const curTest = tryMergeTwoMarkingParts(this.capture.currentMarkingParts[ci], candPart, mType);
+                            const curPart = this.capture.currentMarkingParts[ci];
+                            const curTest = tryMergeTwoMarkingParts(curPart, candPart, mType);
                             if (curTest.merged && curTest.extendedM < 0.14) {
+                                if (curPart.autoDetected && Number.isFinite(curPart.whiteScore)) {
+                                    const obs = Math.min(8, Number(curPart._obsCount) || 1);
+                                    curPart.whiteScore = Math.round((curPart.whiteScore * obs + detWhiteScore) / (obs + 1));
+                                    curPart._obsCount = Math.min(12, obs + 1);
+                                }
                                 alreadyCoveredInCurrent = true;
                                 break;
                             }
@@ -6107,6 +6255,8 @@
                                 tr.end = mTest.part.end;
                                 tr.widthM = mTest.part.widthM;
                                 tr.lengthM = round3(distanceXZ(tr.start, tr.end));
+                                tr.autoDetected = true;
+                                tr.whiteScore = Number.isFinite(mTest.part.whiteScore) ? mTest.part.whiteScore : detWhiteScore;
                                 tr.hits = (tr.hits || 1) + 1;
                                 tr.lastSeenMs = nowMs;
                                 break;
@@ -6122,7 +6272,9 @@
                                 lengthM: candPart.lengthM,
                                 hits: 1,
                                 lastSeenMs: nowMs,
-                                snapped: true
+                                snapped: true,
+                                autoDetected: true,
+                                whiteScore: detWhiteScore
                             });
                             continue;
                         }
@@ -6236,6 +6388,7 @@
             this.capture.currentAutoMarking = null;
             this.capture.currentAutoMarkings = [];
             this.capture.autoPendingTracks = [];
+            this.capture.autoFilteredOutParts = [];
             this.capture.autoScanPaused = false;
             this.capture.captureMode = (mode === 'landmark' || mode === 'grid' || mode === 'area' || mode === 'marking') ? mode : 'vehicle';
             if (this.capture.captureMode === 'grid' && !this.capture.gridBox) {
@@ -7649,9 +7802,9 @@
             const wVal = document.getElementById('ar-marking-width-val');
             const btnAuto = document.getElementById('ar-marking-autoscan-btn');
             const btnChain = document.getElementById('ar-marking-chain-btn');
+            const canAuto = Boolean(this.cameraAccessAvailable);
+            const isAuto = canAuto && Boolean(this.capture.autoScanEnabled);
             if (btnAuto) {
-                const canAuto = Boolean(this.cameraAccessAvailable);
-                const isAuto = canAuto && Boolean(this.capture.autoScanEnabled);
                 btnAuto.disabled = !canAuto;
                 btnAuto.classList.toggle('active', isAuto);
                 btnAuto.textContent = isAuto ? '🤖 Auto' : '📐 Manuel';
@@ -7673,6 +7826,106 @@
                 btnChain.classList.toggle('active', chained);
                 btnChain.textContent = chained ? '🔗 Chaîné' : '✂️ Indép.';
             }
+
+            // Barre de réglage du niveau de blanc (visible uniquement en détection automatique)
+            const whiteBar = document.getElementById('ar-marking-white-bar');
+            const whiteLbl = document.getElementById('ar-marking-white-lbl');
+            const whiteRange = document.getElementById('ar-marking-white-range');
+            const whiteVal = document.getElementById('ar-marking-white-val');
+            const whiteLevel = clampAutoWhiteLevel(this.capture.autoWhiteLevel);
+            if (whiteBar) {
+                whiteBar.style.display = isAuto ? 'flex' : 'none';
+                whiteBar.classList.toggle('is-yellow', Boolean(def.yellow));
+            }
+            if (whiteLbl) {
+                whiteLbl.textContent = def.yellow ? '🟨 Jaune' : '☀️ Blanc';
+            }
+            if (whiteRange) {
+                whiteRange.value = String(whiteLevel);
+            }
+            if (whiteVal) {
+                whiteVal.textContent = `${whiteLevel} %`;
+            }
+        }
+
+        _setAutoWhiteLevel(newVal) {
+            if (!this.capture) return;
+            const level = clampAutoWhiteLevel(newVal);
+            this.capture.autoWhiteLevel = level;
+            const mType = this.capture.currentMarkingType || 'solid_line';
+            const def = WALLONIA_MARKINGS[mType] || WALLONIA_MARKINGS.solid_line;
+            const colorLbl = def.yellow ? 'Jaune' : 'Blanc';
+
+            if (!Array.isArray(this.capture.currentMarkingParts)) this.capture.currentMarkingParts = [];
+            if (!Array.isArray(this.capture.autoFilteredOutParts)) this.capture.autoFilteredOutParts = [];
+            if (!Array.isArray(this.capture.autoPendingTracks)) this.capture.autoPendingTracks = [];
+
+            // 1. Retirer en direct les tronçons auto-détectés déjà relevés sous le nouveau seuil (faux positifs)
+            let removedCount = 0;
+            const keptParts = [];
+            for (const part of this.capture.currentMarkingParts) {
+                if (part && part.autoDetected && Number.isFinite(part.whiteScore) && part.whiteScore < level) {
+                    this.capture.autoFilteredOutParts.push({ type: mType, part });
+                    removedCount++;
+                } else {
+                    keptParts.push(part);
+                }
+            }
+            this.capture.currentMarkingParts = keptParts;
+
+            // 2. Si l'utilisateur redescend le curseur, rétablir les tronçons précédemment écartés qui repassent le seuil
+            let restoredCount = 0;
+            const stillFiltered = [];
+            for (const entry of this.capture.autoFilteredOutParts) {
+                if (
+                    entry &&
+                    entry.type === mType &&
+                    entry.part &&
+                    Number.isFinite(entry.part.whiteScore) &&
+                    entry.part.whiteScore >= level
+                ) {
+                    const res = mergeSegmentIntoMarkingList(this.capture.currentMarkingParts, entry.part, mType);
+                    if (res.action === 'added' || res.action === 'merged') {
+                        restoredCount++;
+                    }
+                } else if (entry && entry.type === mType) {
+                    stillFiltered.push(entry);
+                }
+            }
+            this.capture.autoFilteredOutParts = stillFiltered;
+
+            // 3. Filtrer également les pistes en cours de confirmation (aperçu vert)
+            this.capture.autoPendingTracks = this.capture.autoPendingTracks.filter(tr =>
+                !tr || !Number.isFinite(tr.whiteScore) || tr.whiteScore >= level
+            );
+            this.capture.currentAutoMarkings = this.capture.autoPendingTracks.map(tr => ({
+                type: mType,
+                start: tr.start,
+                end: tr.end,
+                widthM: tr.widthM,
+                lengthM: tr.lengthM,
+                snapped: true
+            }));
+            this.capture.currentAutoMarking = this.capture.currentAutoMarkings.length > 0
+                ? this.capture.currentAutoMarkings[0]
+                : null;
+
+            const remaining = this.capture.currentMarkingParts.length;
+            if (removedCount > 0) {
+                const msg = `🧹 ${removedCount} faux positif${removedCount > 1 ? 's' : ''} retiré${removedCount > 1 ? 's' : ''} (${colorLbl} ≥ ${level} % • ${remaining} conservé${remaining > 1 ? 's' : ''})`;
+                this.capture.autoLastEventText = msg;
+                this.capture.autoLastEventMs = Date.now();
+                this._flashARMessage(msg);
+            } else if (restoredCount > 0) {
+                const msg = `↩ ${restoredCount} tronçon${restoredCount > 1 ? 's' : ''} rétabli${restoredCount > 1 ? 's' : ''} (${colorLbl} ≥ ${level} % • ${remaining} actif${remaining > 1 ? 's' : ''})`;
+                this.capture.autoLastEventText = msg;
+                this.capture.autoLastEventMs = Date.now();
+                this._flashARMessage(msg);
+            }
+
+            this._syncMarkingWidthUI();
+            this._updateARHud();
+            this._updateARLiveTracking();
         }
 
         _commitCurrentMarkingGroup(silent = false) {
@@ -7707,6 +7960,7 @@
             this.capture.currentMarkingParts = [];
             this.capture.currentMarkingStart = null;
             this.capture.autoPendingTracks = [];
+            this.capture.autoFilteredOutParts = [];
             this.capture.currentAutoMarkings = [];
             this.capture.currentAutoMarking = null;
             if (!silent) {
@@ -7853,6 +8107,8 @@
                         currentMarkingParts: this.capture.currentMarkingParts,
                         currentMarkingStart: this.capture.currentMarkingStart,
                         currentMarkingChained: this.capture.currentMarkingChained,
+                        autoFilteredOutParts: this.capture.autoFilteredOutParts,
+                        autoWhiteLevel: this.capture.autoWhiteLevel,
                         captureMode: this.capture.captureMode,
                         nextLetterCode: this.capture.nextLetterCode,
                         nextAnchorNumber: this.capture.nextAnchorNumber,
@@ -7878,6 +8134,8 @@
             this.capture.currentMarkingParts = s.currentMarkingParts;
             this.capture.currentMarkingStart = s.currentMarkingStart;
             this.capture.currentMarkingChained = s.currentMarkingChained;
+            if (Array.isArray(s.autoFilteredOutParts)) this.capture.autoFilteredOutParts = s.autoFilteredOutParts;
+            if (Number.isFinite(s.autoWhiteLevel)) this.capture.autoWhiteLevel = clampAutoWhiteLevel(s.autoWhiteLevel);
             this.capture.captureMode = s.captureMode;
             this.capture.nextLetterCode = s.nextLetterCode;
             this.capture.nextAnchorNumber = s.nextAnchorNumber;
@@ -10041,6 +10299,8 @@
     };
     window.PlanEditor.ARRoadSnap = {
         WALLONIA_MARKINGS,
+        DEFAULT_AUTO_WHITE_LEVEL,
+        getAutoWhiteThresholds,
         detectRoadLineFromRGBA,
         detectRoadMarkingFromBEV,
         detectAllRoadMarkingsFromBEV,

@@ -3891,6 +3891,36 @@ body.fullscreen-active .layers-panel.hidden {
     text-align: right;
     font-variant-numeric: tabular-nums;
 }
+.ar-marking-white-bar {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 7px;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.88);
+    border: 1px solid rgba(248, 250, 252, 0.55);
+}
+.ar-marking-white-bar.is-yellow {
+    border-color: rgba(250, 204, 21, 0.65);
+}
+.ar-marking-white-lbl {
+    font-size: 11px;
+    font-weight: 700;
+    color: #f8fafc;
+    white-space: nowrap;
+}
+.ar-marking-white-bar.is-yellow .ar-marking-white-lbl {
+    color: #fef08a;
+}
+.ar-marking-white-range {
+    flex: 1;
+    min-width: 70px;
+    accent-color: #f8fafc;
+    height: 18px;
+}
+.ar-marking-white-bar.is-yellow .ar-marking-white-range {
+    accent-color: #facc15;
+}
 /* Étiquettes 3D au niveau du sol des éléments déjà relevés en AR */
 .ar-world-labels {
     position: absolute;
@@ -7325,7 +7355,8 @@ body.ui-mode-mobile.mobile-landscape .ar-rsetup-footer .ar-btn.replay {
         font-size: 11px;
     }
 
-    .ar-marking-width-bar {
+    .ar-marking-width-bar,
+    .ar-marking-white-bar {
         padding: 2px 6px;
         gap: 5px;
     }
@@ -7578,7 +7609,8 @@ body.ui-mode-mobile.mobile-landscape .ar-rsetup-footer .ar-btn.replay {
     margin-top: 2px;
 }
 .ar-xr-overlay.ar-xr-virtual-land #ar-hud-marking-box { width: 100%; gap: 3px; margin-top: 2px; }
-.ar-xr-overlay.ar-xr-virtual-land .ar-marking-width-bar { padding: 2px 6px; gap: 5px; }
+.ar-xr-overlay.ar-xr-virtual-land .ar-marking-width-bar,
+.ar-xr-overlay.ar-xr-virtual-land .ar-marking-white-bar { padding: 2px 6px; gap: 5px; }
 .ar-xr-overlay.ar-xr-virtual-land .ar-hud-live-dist { margin-top: 0; font-size: 11.5px; padding: 2px 7px; }
 .ar-xr-overlay.ar-xr-virtual-land .ar-hud-summary { margin-top: 3px; padding: 2px 8px; font-size: 11px; }
 .ar-xr-overlay.ar-xr-virtual-land .ar-hud-drift-banner,
