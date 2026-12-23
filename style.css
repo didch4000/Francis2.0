@@ -4843,6 +4843,10 @@ body.ui-mode-mobile #vehicle-modal .modal-body label {
         padding: 12px 16px !important;
     }
 
+    body.ui-mode-mobile #ar-survey-modal .ar-models-card {
+        display: none;
+    }
+
 /* Bouton de bascule Tablette (masqué sur PC et GSM) */
 .tablet-only-switch {
     display: none !important;
