@@ -7,15 +7,15 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#1e293b">
-    <link rel="manifest" href="manifest.json?v=20261222-193506">
-    <link rel="icon" type="image/jpeg" href="logo.jpg?v=20261222-193506">
-    <link rel="apple-touch-icon" href="logo.jpg?v=20261222-193506">
+    <link rel="manifest" href="manifest.json?v=20261223-115042">
+    <link rel="icon" type="image/jpeg" href="logo.jpg?v=20261223-115042">
+    <link rel="apple-touch-icon" href="logo.jpg?v=20261223-115042">
     <title>Francis 2.0</title>
     <!-- Ajout de la bibliothèque Fabric.js -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
     <!-- Ajout de la bibliothèque jsPDF -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=20261222-193506">
+    <link rel="stylesheet" href="style.css?v=20261223-115042">
     <!-- Variant Launch SDK (WebXR AR sur iPhone via App Clip — palier gratuit 3 000 vues/mois)
          IMPORTANT : le script n'est JAMAIS chargé sur PC, Android ni en navigation Safari normale.
          Il est injecté ici UNIQUEMENT sur iOS lorsque la page est ouverte via l'App Clip pour un relevé AR (?ar_ios=1). -->
@@ -55,6 +55,7 @@
                 <span class="mobile-brand">Francis AR</span>
             </div>
             <div class="mobile-topbar-right">
+                <button type="button" id="mobile-btn-contact" class="mobile-top-icon" title="Contacter l'auteur">✉️</button>
                 <button type="button" id="mobile-btn-reload" class="mobile-top-icon" title="Recharger l'application (récupérer la dernière version)">↻</button>
                 <button type="button" id="mobile-btn-fullscreen" class="mobile-top-icon" title="Plein écran">⛶</button>
                 <button type="button" id="mobile-btn-switch-mode" class="mobile-top-icon tablet-only-switch" title="Passer à l'éditeur complet (version PC)">💻</button>
@@ -301,6 +302,9 @@
             <div class="tool-group" id="export-tools" style="margin-left: auto;">
                 <button id="btn-export-png">Exporter en PNG</button>
                 <button id="btn-export-pdf">Exporter en PDF</button>
+            </div>
+            <div class="tool-group instructions-group" id="contact-tools">
+                <button id="btn-contact" type="button" title="Contacter l'auteur (bug, suggestion, question)">✉️ Contact</button>
             </div>
         </header>
 
@@ -1866,6 +1870,30 @@
     </div>
     </div>
 
+    <!-- Modale de contact (Google Forms intégré, sans exposer d'adresse e-mail) -->
+    <div id="contact-modal" class="modal" style="z-index: 18500;">
+        <div class="modal-content contact-modal-content">
+            <header class="modal-header" style="padding-bottom: 10px; margin-bottom: 10px;">
+                <h2 style="font-size: 16px; margin: 0;">✉️ Contacter l'auteur — Francis 2.0</h2>
+                <span class="close-button" id="contact-modal-close" title="Fermer">×</span>
+            </header>
+            <main class="modal-body contact-modal-body">
+                <iframe
+                    id="contact-form-iframe"
+                    class="contact-modal-iframe"
+                    data-src="https://docs.google.com/forms/d/e/1FAIpQLSf5hiKXb5Et8eT1pRdk22fc-h9Qx-hVIqwgJhRAk7QquzQjlw/viewform?embedded=true"
+                    title="Formulaire de contact Francis 2.0"
+                    frameborder="0"
+                    marginheight="0"
+                    marginwidth="0"
+                >Chargement du formulaire…</iframe>
+            </main>
+            <footer class="contact-modal-footer">
+                <a href="https://docs.google.com/forms/d/e/1FAIpQLSf5hiKXb5Et8eT1pRdk22fc-h9Qx-hVIqwgJhRAk7QquzQjlw/viewform" target="_blank" rel="noopener noreferrer">Ouvrir le formulaire dans un nouvel onglet ↗</a>
+            </footer>
+        </div>
+    </div>
+
     <!-- Modale de dialogue unifiée (remplace alert / confirm / prompt natifs du navigateur) -->
     <div id="app-dialog-modal" class="modal" style="z-index: 18000; align-items: center; justify-content: center;">
         <div class="modal-content app-dialog-content">
@@ -1989,26 +2017,26 @@
     </script>
     
     <!-- 2. Ensuite les modules dans l'ordre de dépendance -->
-    <script src="vehicles/catalog.js?v=20261222-193506"></script>
-    <script src="vehicles/ar3d-catalog.js?v=20261222-193506"></script>
-    <script src="modules/state.js?v=20261222-193506"></script>
-    <script src="modules/layers.js?v=20261222-193506"></script>
-    <script src="modules/shape-selection.js?v=20261222-193506"></script>
-    <script src="modules/canvas.js?v=20261222-193506"></script>
-    <script src="modules/tools.js?v=20261222-193506"></script>
-    <script src="modules/project.js?v=20261222-193506"></script>
-    <script src="modules/ui.js?v=20261222-193506"></script>
-    <script src="modules/export.js?v=20261222-193506"></script>
-    <script src="modules/walonmap.js?v=20261222-193506"></script>
-    <script src="modules/events.js?v=20261222-193506"></script>
-	<script src="modules/projections.js?v=20261222-193506"></script>
-    <script src="modules/layer-transform.js?v=20261222-193506"></script>
+    <script src="vehicles/catalog.js?v=20261223-115042"></script>
+    <script src="vehicles/ar3d-catalog.js?v=20261223-115042"></script>
+    <script src="modules/state.js?v=20261223-115042"></script>
+    <script src="modules/layers.js?v=20261223-115042"></script>
+    <script src="modules/shape-selection.js?v=20261223-115042"></script>
+    <script src="modules/canvas.js?v=20261223-115042"></script>
+    <script src="modules/tools.js?v=20261223-115042"></script>
+    <script src="modules/project.js?v=20261223-115042"></script>
+    <script src="modules/ui.js?v=20261223-115042"></script>
+    <script src="modules/export.js?v=20261223-115042"></script>
+    <script src="modules/walonmap.js?v=20261223-115042"></script>
+    <script src="modules/events.js?v=20261223-115042"></script>
+	<script src="modules/projections.js?v=20261223-115042"></script>
+    <script src="modules/layer-transform.js?v=20261223-115042"></script>
     <!-- 2bis. Mode guidé (primo-utilisateurs) -->
-    <script src="modules/guide.js?v=20261222-193506"></script>
+    <script src="modules/guide.js?v=20261223-115042"></script>
     <!-- 2bis-ar. Relevé véhicules en Réalité Augmentée (WebXR Android & iPhone via Variant Launch) -->
-    <script src="modules/ar-models.js?v=20261222-193506"></script>
-    <script src="modules/ar-survey.js?v=20261222-193506"></script>
+    <script src="modules/ar-models.js?v=20261223-115042"></script>
+    <script src="modules/ar-survey.js?v=20261223-115042"></script>
     <!-- 3. Enfin l'initialisation -->
-    <script src="app.js?v=20261222-193506"></script>
+    <script src="app.js?v=20261223-115042"></script>
 </body>
 </html>

@@ -54,6 +54,12 @@
             }
 
             try {
+                this.setupContactModal();
+            } catch (error) {
+                console.error('❌ Erreur setupContactModal:', error);
+            }
+
+            try {
                 this.updateFillOptionsUI();
                 console.log('✅ Fill Options UI mis à jour');
             } catch (error) {
@@ -2941,6 +2947,41 @@
             // Plein écran automatique désactivé : évite la bannière système Android/Chrome
             // (« Faites glisser depuis le haut pour quitter le plein écran ») au lancement.
             // Le bouton manuel #mobile-btn-fullscreen reste disponible si besoin.
+        }
+
+        setupContactModal() {
+            if (this._contactModalInitialized) return;
+            const modal = document.getElementById('contact-modal');
+            const closeBtn = document.getElementById('contact-modal-close');
+            const iframe = document.getElementById('contact-form-iframe');
+            const openBtns = [
+                document.getElementById('btn-contact'),
+                document.getElementById('mobile-btn-contact')
+            ].filter(Boolean);
+            if (!modal || openBtns.length === 0) return;
+            this._contactModalInitialized = true;
+
+            const openModal = (e) => {
+                if (e) e.stopPropagation();
+                if (iframe && iframe.dataset.src && !iframe.getAttribute('src')) {
+                    iframe.setAttribute('src', iframe.dataset.src);
+                }
+                modal.style.display = 'flex';
+            };
+            const closeModal = () => {
+                modal.style.display = 'none';
+            };
+
+            openBtns.forEach((btn) => btn.addEventListener('click', openModal));
+            if (closeBtn) closeBtn.addEventListener('click', closeModal);
+            modal.addEventListener('click', (e) => {
+                if (e.target === modal) closeModal();
+            });
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && modal.style.display === 'flex') {
+                    closeModal();
+                }
+            });
         }
     }
 
