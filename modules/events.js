@@ -414,12 +414,18 @@
                 // Lorsqu'un format papier précis a été choisi (1×/2×/3× A4, 1× A3), ne pas
                 // forcer le zoom de couverture (sinon un plan 2×/3× A4 serait rogné).
                 const canvasContainer = document.getElementById('canvas-container');
+                const themeMgr = window.PlanEditor.instances && window.PlanEditor.instances.uiThemeManager;
+                const insets = (themeMgr && typeof themeMgr.getUsableViewportInsets === 'function')
+                    ? themeMgr.getUsableViewportInsets()
+                    : { top: 0, right: 0, bottom: 0, left: 0 };
+                const usableW = canvasContainer ? Math.max(200, canvasContainer.clientWidth - insets.left - insets.right) : 0;
+                const usableH = canvasContainer ? Math.max(200, canvasContainer.clientHeight - insets.top - insets.bottom) : 0;
                 const minDisplayZoom = payload.printFormat
                     ? 0
-                    : ((canvasContainer && canvasContainer.clientWidth > 0 && canvasContainer.clientHeight > 0)
+                    : ((usableW > 0 && usableH > 0)
                         ? Math.max(
-                            canvasContainer.clientWidth / payload.widthPx,
-                            canvasContainer.clientHeight / payload.heightPx
+                            usableW / payload.widthPx,
+                            usableH / payload.heightPx
                         )
                         : 0);
                 this.toolsManager.handleAutoCalibration({
@@ -507,19 +513,30 @@
             // reste ENTIÈREMENT visible (la ligne de base peut jouxter le
             // bord, aucun rognage toléré).
             const canvasContainer = document.getElementById('canvas-container');
+            const themeMgr = window.PlanEditor.instances && window.PlanEditor.instances.uiThemeManager;
+            const insets = (themeMgr && typeof themeMgr.getUsableViewportInsets === 'function')
+                ? themeMgr.getUsableViewportInsets()
+                : { top: 0, right: 0, bottom: 0, left: 0 };
+            const isModern = Boolean(themeMgr && themeMgr.isModernActive());
+            const availW = Math.max(200, canvasContainer.clientWidth - insets.left - insets.right - (isModern ? 24 : 0));
+            const availH = Math.max(200, canvasContainer.clientHeight - insets.top - insets.bottom - (isModern ? 24 : 0));
             const fit = Math.min(
-                canvasContainer.clientWidth / payload.widthPx,
-                canvasContainer.clientHeight / payload.heightPx
+                availW / payload.widthPx,
+                availH / payload.heightPx
             );
             if (payload.printFormat) {
                 // Adapter la fenêtre de l'éditeur pour afficher intégralement le format papier choisi
+                // dans la zone utile dégagée (sans modifier l'échelle réelle ni les dimensions d'impression)
                 if (Number.isFinite(fit) && fit > 0) {
                     this.applyZoom(fit, true);
+                    if (isModern && typeof themeMgr._centerPlanScroll === 'function') {
+                        themeMgr._centerPlanScroll();
+                    }
                 }
             } else {
                 const fill = Math.max(
-                    canvasContainer.clientWidth / payload.widthPx,
-                    canvasContainer.clientHeight / payload.heightPx
+                    availW / payload.widthPx,
+                    availH / payload.heightPx
                 );
                 if (this.state.zoom < fill - 1e-9) {
                     this.applyZoom(fill, true); // forceApply : le zoom vient d'être déverrouillé
@@ -1108,6 +1125,31 @@
 
         setupMouseEvents() {
             const canvasContainer = document.getElementById('canvas-container');
+            const isEditableTarget = (target) => !!(
+                target &&
+                target.closest &&
+                target.closest('input, textarea, select, [contenteditable="true"]')
+            );
+
+            // Empêcher le drag-and-drop natif sur le canevas (qui court-circuite mouseup et fige le trait temporaire)
+            canvasContainer.addEventListener('dragstart', (e) => {
+                if (isEditableTarget(e.target)) return;
+                e.preventDefault();
+            });
+
+            // Nettoyer toute sélection DOM résiduelle avant de démarrer un tracé sur le canevas
+            canvasContainer.addEventListener('mousedown', (e) => {
+                if (!isEditableTarget(e.target)) {
+                    const activeCanvas = this.state.getActiveCanvas();
+                    const activeObj = activeCanvas && activeCanvas.getActiveObject();
+                    if (!activeObj || !activeObj.isEditing) {
+                        const sel = window.getSelection && window.getSelection();
+                        if (sel && !sel.isCollapsed) {
+                            sel.removeAllRanges();
+                        }
+                    }
+                }
+            }, true);
             
             canvasContainer.addEventListener('mousedown', (e) => {
                 if (e.target && e.target.closest && e.target.closest('.ar-align-banner, #guide-message, #streetview-panel, button, input, label, select')) return;
@@ -1121,6 +1163,13 @@
 
             window.addEventListener('mouseup', (e) => {
                 this.handlePointerUp(e);
+            });
+
+            // Si la fenêtre perd le focus pendant un tracé, nettoyer le guide temporaire pour éviter qu'il ne reste figé
+            window.addEventListener('blur', () => {
+                if (this.state.isDrawing) {
+                    this.canvasManager.cancelLineDraw();
+                }
             });
         }
 
@@ -1145,13 +1194,14 @@
                     const dist = getTouchDistance(t0, t1);
                     if (dist < 10) return;
                     const mid = getTouchMidpoint(t0, t1);
-                    const rect = canvasContainer.getBoundingClientRect();
+                    const zoomWrapperEl = document.getElementById('zoom-wrapper');
+                    const wrapperRect = zoomWrapperEl ? zoomWrapperEl.getBoundingClientRect() : canvasContainer.getBoundingClientRect();
                     const curZoom = this.state.zoom || 1;
                     pinchState = {
                         startDist: dist,
                         startZoom: curZoom,
-                        focalContentX: (canvasContainer.scrollLeft + (mid.x - rect.left)) / curZoom,
-                        focalContentY: (canvasContainer.scrollTop + (mid.y - rect.top)) / curZoom
+                        focalContentX: (mid.x - wrapperRect.left) / curZoom,
+                        focalContentY: (mid.y - wrapperRect.top) / curZoom
                     };
                     this.state._isPinching = true;
                     this.handlePointerUp();
@@ -1177,12 +1227,13 @@
                     );
                     this.applyZoom(targetZoom, true);
 
-                    // Maintenir le point pincé sous les deux doigts
+                    // Maintenir le point pincé sous les deux doigts (invariant aux marges HUD / centrage)
                     const mid = getTouchMidpoint(t0, t1);
-                    const rect = canvasContainer.getBoundingClientRect();
+                    const zoomWrapperEl = document.getElementById('zoom-wrapper');
+                    const wrapperRect = zoomWrapperEl ? zoomWrapperEl.getBoundingClientRect() : canvasContainer.getBoundingClientRect();
                     const appliedZoom = this.state.zoom || targetZoom;
-                    canvasContainer.scrollLeft = pinchState.focalContentX * appliedZoom - (mid.x - rect.left);
-                    canvasContainer.scrollTop = pinchState.focalContentY * appliedZoom - (mid.y - rect.top);
+                    canvasContainer.scrollLeft += (wrapperRect.left + pinchState.focalContentX * appliedZoom) - mid.x;
+                    canvasContainer.scrollTop += (wrapperRect.top + pinchState.focalContentY * appliedZoom) - mid.y;
                     return;
                 }
                 if (this.state._isPinching) return;
@@ -1305,6 +1356,18 @@
             // Ignorer les entrées dans les champs de texte
             if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || 
                 e.target.tagName === 'SELECT' || (activeObject && activeObject.isEditing)) {
+                return;
+            }
+
+            // Empêcher Ctrl+A de sélectionner l'interface complète lorsqu'aucune modale ni champ n'est actif
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+                const openModal = Array.from(document.querySelectorAll('.modal')).some(m => {
+                    const st = window.getComputedStyle(m);
+                    return st.display !== 'none' && st.visibility !== 'hidden';
+                });
+                if (!openModal) {
+                    e.preventDefault();
+                }
                 return;
             }
 
@@ -4317,25 +4380,34 @@ handleLoadingStateChange(isLoading) {
             const newZoom = Math.max(this.state.MIN_ZOOM, Math.min(this.state.MAX_ZOOM, newZoomValue));
 
             const container = document.getElementById('canvas-container');
+            const zoomWrapper = document.getElementById('zoom-wrapper');
             const rect = container.getBoundingClientRect();
+            const wrapperRectBefore = zoomWrapper.getBoundingClientRect();
 
-            const viewportCenterX = container.scrollLeft + rect.width / 2;
-            const viewportCenterY = container.scrollTop + rect.height / 2;
+            const themeMgr = window.PlanEditor.instances && window.PlanEditor.instances.uiThemeManager;
+            const insets = (themeMgr && typeof themeMgr.getUsableViewportInsets === 'function')
+                ? themeMgr.getUsableViewportInsets()
+                : { top: 0, right: 0, bottom: 0, left: 0 };
 
-            const contentCenterX = viewportCenterX / oldZoom;
-            const contentCenterY = viewportCenterY / oldZoom;
+            // Point focal au centre de la zone utile (dégagée des îlots flottants en mode Moderne)
+            const focalClientX = rect.left + insets.left + (rect.width - insets.left - insets.right) / 2;
+            const focalClientY = rect.top + insets.top + (rect.height - insets.top - insets.bottom) / 2;
+
+            const contentCenterX = (focalClientX - wrapperRectBefore.left) / oldZoom;
+            const contentCenterY = (focalClientY - wrapperRectBefore.top) / oldZoom;
 
             this.state.zoom = newZoom;
-            document.getElementById('zoom-wrapper').style.transform = `scale(${newZoom})`;
+            zoomWrapper.style.transform = `scale(${newZoom})`;
             this.updateScrollContentSize();
 
-            const newScrollLeft = contentCenterX * newZoom - rect.width / 2;
-            const newScrollTop = contentCenterY * newZoom - rect.height / 2;
-
-            container.scrollLeft = newScrollLeft;
-            container.scrollTop = newScrollTop;
+            const wrapperRectAfter = zoomWrapper.getBoundingClientRect();
+            container.scrollLeft += (wrapperRectAfter.left + contentCenterX * newZoom) - focalClientX;
+            container.scrollTop += (wrapperRectAfter.top + contentCenterY * newZoom) - focalClientY;
 
             this.uiManager.updateZoomDisplay();
+            if (themeMgr && typeof themeMgr.updatePrintGuides === 'function') {
+                themeMgr.updatePrintGuides();
+            }
 
             // ✅ Mettre à jour la position des poignées après le zoom
             if (window.PlanEditor.instances?.layerTransformManager) {
@@ -4348,10 +4420,13 @@ handleLoadingStateChange(isLoading) {
         }
 
         updateScrollContentSize() {
-            const baseLayer = this.state.layers.find(l => l.fabricCanvas.backgroundImage || l.name === 'Plan rogné');
+            const baseLayer = this.state.layers.find(l => l.fabricCanvas && l.fabricCanvas.backgroundImage)
+                || this.state.layers.find(l => l.name === 'Plan rogné')
+                || this.state.layers.find(l => l.name === this.state.DRAWING_LAYER_NAME)
+                || this.state.layers[0];
             const scrollContent = document.getElementById('scroll-content');
             
-            if (baseLayer) {
+            if (baseLayer && baseLayer.fabricCanvas) {
                 const baseWidth = baseLayer.fabricCanvas.width;
                 const baseHeight = baseLayer.fabricCanvas.height;
                 scrollContent.style.width = `${baseWidth * this.state.zoom}px`;
@@ -4359,6 +4434,10 @@ handleLoadingStateChange(isLoading) {
             } else {
                 scrollContent.style.width = 'auto';
                 scrollContent.style.height = 'auto';
+            }
+            const themeMgr = window.PlanEditor.instances && window.PlanEditor.instances.uiThemeManager;
+            if (themeMgr && typeof themeMgr.updatePrintGuides === 'function') {
+                themeMgr.updatePrintGuides();
             }
         }
 

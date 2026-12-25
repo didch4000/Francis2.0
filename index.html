@@ -58,6 +58,7 @@
                 <button type="button" id="mobile-btn-contact" class="mobile-top-icon" title="Contacter l'auteur">✉️</button>
                 <button type="button" id="mobile-btn-reload" class="mobile-top-icon" title="Recharger l'application (récupérer la dernière version)">↻</button>
                 <button type="button" id="mobile-btn-fullscreen" class="mobile-top-icon" title="Plein écran">⛶</button>
+                <button type="button" id="mobile-btn-toggle-theme" class="mobile-top-icon" title="Basculer entre l'interface Classique et l'interface Moderne">✨</button>
                 <button type="button" id="mobile-btn-switch-mode" class="mobile-top-icon tablet-only-switch" title="Passer à l'éditeur complet (version PC)">💻</button>
                 <button type="button" id="mobile-btn-save" class="mobile-top-icon" title="Sauvegarder le projet" disabled>💾</button>
                 <button type="button" id="mobile-btn-load" class="mobile-top-icon" title="Charger un projet">📁</button>
@@ -306,6 +307,83 @@
             <div class="tool-group instructions-group" id="contact-tools">
                 <button id="btn-contact" type="button" title="Contacter l'auteur (bug, suggestion, question)">✉️ Contact</button>
             </div>
+            <div class="tool-group instructions-group permanent-tools" id="ui-theme-tools">
+                <button id="btn-toggle-ui-theme" type="button" title="Basculer entre l'interface Classique et l'interface Moderne (Cockpit plein écran)">✨ Moderne</button>
+            </div>
+
+            <!-- Coquilles flottantes de l'interface Moderne (Option 3 — Cockpit Glassmorphism, masquées en mode Classique) -->
+            <div id="modern-hud-top-row" class="modern-hud-top-row">
+                <div id="modern-hud-top-left" class="modern-hud-island" aria-label="Projet et historique">
+                    <div class="modern-brand" title="Francis 2.0 — Interface Moderne (Cockpit)">
+                        <svg class="modern-brand-ico" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <circle cx="12" cy="5" r="2"/>
+                            <path d="M10.5 6.8 5 20"/>
+                            <path d="M13.5 6.8 19 20"/>
+                            <path d="M7.5 14.5h9"/>
+                            <path d="M12 2v1"/>
+                        </svg>
+                        <span class="modern-brand-name">Francis 2.0</span>
+                    </div>
+                    <div id="modern-slot-project" class="modern-hud-slot"></div>
+                    <span class="modern-sep" aria-hidden="true"></span>
+                    <div id="modern-slot-history" class="modern-hud-slot"></div>
+                </div>
+
+                <div id="modern-hud-top-center" class="modern-hud-island" aria-label="Cartographie, Réalité Augmentée et échelle du plan">
+                    <div id="modern-slot-map-ar" class="modern-hud-slot"></div>
+                    <span class="modern-sep" aria-hidden="true"></span>
+                    <div id="modern-plan-badge-wrap" class="modern-plan-badge-wrap">
+                        <button type="button" id="modern-plan-badge" class="modern-plan-badge" title="Échelle, zone affichée et format du plan imprimé (cliquer pour les détails)">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.4 2.4 0 0 1 0-3.4l2.6-2.6a2.4 2.4 0 0 1 3.4 0Z"/>
+                                <path d="m14.5 12.5 2-2"/><path d="m11.5 9.5 2-2"/><path d="m8.5 6.5 2-2"/><path d="m17.5 15.5 2-2"/>
+                            </svg>
+                            <span id="modern-plan-badge-text">Échelle —</span>
+                        </button>
+                        <div id="modern-plan-popover" class="modern-plan-popover" style="display: none;" role="dialog" aria-label="Informations d'échelle et d'impression">
+                            <div class="modern-plan-pop-head">
+                                <span>Plan imprimé &amp; Échelle</span>
+                                <button type="button" id="btn-modern-plan-pop-close" class="modern-pop-close" title="Fermer">×</button>
+                            </div>
+                            <div id="modern-plan-pop-body" class="modern-plan-pop-body"></div>
+                            <div class="modern-plan-pop-controls">
+                                <label class="modern-pop-toggle" title="Matérialise les contours et découpes de feuilles A4/A3 sur le canevas (non imprimé)">
+                                    <input type="checkbox" id="modern-print-guides-checkbox" checked>
+                                    <span>Afficher cadre &amp; découpes de pages</span>
+                                </label>
+                                <div class="modern-plan-pop-actions">
+                                    <button type="button" id="btn-modern-pop-fit" class="modern-pop-btn">Ajuster à la vue</button>
+                                    <button type="button" id="btn-modern-pop-100" class="modern-pop-btn">Échelle 1:1 écran</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="modern-hud-top-right" class="modern-hud-island" aria-label="Export et affichage">
+                    <div id="modern-slot-export" class="modern-hud-slot"></div>
+                    <span class="modern-sep" aria-hidden="true"></span>
+                    <div id="modern-slot-actions" class="modern-hud-slot"></div>
+                </div>
+            </div>
+
+            <div id="modern-hud-left-dock" class="modern-hud-island" aria-label="Outils de dessin et d'accident">
+                <div id="modern-slot-tools" class="modern-hud-dock-stack"></div>
+            </div>
+
+            <div id="modern-hud-bottom-center" class="modern-hud-island hud-empty" aria-label="Options de l'outil actif">
+                <div id="modern-slot-options" class="modern-hud-slot"></div>
+            </div>
+
+            <div id="modern-hud-bottom-right-zoom" class="modern-hud-island" aria-label="Zoom d'affichage">
+                <div id="modern-slot-zoom" class="modern-hud-slot"></div>
+                <button type="button" id="btn-modern-zoom-fit" class="modern-zoom-fit-btn" title="Recentrer et ajuster tout le plan dans la zone dégagée">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M15 3h6v6"/><path d="M9 21H3v-6"/>
+                        <path d="M21 3l-7 7"/><path d="M3 21l7-7"/>
+                    </svg>
+                </button>
+            </div>
         </header>
 
         <!-- Zone de dessin principale -->
@@ -313,6 +391,7 @@
             <div id="scroll-content">
                 <div id="zoom-wrapper">
                 </div>
+                <div id="modern-print-guides" class="modern-print-guides" style="display: none;" aria-hidden="true"></div>
             </div>
             <div id="guide-message">
                 <h2>Bienvenue dans l'éditeur de plans</h2>
@@ -495,6 +574,22 @@
 
         <!-- Panneau des calques -->
         <footer class="layers-panel">
+            <div class="modern-layers-header" id="modern-layers-header">
+                <div class="modern-layers-title-wrap">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polygon points="12 2 2 7 12 12 22 7 12 2"/>
+                        <polyline points="2 17 12 22 22 17"/>
+                        <polyline points="2 12 12 17 22 12"/>
+                    </svg>
+                    <span class="modern-layers-title">Calques</span>
+                    <span id="modern-layers-count" class="modern-layers-count">0</span>
+                </div>
+                <button type="button" id="btn-modern-toggle-layers" class="modern-layers-collapse-btn" title="Replier / Déplier la carte Calques" aria-expanded="true">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="6 9 12 15 18 9"/>
+                    </svg>
+                </button>
+            </div>
             <div class="layer-controls">
                 <button id="add-image-btn" title="Ajouter une image de fond">🖼️</button>
                 <input type="file" id="image-loader" accept="image/*" style="display:none;">
@@ -2034,6 +2129,7 @@
     <script src="modules/tools.js?v=20261223-120158"></script>
     <script src="modules/project.js?v=20261223-120158"></script>
     <script src="modules/ui.js?v=20261223-120158"></script>
+    <script src="modules/ui-modern.js?v=20261223-120158"></script>
     <script src="modules/export.js?v=20261223-120158"></script>
     <script src="modules/walonmap.js?v=20261223-120158"></script>
     <script src="modules/events.js?v=20261223-120158"></script>

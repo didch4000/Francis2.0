@@ -120,6 +120,12 @@
                 this.updateGuideMessage(e.detail.state);
                 this.updateUIToolsState();
             });
+            document.addEventListener('ui-theme-changed', () => {
+                const gm = document.getElementById('guide-message');
+                if (gm && gm.style.display !== 'none') {
+                    this.updateGuideMessage(this.state.workflowState);
+                }
+            });
 
             document.addEventListener('layers-updated', () => {
                 this.updateLayersPanel();
@@ -190,20 +196,30 @@
 
         updateGuideMessage(state) {
             const guideMessage = document.getElementById('guide-message');
+            const isModern = document.body.classList.contains('ui-modern');
+            const icoScale = isModern
+                ? `<span class="fg-inline-chip"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.4 2.4 0 0 1 0-3.4l2.6-2.6a2.4 2.4 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2"/><path d="m11.5 9.5 2-2"/><path d="m8.5 6.5 2-2"/></svg>Règle</span>`
+                : `Règle (📏)`;
+            const icoMove = isModern
+                ? `<span class="fg-inline-chip"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>Déplacer</span>`
+                : `déplacement (✥)`;
+            const icoDraw = isModern
+                ? `<span class="fg-inline-chip accent"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>Dessiner</span>`
+                : `✏️`;
             
             switch (state) {
                 case 'start':
                     guideMessage.style.display = 'none';
                     break;
                 case 'image_loaded':
-                    guideMessage.innerHTML = '<h2>Étape 1/3 : Calibrer l\'échelle</h2><p>Utilisez l\'outil Règle (📏) pour tracer une ligne sur une distance connue du plan.</p>';
+                    guideMessage.innerHTML = `<h2>Étape 1/3 : Calibrer l'échelle</h2><p>Utilisez l'outil ${icoScale} pour tracer une ligne sur une distance connue du plan.</p>`;
                     guideMessage.style.display = 'block';
                     break;
                 case 'scale_calibrated':
                     if (this.state.isDroneImport) {
                         guideMessage.innerHTML = '<h2>Étape 2/3 : Orienter la vue drone</h2><p>Orientez et positionnez la vue. Validez via la fenêtre modale une fois terminé.</p>';
                     } else {
-                        guideMessage.innerHTML = '<h2>Étape 2/3 : Orienter le plan</h2><p>Utilisez les contrôles de rotation du calque (angle) et l\'outil de déplacement (✥) pour placer horizontalement ce qui vous sert de repère pour la ligne de base. Cliquez sur ✏️ quand vous avez terminé.</p>';
+                        guideMessage.innerHTML = `<h2>Étape 2/3 : Orienter le plan</h2><p>Utilisez les contrôles de rotation du calque (angle) et l'outil de ${icoMove} pour placer horizontalement ce qui vous sert de repère pour la ligne de base. Cliquez sur ${icoDraw} quand vous avez terminé.</p>`;
                     }
                     guideMessage.style.display = 'block';
                     break;
@@ -407,8 +423,18 @@
                 hint.style.display = 'block';
                 hint.style.visibility = 'hidden';
                 const r = hit.btn.getBoundingClientRect();
-                hint.style.left = `${Math.min(Math.max(8, r.left), innerWidth - hint.offsetWidth - 8)}px`;
-                hint.style.top = `${r.bottom + 8}px`;
+                const inLeftDock = Boolean(
+                    document.body.classList.contains('ui-modern') &&
+                    !document.body.classList.contains('ui-mode-mobile') &&
+                    hit.btn.closest('#modern-hud-left-dock')
+                );
+                if (inLeftDock) {
+                    hint.style.left = `${Math.min(innerWidth - hint.offsetWidth - 8, r.right + 12)}px`;
+                    hint.style.top = `${Math.min(Math.max(8, r.top), innerHeight - hint.offsetHeight - 8)}px`;
+                } else {
+                    hint.style.left = `${Math.min(Math.max(8, r.left), innerWidth - hint.offsetWidth - 8)}px`;
+                    hint.style.top = `${r.bottom + 8}px`;
+                }
                 hint.style.visibility = 'visible';
             });
         }
@@ -1346,11 +1372,23 @@
                 const r = btn.getBoundingClientRect();
                 const popW = popover.offsetWidth || 260;
                 const popH = popover.offsetHeight || 220;
-                let left = r.left + r.width / 2 - popW / 2;
-                left = Math.max(8, Math.min(window.innerWidth - popW - 8, left));
-                let top = r.bottom + 8;
-                if (top + popH > window.innerHeight - 8) {
-                    top = Math.max(8, r.top - popH - 8);
+                const inLeftDock = Boolean(
+                    document.body.classList.contains('ui-modern') &&
+                    !document.body.classList.contains('ui-mode-mobile') &&
+                    btn.closest('#modern-hud-left-dock')
+                );
+                let left;
+                let top;
+                if (inLeftDock) {
+                    left = Math.min(window.innerWidth - popW - 8, r.right + 12);
+                    top = Math.max(8, Math.min(window.innerHeight - popH - 8, r.top + r.height / 2 - popH / 2));
+                } else {
+                    left = r.left + r.width / 2 - popW / 2;
+                    left = Math.max(8, Math.min(window.innerWidth - popW - 8, left));
+                    top = r.bottom + 8;
+                    if (top + popH > window.innerHeight - 8) {
+                        top = Math.max(8, r.top - popH - 8);
+                    }
                 }
                 popover.style.left = `${Math.round(left)}px`;
                 popover.style.top = `${Math.round(top)}px`;
@@ -2164,18 +2202,25 @@
             const toolbar = document.querySelector('.toolbar');
             const layersPanel = document.querySelector('.layers-panel');
             const btnFullscreen = document.getElementById('btn-fullscreen');
+            const classicLabel = btnFullscreen ? btnFullscreen.querySelector('.ui-classic-label') : null;
+
+            if (btnFullscreen) {
+                btnFullscreen.classList.toggle('is-fullscreen', this.state.isFullscreenMode);
+            }
 
             if (this.state.isFullscreenMode) {
-                btnFullscreen.innerHTML = 'EXIT';
-                btnFullscreen.title = "Quitter le mode Plein Écran";
+                if (classicLabel) classicLabel.textContent = 'EXIT';
+                else if (btnFullscreen) btnFullscreen.innerHTML = 'EXIT';
+                if (btnFullscreen) btnFullscreen.title = "Quitter le mode Plein Écran";
                 if (this.state.uiHideTimeout) clearTimeout(this.state.uiHideTimeout);
                 this.state.uiHideTimeout = setTimeout(() => {
                     toolbar.classList.add('hidden');
                     layersPanel.classList.add('hidden');
                 }, 2500);
             } else {
-                btnFullscreen.innerHTML = '⛶';
-                btnFullscreen.title = "Mode Plein Écran";
+                if (classicLabel) classicLabel.textContent = '⛶';
+                else if (btnFullscreen) btnFullscreen.innerHTML = '⛶';
+                if (btnFullscreen) btnFullscreen.title = "Mode Plein Écran";
                 // Forcer la réapparition de l'interface en sortant du mode plein écran
                 toolbar.classList.remove('hidden');
                 layersPanel.classList.remove('hidden');
@@ -2189,6 +2234,7 @@
 
             const toolbar = document.querySelector('.toolbar');
             const layersPanel = document.querySelector('.layers-panel');
+            const isModern = document.body.classList.contains('ui-modern') && !document.body.classList.contains('ui-mode-mobile');
             const getPointerCoords = (e) => {
                 if (e.touches && e.touches.length > 0) {
                     return { x: e.touches[0].clientX, y: e.touches[0].clientY };
@@ -2197,26 +2243,31 @@
             };
             
             const coords = getPointerCoords(e);
+            const x = coords.x;
             const y = coords.y;
             const windowHeight = window.innerHeight;
+            const nearEdge = isModern
+                ? (y < 80 || y > windowHeight - 80 || x < 80)
+                : (y < 80 || y > windowHeight - 80);
 
-            if (y < 80 || y > windowHeight - 80) {
+            if (nearEdge) {
                 // L'utilisateur est près des bords - afficher l'interface
                 toolbar.classList.remove('hidden');
                 layersPanel.classList.remove('hidden');
                 
-                // FORCE: Réappliquer les styles inline pour s'assurer que l'interface est visible
-                toolbar.style.opacity = '1';
-                toolbar.style.transform = 'none';
-                toolbar.style.visibility = 'visible';
-                toolbar.style.pointerEvents = 'auto';
-                toolbar.style.zIndex = '1010'; // Plus élevé que guide-message (1005)
-                layersPanel.style.opacity = '1';
-                layersPanel.style.transform = 'none';
-                layersPanel.style.visibility = 'visible';
-                layersPanel.style.pointerEvents = 'auto';
-                layersPanel.style.zIndex = '1010'; // Plus élevé que guide-message (1005)
-                
+                if (!isModern) {
+                    // FORCE: Réappliquer les styles inline pour s'assurer que l'interface classique est visible
+                    toolbar.style.opacity = '1';
+                    toolbar.style.transform = 'none';
+                    toolbar.style.visibility = 'visible';
+                    toolbar.style.pointerEvents = 'auto';
+                    toolbar.style.zIndex = '1010'; // Plus élevé que guide-message (1005)
+                    layersPanel.style.opacity = '1';
+                    layersPanel.style.transform = 'none';
+                    layersPanel.style.visibility = 'visible';
+                    layersPanel.style.pointerEvents = 'auto';
+                    layersPanel.style.zIndex = '1010'; // Plus élevé que guide-message (1005)
+                }
                 
                 if (this.state.uiHideTimeout) {
                     clearTimeout(this.state.uiHideTimeout);
@@ -2611,6 +2662,13 @@
 
         // Détection fiable PC vs Tablette vs GSM (smartphone)
         detectDeviceType() {
+            try {
+                const params = new URLSearchParams(window.location.search || '');
+                const forcedUi = (params.get('ui') || '').toLowerCase();
+                if (forcedUi === 'mobile' || forcedUi === 'phone') return 'phone';
+                if (forcedUi === 'tablet') return 'tablet';
+                if (forcedUi === 'desktop') return 'desktop';
+            } catch (_) { /* ignoré */ }
             const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
             const hasTouch = (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0) ||
                 (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
@@ -2907,7 +2965,13 @@
             const syncFsBtn = () => {
                 if (!btnMobileFs) return;
                 const active = isFullscreenActive();
-                btnMobileFs.textContent = active ? '🗗' : '⛶';
+                const classicSpan = btnMobileFs.querySelector('.ui-classic-label');
+                if (classicSpan) {
+                    classicSpan.textContent = active ? '🗗' : '⛶';
+                } else {
+                    btnMobileFs.textContent = active ? '🗗' : '⛶';
+                }
+                btnMobileFs.classList.toggle('is-fullscreen', active);
                 btnMobileFs.title = active
                     ? 'Quitter le plein écran'
                     : (!hasNativeFullscreenApi && isIOSDevice

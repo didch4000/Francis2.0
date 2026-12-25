@@ -5810,30 +5810,36 @@ body.device-tablet .tablet-only-switch {
 
 /* Modale Créateur de Modèle 3D (PC) */
 .ar-mc-modal-content {
-    max-width: 1020px;
+    max-width: 1120px;
     width: 95vw;
     max-height: 92vh;
     height: auto;
     display: flex;
     flex-direction: column;
+    box-sizing: border-box;
+    overflow: hidden;
 }
 
 .ar-mc-body {
     padding: 0 !important;
     overflow-y: auto;
+    overflow-x: hidden;
     max-height: 82vh;
+    box-sizing: border-box;
 }
 
 .ar-mc-layout {
     display: grid;
-    grid-template-columns: 1.08fr 1fr;
+    grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
     gap: 14px;
     align-items: start;
+    width: 100%;
+    box-sizing: border-box;
 }
 
-@media (max-width: 820px) {
+@media (max-width: 900px) {
     .ar-mc-layout {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
 }
 
@@ -5842,6 +5848,8 @@ body.device-tablet .tablet-only-switch {
     display: flex;
     flex-direction: column;
     gap: 10px;
+    min-width: 0;
+    max-width: 100%;
 }
 
 .ar-mc-section {
@@ -5849,6 +5857,8 @@ body.device-tablet .tablet-only-switch {
     border: 1px solid rgba(148, 163, 184, 0.25);
     border-radius: 10px;
     padding: 10px 12px;
+    min-width: 0;
+    box-sizing: border-box;
 }
 
 .ar-mc-section-title {
@@ -5871,9 +5881,13 @@ body.device-tablet .tablet-only-switch {
     font-size: 12px;
     color: #cbd5e1;
     font-weight: 600;
+    min-width: 0;
 }
 
 .ar-mc-field input {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     padding: 7px 9px;
     border-radius: 7px;
     border: 1px solid rgba(148, 163, 184, 0.4);
@@ -5921,13 +5935,13 @@ body.device-tablet .tablet-only-switch {
 
 .ar-mc-faces-grid {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
 }
 
 @media (max-width: 540px) {
     .ar-mc-faces-grid {
-        grid-template-columns: repeat(2, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 
@@ -5939,6 +5953,8 @@ body.device-tablet .tablet-only-switch {
     border-radius: 8px;
     background: rgba(30, 41, 59, 0.72);
     border: 1px solid rgba(148, 163, 184, 0.25);
+    min-width: 0;
+    box-sizing: border-box;
 }
 
 .ar-mc-face-slot.filled {
@@ -5984,6 +6000,7 @@ body.device-tablet .tablet-only-switch {
 
 .ar-mc-mini-btn {
     flex: 1;
+    min-width: 0;
     height: 26px;
     border-radius: 6px;
     border: 1px solid rgba(148, 163, 184, 0.35);
@@ -5991,7 +6008,7 @@ body.device-tablet .tablet-only-switch {
     color: #e2e8f0;
     font-size: 12px;
     cursor: pointer;
-    padding: 0 4px;
+    padding: 0 2px;
 }
 
 .ar-mc-mini-btn.primary {
@@ -6133,6 +6150,8 @@ body.device-tablet .tablet-only-switch {
     flex-direction: column;
     font-size: 11.5px;
     color: #e2e8f0;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .ar-mc-saved-info span {
@@ -6220,7 +6239,7 @@ body.device-tablet .tablet-only-switch {
 
 .ar-mc-slider-item {
     flex: 1 1 46%;
-    min-width: 175px;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -6230,11 +6249,14 @@ body.device-tablet .tablet-only-switch {
 }
 
 .ar-mc-slider-item > span:first-child {
-    min-width: 66px;
+    min-width: 62px;
+    flex-shrink: 0;
 }
 
 .ar-mc-slider-item input[type="range"] {
     flex: 1;
+    min-width: 0;
+    width: 100%;
     accent-color: #38bdf8;
 }
 
@@ -7669,3 +7691,2506 @@ body.ui-mode-mobile.mobile-landscape .ar-rsetup-footer .ar-btn.replay {
 .ar-xr-overlay.ar-xr-virtual-land .ar-hud-btn.capture { padding: 8px 12px; font-size: 13.5px; flex: 1 1 170px; }
 .ar-xr-overlay.ar-xr-virtual-land .ar-grid-fine-bar { width: min(calc(100dvh - 40px), 420px); padding: 5px 10px; }
 .ar-xr-overlay.ar-xr-virtual-land .ar-replay-restore-btn { top: 14px; right: 16px; padding: 6px 11px; font-size: 12px; }
+
+/* ============================================================================
+   INTERFACE MODERNE (OPTION 3 — COCKPIT PLEIN ÉCRAN GLASSMORPHISM)
+   + Sélecteur réversible Classique <-> Moderne (PC uniquement, mobile/AR intact)
+   ============================================================================ */
+
+/* Éléments réservés au mode Moderne : totalement masqués en mode Classique et Mobile */
+.modern-hud-top-row,
+.modern-hud-island,
+.modern-layers-header,
+.modern-print-guides,
+.ui-modern-label {
+    display: none;
+}
+
+.ui-classic-label {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+}
+
+/* Bouton de bascule d'interface dans la barre Classique (tout à droite, toujours accessible) */
+#ui-theme-tools {
+    order: 101 !important;
+    border-right: none !important;
+    padding-right: 0 !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+}
+
+#ui-theme-tools #btn-toggle-ui-theme {
+    background: linear-gradient(135deg, rgba(6, 182, 212, 0.22), rgba(14, 116, 144, 0.35));
+    border: 1px solid rgba(34, 211, 238, 0.45);
+    color: #e0f2fe;
+    font-weight: 600;
+    font-size: 12.5px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    gap: 5px;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    transition: background 0.18s ease, border-color 0.18s ease, transform 0.12s ease;
+}
+
+#ui-theme-tools #btn-toggle-ui-theme:hover {
+    background: linear-gradient(135deg, rgba(6, 182, 212, 0.36), rgba(14, 116, 144, 0.52));
+    border-color: rgba(34, 211, 238, 0.8);
+    color: #ffffff;
+}
+
+/* ============================================================================
+   THÈME MODERNE ACTIF — Variables & bascule icônes (PC + Mobile + WalonMap)
+   ============================================================================ */
+
+body.ui-modern {
+    --hud-bg: rgba(15, 23, 42, 0.78);
+    --hud-bg-strong: rgba(15, 23, 42, 0.92);
+    --hud-surface: rgba(255, 255, 255, 0.06);
+    --hud-surface-hover: rgba(255, 255, 255, 0.13);
+    --hud-border: rgba(255, 255, 255, 0.14);
+    --hud-border-strong: rgba(255, 255, 255, 0.24);
+    --hud-text: #f1f5f9;
+    --hud-muted: #94a3b8;
+    --hud-accent: #06b6d4;
+    --hud-accent-light: #22d3ee;
+    --hud-emerald: #10b981;
+    --hud-shadow: 0 12px 32px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    background-color: #0b1120;
+    color: var(--hud-text);
+}
+
+/* Bascule icônes Classique (émojis) -> Moderne (SVG vectoriels nets) sur PC, Mobile et WalonMap */
+body.ui-modern .ui-classic-label {
+    display: none !important;
+}
+
+body.ui-modern .ui-modern-label {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    line-height: 1;
+}
+
+body.ui-modern #btn-fullscreen .fs-exit-ico,
+body.ui-modern #mobile-btn-fullscreen .fs-exit-ico {
+    display: none;
+}
+
+body.ui-modern #btn-fullscreen.is-fullscreen .fs-enter-ico,
+body.ui-modern #mobile-btn-fullscreen.is-fullscreen .fs-enter-ico {
+    display: none;
+}
+
+body.ui-modern #btn-fullscreen.is-fullscreen .fs-exit-ico,
+body.ui-modern #mobile-btn-fullscreen.is-fullscreen .fs-exit-ico {
+    display: inline-block;
+}
+
+/* ============================================================================
+   THÈME MODERNE DESKTOP (Cockpit plein écran : body.ui-modern:not(.ui-mode-mobile))
+   ============================================================================ */
+
+body.ui-modern:not(.ui-mode-mobile) {
+    --hud-safe-top: 76px;
+    --hud-safe-left: 86px;
+    --hud-safe-right: 76px;
+    --hud-safe-bottom: 98px;
+}
+
+/* 1. CANEVAS PLEIN ÉCRAN BORD-À-BORD (100 % viewport) */
+body.ui-modern:not(.ui-mode-mobile) .app-wrapper {
+    position: relative;
+    overflow: hidden;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #canvas-container {
+    position: fixed !important;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: 900 !important;
+    background-color: #0d1526;
+    background-image:
+        radial-gradient(circle at 50% 45%, rgba(6, 182, 212, 0.06), transparent 62%),
+        radial-gradient(rgba(148, 163, 184, 0.16) 1px, transparent 1px);
+    background-size: 100% 100%, 24px 24px;
+    background-position: 0 0, 0 0;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #canvas-container.empty-canvas-logo::before {
+    border-radius: 28px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.12);
+    opacity: 0.94;
+}
+
+/* Respiration scrollable autour du plan : garantit qu'aucun bord du plan n'est jamais bloqué sous un îlot HUD */
+body.ui-modern:not(.ui-mode-mobile) #scroll-content {
+    box-sizing: content-box;
+    padding: var(--hud-safe-top) var(--hud-safe-right) var(--hud-safe-bottom) var(--hud-safe-left);
+    margin: auto;
+    flex-shrink: 0;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #zoom-wrapper {
+    top: var(--hud-safe-top);
+    left: var(--hud-safe-left);
+}
+
+body.ui-modern:not(.ui-mode-mobile) #canvas-container .canvas-wrapper {
+    box-shadow: 0 16px 52px rgba(0, 0, 0, 0.58);
+}
+
+/* Repères visuels de la zone finale imprimée (overlay non-exporté dans #scroll-content) */
+body.ui-modern:not(.ui-mode-mobile) .modern-print-guides {
+    position: absolute;
+    top: var(--hud-safe-top);
+    left: var(--hud-safe-left);
+    pointer-events: none;
+    z-index: 500;
+    box-sizing: border-box;
+    border: 1px solid rgba(34, 211, 238, 0.5);
+    border-radius: 2px;
+    box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.45);
+}
+
+.modern-print-corner-tag {
+    position: absolute;
+    top: -22px;
+    left: 0;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: rgba(15, 23, 42, 0.84);
+    border: 1px solid rgba(34, 211, 238, 0.35);
+    color: #bae6fd;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.modern-print-page-cut {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 0;
+    border-left: 1.5px dashed rgba(34, 211, 238, 0.85);
+    box-shadow: 0 0 8px rgba(6, 182, 212, 0.35);
+}
+
+.modern-print-page-pill {
+    position: absolute;
+    top: 8px;
+    transform: translateX(-50%);
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.78);
+    border: 1px solid rgba(34, 211, 238, 0.4);
+    color: #e0f2fe;
+    font-size: 10px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.modern-print-height-warn {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 0;
+    border-top: 1.5px dashed rgba(251, 191, 36, 0.9);
+}
+
+.modern-print-height-warn span {
+    position: absolute;
+    right: 8px;
+    top: -20px;
+    padding: 1px 7px;
+    border-radius: 5px;
+    background: rgba(120, 53, 15, 0.88);
+    border: 1px solid rgba(251, 191, 36, 0.55);
+    color: #fef3c7;
+    font-size: 10px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+/* 2. CALQUE HUD TRANSPARENT (header.toolbar) + ÎLOTS GLASSMORPHISM */
+body.ui-modern:not(.ui-mode-mobile) header.toolbar {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    padding: 0;
+    margin: 0;
+    background: transparent;
+    border: none;
+    pointer-events: none;
+    z-index: 920;
+    display: block;
+    transition: opacity 0.25s ease;
+}
+
+body.ui-modern:not(.ui-mode-mobile) header.toolbar.hidden {
+    opacity: 0;
+    pointer-events: none;
+}
+
+body.ui-modern:not(.ui-mode-mobile) header.toolbar.hidden .modern-hud-island {
+    pointer-events: none !important;
+    transform: scale(0.97);
+}
+
+body.ui-modern:not(.ui-mode-mobile) .modern-hud-island {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    pointer-events: auto;
+    background: var(--hud-bg);
+    backdrop-filter: blur(18px) saturate(145%);
+    -webkit-backdrop-filter: blur(18px) saturate(145%);
+    border: 1px solid var(--hud-border);
+    border-radius: 14px;
+    box-shadow: var(--hud-shadow);
+    color: var(--hud-text);
+    box-sizing: border-box;
+    transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .modern-hud-slot {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .modern-sep {
+    width: 1px;
+    height: 22px;
+    background: rgba(255, 255, 255, 0.14);
+    flex-shrink: 0;
+    margin: 0 2px;
+}
+
+/* Neutraliser les anciens styles de groupes classiques à l'intérieur des îlots modernes */
+body.ui-modern:not(.ui-mode-mobile) header.toolbar .tool-group {
+    border-right: none;
+    padding-right: 0;
+    margin-left: 0 !important;
+    gap: 4px;
+    order: unset !important;
+}
+
+body.ui-modern:not(.ui-mode-mobile) header.toolbar .tool-group > strong {
+    display: none !important;
+}
+
+/* Style unifié des boutons dans les îlots HUD */
+body.ui-modern:not(.ui-mode-mobile) .modern-hud-island button {
+    background: transparent;
+    border: 1px solid transparent;
+    color: #e2e8f0;
+    border-radius: 9px;
+    padding: 6px 8px;
+    min-height: 32px;
+    font-size: 12.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .modern-hud-island button:not(:disabled):hover {
+    background: var(--hud-surface-hover);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .modern-hud-island button:disabled {
+    background: transparent;
+    border-color: transparent;
+    color: rgba(148, 163, 184, 0.45);
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+/* Surcharge propre des règles !important historiques sur les boutons Projet */
+html body.ui-modern:not(.ui-mode-mobile) #project-tools,
+html body.ui-modern:not(.ui-mode-mobile) .permanent-tools#project-tools {
+    z-index: auto !important;
+    position: static !important;
+}
+
+html body.ui-modern:not(.ui-mode-mobile) #project-tools #btn-load-project,
+html body.ui-modern:not(.ui-mode-mobile) #project-tools #btn-new-project,
+html body.ui-modern:not(.ui-mode-mobile) #project-tools #btn-save-project:not(:disabled) {
+    background: rgba(255, 255, 255, 0.05) !important;
+    background-color: rgba(255, 255, 255, 0.05) !important;
+    border: 1px solid rgba(255, 255, 255, 0.08) !important;
+    color: #e2e8f0 !important;
+    padding: 6px 8px !important;
+    border-radius: 9px !important;
+    min-height: 32px !important;
+    min-width: 32px !important;
+}
+
+html body.ui-modern:not(.ui-mode-mobile) #project-tools #btn-load-project:hover,
+html body.ui-modern:not(.ui-mode-mobile) #project-tools #btn-new-project:hover,
+html body.ui-modern:not(.ui-mode-mobile) #project-tools #btn-save-project:not(:disabled):hover {
+    background: rgba(255, 255, 255, 0.14) !important;
+    border-color: rgba(255, 255, 255, 0.22) !important;
+    color: #ffffff !important;
+}
+
+html body.ui-modern:not(.ui-mode-mobile) #btn-save-project:disabled {
+    background: transparent !important;
+    border: 1px solid transparent !important;
+    color: rgba(148, 163, 184, 0.4) !important;
+    opacity: 0.45 !important;
+    padding: 6px 8px !important;
+    border-radius: 9px !important;
+}
+
+/* 3, 4 & 5. RANGÉE SUPÉRIEURE FLEX ANTI-CHEVAUCHEMENT (Haut-Gauche · Haut-Centre · Haut-Droite) */
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-row {
+    position: fixed;
+    top: 14px;
+    left: 14px;
+    right: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    pointer-events: none;
+    z-index: 930;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-left {
+    position: relative;
+    height: 46px;
+    padding: 6px 10px;
+    flex-shrink: 0;
+}
+
+.modern-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 8px 0 4px;
+    user-select: none;
+}
+
+.modern-brand-ico {
+    color: var(--hud-accent-light);
+    filter: drop-shadow(0 0 8px rgba(6, 182, 212, 0.45));
+    flex-shrink: 0;
+}
+
+.modern-brand-name {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: #f8fafc;
+    white-space: nowrap;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-center {
+    position: relative;
+    height: 46px;
+    padding: 6px 10px;
+    z-index: 935;
+    flex-shrink: 0;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-center #btn-toggle-webview {
+    padding: 6px 11px;
+    background: rgba(255, 255, 255, 0.05);
+    border-color: rgba(255, 255, 255, 0.09);
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-center #btn-open-streetview {
+    padding: 6px 11px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-center #btn-ar-survey {
+    padding: 6px 12px;
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.28), rgba(5, 150, 105, 0.38));
+    border: 1px solid rgba(52, 211, 153, 0.48);
+    color: #d1fae5;
+    font-weight: 600;
+    box-shadow: 0 0 14px rgba(16, 185, 129, 0.18);
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-center #btn-ar-survey:not(:disabled):hover {
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.42), rgba(5, 150, 105, 0.56));
+    border-color: rgba(52, 211, 153, 0.8);
+    color: #ffffff;
+    box-shadow: 0 0 18px rgba(16, 185, 129, 0.32);
+}
+
+/* Badge Échelle & Plan imprimé + Popover */
+.modern-plan-badge-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .modern-plan-badge {
+    padding: 5px 11px;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 9px;
+    color: #e2e8f0;
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .modern-plan-badge.status-ready {
+    border-color: rgba(34, 211, 238, 0.42);
+    color: #cffafe;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .modern-plan-badge.status-warn {
+    border-color: rgba(251, 191, 36, 0.55);
+    background: rgba(245, 158, 11, 0.16);
+    color: #fde68a;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .modern-plan-badge.active {
+    background: rgba(6, 182, 212, 0.24);
+    border-color: rgba(34, 211, 238, 0.78);
+    color: #ffffff;
+}
+
+.modern-plan-popover {
+    position: absolute;
+    top: calc(100% + 12px);
+    left: 50%;
+    transform: translateX(-50%);
+    width: 310px;
+    background: var(--hud-bg-strong);
+    backdrop-filter: blur(22px) saturate(150%);
+    -webkit-backdrop-filter: blur(22px) saturate(150%);
+    border: 1px solid var(--hud-border-strong);
+    border-radius: 14px;
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.58);
+    color: var(--hud-text);
+    z-index: 980;
+    overflow: hidden;
+    text-align: left;
+}
+
+.modern-plan-pop-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 13px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #f8fafc;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .modern-pop-close {
+    min-height: 24px !important;
+    width: 24px;
+    padding: 0 !important;
+    font-size: 16px !important;
+    color: #94a3b8;
+    border-radius: 6px !important;
+}
+
+.modern-plan-pop-body {
+    padding: 10px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+}
+
+.modern-pop-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    color: #cbd5e1;
+}
+
+.modern-pop-row strong {
+    color: #f8fafc;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.modern-pop-row strong.cyan {
+    color: #22d3ee;
+}
+
+.modern-pop-muted {
+    margin: 2px 0;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: #94a3b8;
+}
+
+.modern-pop-note {
+    margin: 4px 0 0;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 11px;
+    line-height: 1.4;
+    color: #94a3b8;
+}
+
+.modern-pop-alert {
+    margin-top: 4px;
+    padding: 7px 9px;
+    border-radius: 8px;
+    background: rgba(245, 158, 11, 0.16);
+    border: 1px solid rgba(251, 191, 36, 0.45);
+    color: #fef3c7;
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+.modern-plan-pop-controls {
+    padding: 10px 13px 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(0, 0, 0, 0.18);
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+
+.modern-pop-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: #e2e8f0;
+    cursor: pointer;
+}
+
+.modern-pop-toggle input[type="checkbox"] {
+    accent-color: var(--hud-accent);
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    cursor: pointer;
+}
+
+.modern-plan-pop-actions {
+    display: flex;
+    gap: 6px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .modern-pop-btn {
+    flex: 1;
+    padding: 6px 8px !important;
+    min-height: 30px !important;
+    font-size: 11.5px !important;
+    font-weight: 600 !important;
+    background: rgba(255, 255, 255, 0.08) !important;
+    border: 1px solid rgba(255, 255, 255, 0.15) !important;
+    color: #f1f5f9 !important;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .modern-pop-btn:hover {
+    background: rgba(6, 182, 212, 0.24) !important;
+    border-color: rgba(34, 211, 238, 0.6) !important;
+}
+
+/* 5. ÎLOT HAUT-DROITE : PNG · Exporter PDF · Plein écran · Contact · Switch Classique */
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-right {
+    position: relative;
+    height: 46px;
+    padding: 6px 10px;
+    flex-shrink: 0;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #btn-export-png {
+    padding: 6px 11px;
+    background: rgba(255, 255, 255, 0.07);
+    border-color: rgba(255, 255, 255, 0.14);
+    color: #f1f5f9;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #btn-export-pdf {
+    padding: 6px 13px;
+    background: linear-gradient(135deg, #06b6d4, #0891b2);
+    border: 1px solid rgba(103, 232, 249, 0.55);
+    color: #ffffff;
+    font-weight: 600;
+    box-shadow: 0 4px 16px rgba(6, 182, 212, 0.32);
+}
+
+body.ui-modern:not(.ui-mode-mobile) #btn-export-pdf:not(:disabled):hover {
+    background: linear-gradient(135deg, #22d3ee, #06b6d4);
+    border-color: rgba(165, 243, 252, 0.85);
+    box-shadow: 0 6px 20px rgba(6, 182, 212, 0.45);
+}
+
+body.ui-modern:not(.ui-mode-mobile) #contact-tools #btn-contact {
+    background: transparent;
+    border-color: transparent;
+    color: #cbd5e1;
+    padding: 6px 8px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #contact-tools #btn-contact:hover {
+    background: var(--hud-surface-hover);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #ui-theme-tools #btn-toggle-ui-theme {
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    color: #cbd5e1;
+    padding: 5px 10px;
+    border-radius: 9px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #ui-theme-tools #btn-toggle-ui-theme:hover {
+    background: rgba(255, 255, 255, 0.15);
+    border-color: rgba(255, 255, 255, 0.28);
+    color: #ffffff;
+}
+
+/* 6. ÎLOT DOCK VERTICAL GAUCHE : Outils CAO & Accident */
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-left-dock {
+    position: fixed;
+    left: 14px;
+    top: 50%;
+    transform: translateY(-50%);
+    flex-direction: column;
+    padding: 8px 6px;
+    gap: 2px;
+    border-radius: 16px;
+    max-height: calc(100vh - 148px);
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: none;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-left-dock::-webkit-scrollbar {
+    display: none;
+}
+
+.modern-hud-dock-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-left-dock .tool-group {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-left-dock .tool-group:last-child {
+    padding-bottom: 0;
+    border-bottom: none;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-left-dock button {
+    width: 38px;
+    height: 34px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: 10px;
+    color: #cbd5e1;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-left-dock button.tool.active,
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-left-dock button.active {
+    background: rgba(6, 182, 212, 0.24);
+    border-color: rgba(34, 211, 238, 0.72);
+    color: #22d3ee;
+    box-shadow: 0 0 14px rgba(6, 182, 212, 0.28);
+}
+
+/* 7. ÎLOT BAS-CENTRE : Barre contextuelle d'options de l'outil actif */
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-center {
+    position: fixed;
+    bottom: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 6px 14px;
+    min-height: 44px;
+    max-width: calc(100vw - 470px);
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-radius: 14px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-center.hud-empty {
+    opacity: 0;
+    pointer-events: none;
+    transform: translate(-50%, 14px);
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-center .modern-hud-slot {
+    gap: 12px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-center .options-group {
+    gap: 8px;
+    font-size: 12px;
+    color: #cbd5e1;
+    white-space: nowrap;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-center label {
+    font-size: 12px;
+    color: #cbd5e1;
+    white-space: nowrap;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-center select,
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-center input[type="text"] {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #f8fafc;
+    border-radius: 8px;
+    padding: 4px 8px;
+    min-height: 28px;
+    font-size: 12px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-center select option {
+    background: #0f172a;
+    color: #f8fafc;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-center input[type="color"] {
+    width: 28px;
+    height: 28px;
+    padding: 2px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-center input[type="checkbox"],
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-center input[type="radio"],
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-center input[type="range"] {
+    accent-color: var(--hud-accent);
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-center .skid-style-btn.active,
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-center .text-style-btn.active,
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-center .fill-segment-edit-btn.active {
+    background: rgba(6, 182, 212, 0.28);
+    border-color: rgba(34, 211, 238, 0.72);
+    color: #ffffff;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-center .landmark-visibility-control {
+    padding-left: 10px;
+    border-left: 1px solid rgba(255, 255, 255, 0.14);
+    gap: 6px;
+    color: #cbd5e1;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-center .landmark-visibility-control.modern-landmark-hidden {
+    display: none !important;
+}
+
+/* 8. ÎLOT BAS-DROITE : Pilule Zoom + Ajuster à la vue */
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-right-zoom {
+    position: fixed;
+    bottom: 14px;
+    right: 14px;
+    height: 42px;
+    padding: 4px 8px;
+    border-radius: 12px;
+    gap: 4px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-right-zoom #zoom-tools {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-right-zoom #btn-zoom-out,
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-right-zoom #btn-zoom-in {
+    width: 28px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0;
+    font-size: 16px;
+    font-weight: 600;
+    border-radius: 8px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-right-zoom #zoom-level-display {
+    min-width: 62px;
+    height: 28px;
+    line-height: 28px;
+    font-size: 12.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: #f8fafc;
+    border-radius: 7px;
+    padding: 0 6px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-right-zoom #zoom-level-display.switchable:hover {
+    background: rgba(255, 255, 255, 0.12);
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-right-zoom #zoom-level-display input {
+    background: #0f172a;
+    border: 1px solid var(--hud-accent);
+    border-radius: 7px;
+    color: #ffffff;
+    font-size: 12.5px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .modern-zoom-fit-btn {
+    width: 30px;
+    height: 28px;
+    min-height: 28px !important;
+    padding: 0 !important;
+    border-left: 1px solid rgba(255, 255, 255, 0.12) !important;
+    border-radius: 8px !important;
+    margin-left: 2px;
+    color: #bae6fd !important;
+}
+
+/* 9. CARTE CALQUES FLOTTANTE REPLIABLE (bas-droite, au-dessus de la pilule Zoom) */
+body.ui-modern:not(.ui-mode-mobile) footer.layers-panel {
+    position: fixed;
+    bottom: 66px;
+    right: 14px;
+    width: 294px;
+    max-height: min(390px, calc(100vh - 154px));
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    flex-wrap: nowrap;
+    gap: 0;
+    padding: 0;
+    background: var(--hud-bg);
+    backdrop-filter: blur(18px) saturate(145%);
+    -webkit-backdrop-filter: blur(18px) saturate(145%);
+    border: 1px solid var(--hud-border);
+    border-radius: 16px;
+    box-shadow: var(--hud-shadow);
+    z-index: 920;
+    overflow: hidden;
+    transition: width 0.2s ease, opacity 0.25s ease, transform 0.25s ease;
+}
+
+body.ui-modern:not(.ui-mode-mobile) footer.layers-panel.hidden {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(16px);
+}
+
+body.ui-modern:not(.ui-mode-mobile) .modern-layers-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+    cursor: pointer;
+    user-select: none;
+}
+
+body.ui-modern:not(.ui-mode-mobile) footer.layers-panel.modern-layers-collapsed {
+    width: 196px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) footer.layers-panel.modern-layers-collapsed .modern-layers-header {
+    border-bottom: none;
+}
+
+body.ui-modern:not(.ui-mode-mobile) footer.layers-panel.modern-layers-collapsed .layer-controls,
+body.ui-modern:not(.ui-mode-mobile) footer.layers-panel.modern-layers-collapsed #layers-list {
+    display: none;
+}
+
+body.ui-modern:not(.ui-mode-mobile) footer.layers-panel.modern-layers-collapsed .modern-layers-collapse-btn svg {
+    transform: rotate(180deg);
+}
+
+.modern-layers-title-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: #f8fafc;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.modern-layers-title-wrap svg {
+    color: var(--hud-accent-light);
+}
+
+.modern-layers-count {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(6, 182, 212, 0.2);
+    border: 1px solid rgba(34, 211, 238, 0.35);
+    color: #bae6fd;
+}
+
+.modern-layers-collapse-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    color: #94a3b8;
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.modern-layers-collapse-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #ffffff;
+}
+
+.modern-layers-collapse-btn svg {
+    transition: transform 0.2s ease;
+}
+
+/* Barre d'actions calques compacte */
+body.ui-modern:not(.ui-mode-mobile) footer.layers-panel .layer-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 8px 10px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(0, 0, 0, 0.14);
+}
+
+body.ui-modern:not(.ui-mode-mobile) footer.layers-panel .layer-controls .separator {
+    display: none;
+}
+
+body.ui-modern:not(.ui-mode-mobile) footer.layers-panel .layer-controls button {
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #e2e8f0;
+    border-radius: 8px;
+    padding: 5px 8px;
+    min-height: 28px;
+    font-size: 11.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+body.ui-modern:not(.ui-mode-mobile) footer.layers-panel .layer-controls button:not(:disabled):hover {
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.24);
+    color: #ffffff;
+}
+
+body.ui-modern:not(.ui-mode-mobile) footer.layers-panel .layer-controls button:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+}
+
+body.ui-modern:not(.ui-mode-mobile) footer.layers-panel #start-drawing-btn {
+    background: linear-gradient(135deg, #06b6d4, #0891b2);
+    border-color: rgba(103, 232, 249, 0.6);
+    color: #ffffff;
+    font-weight: 600;
+    margin-left: auto;
+}
+
+/* Liste verticale compacte des calques (style Option 3) */
+body.ui-modern:not(.ui-mode-mobile) #layers-list {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 8px 10px 10px;
+    min-height: 0;
+    max-height: 280px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #layers-list:empty::after {
+    content: "Aucun calque — ouvrez WalonMap ou ajoutez un fond.";
+    display: block;
+    text-align: center;
+    padding: 12px 8px;
+    font-size: 11.5px;
+    color: #94a3b8;
+    line-height: 1.4;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .layer-item {
+    width: 100%;
+    height: auto;
+    padding: 8px 9px;
+    border-radius: 11px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.045);
+    gap: 8px;
+    align-items: flex-start;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .layer-item:hover {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.16);
+}
+
+body.ui-modern:not(.ui-mode-mobile) .layer-item.active {
+    background: rgba(6, 182, 212, 0.14);
+    border-color: rgba(34, 211, 238, 0.65);
+    box-shadow: inset 0 0 0 1px rgba(34, 211, 238, 0.22);
+}
+
+body.ui-modern:not(.ui-mode-mobile) .layer-preview {
+    width: 44px;
+    height: 44px;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    overflow: hidden;
+    align-self: center;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .layer-controls-icons {
+    top: auto;
+    bottom: 2px;
+    right: 2px;
+    left: 2px;
+    justify-content: center;
+    padding: 1px 2px;
+    gap: 2px;
+    background: rgba(15, 23, 42, 0.78);
+    border-radius: 4px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .layer-icon {
+    font-size: 11px;
+    line-height: 1;
+    padding: 1px 2px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .layer-info {
+    height: auto;
+    gap: 4px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .layer-item .name {
+    font-size: 12px;
+    font-weight: 600;
+    color: #f1f5f9;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .layer-item .visibility {
+    font-size: 13px;
+    line-height: 1;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .opacity-control {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 10.5px;
+    color: #94a3b8;
+    margin-top: 1px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .opacity-control label {
+    white-space: nowrap;
+    min-width: 68px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .opacity-control input[type="range"] {
+    flex: 1;
+    height: 5px;
+    margin: 0;
+    accent-color: var(--hud-accent);
+}
+
+body.ui-modern:not(.ui-mode-mobile) .rotation-control {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 10.5px;
+    color: #94a3b8;
+    margin-top: 1px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .rotation-input {
+    width: 54px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #f1f5f9;
+    border-radius: 6px;
+    padding: 1px 5px;
+    font-size: 11px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .white-background-control {
+    font-size: 11px;
+    color: #cbd5e1;
+    gap: 10px;
+    margin-top: 2px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) .white-background-control input[type="checkbox"] {
+    accent-color: var(--hud-accent);
+}
+
+/* 10. OVERLAYS, BANNIÈRES & POPUPS HARMONISÉS EN MODE MODERNE */
+body.ui-modern:not(.ui-mode-mobile) .ar-align-banner {
+    position: fixed;
+    top: 72px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 960;
+    background: var(--hud-bg-strong);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(245, 158, 11, 0.65);
+    border-radius: 14px;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+}
+
+body.ui-modern:not(.ui-mode-mobile) #guide-message {
+    background: rgba(15, 23, 42, 0.86);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(34, 211, 238, 0.35);
+    border-radius: 16px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    color: #cbd5e1;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #guide-message h2 {
+    color: #22d3ee;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #disabled-tool-hint {
+    background: rgba(15, 23, 42, 0.94);
+    backdrop-filter: blur(14px);
+    border: 1px solid rgba(34, 211, 238, 0.5);
+    border-radius: 10px;
+    color: #f1f5f9;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+}
+
+body.ui-modern:not(.ui-mode-mobile) .signs-hover-preview {
+    background: rgba(15, 23, 42, 0.94);
+    backdrop-filter: blur(18px);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 14px;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+}
+
+body.ui-modern:not(.ui-mode-mobile) #streetview-panel {
+    top: 72px;
+}
+
+/* Bouton d'aide (?) du mode guidé déplacé en bas-gauche en mode Moderne pour libérer la pilule Zoom/Recadrage */
+body.ui-modern:not(.ui-mode-mobile) #fg-help-btn {
+    left: 14px;
+    right: auto;
+    bottom: 14px;
+    width: 40px;
+    height: 40px;
+    background: var(--hud-bg);
+    backdrop-filter: blur(16px) saturate(140%);
+    -webkit-backdrop-filter: blur(16px) saturate(140%);
+    border: 1px solid var(--hud-border);
+    color: #e2e8f0;
+    box-shadow: var(--hud-shadow);
+}
+
+body.ui-modern:not(.ui-mode-mobile) #fg-help-btn:hover {
+    border-color: rgba(34, 211, 238, 0.7);
+    color: #ffffff;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #fg-help-menu {
+    left: 14px;
+    right: auto;
+    bottom: 62px;
+    background: var(--hud-bg-strong);
+    backdrop-filter: blur(18px) saturate(145%);
+    -webkit-backdrop-filter: blur(18px) saturate(145%);
+    border: 1px solid var(--hud-border-strong);
+    border-radius: 12px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+
+body.ui-modern:not(.ui-mode-mobile) #fg-help-menu button {
+    color: #e2e8f0;
+    border-radius: 7px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #fg-help-menu button:hover {
+    background: rgba(6, 182, 212, 0.22);
+    color: #ffffff;
+}
+
+/* Mode Plein Écran / Zen en interface Moderne (escamotage doux des îlots flottants) */
+body.ui-modern.fullscreen-active:not(.ui-mode-mobile) header.toolbar {
+    border-radius: 0;
+    box-shadow: none;
+}
+
+body.ui-modern.fullscreen-active:not(.ui-mode-mobile) footer.layers-panel {
+    left: auto;
+    right: 14px;
+    bottom: 66px;
+    width: 294px;
+    border-radius: 16px;
+    border-top: 1px solid var(--hud-border);
+}
+
+body.ui-modern.fullscreen-active:not(.ui-mode-mobile) footer.layers-panel.modern-layers-collapsed {
+    width: 196px;
+}
+
+/* Adaptation écrans portables / fenêtres plus étroites ou basses */
+@media (max-width: 1360px) {
+    body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-center #btn-open-streetview .ui-modern-label span {
+        display: none;
+    }
+    body.ui-modern:not(.ui-mode-mobile) #modern-hud-bottom-center {
+        max-width: calc(100vw - 410px);
+    }
+}
+
+@media (max-width: 1200px) {
+    body.ui-modern:not(.ui-mode-mobile) .modern-brand-name,
+    body.ui-modern:not(.ui-mode-mobile) #btn-export-png .ui-modern-label span {
+        display: none;
+    }
+    body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-left,
+    body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-center,
+    body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-right {
+        padding: 5px 8px;
+        gap: 4px;
+    }
+    body.ui-modern:not(.ui-mode-mobile) footer.layers-panel {
+        width: 268px;
+    }
+}
+
+@media (max-width: 1060px) {
+    body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-center #btn-toggle-webview .ui-modern-label span,
+    body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-center #btn-ar-survey .ui-modern-label span,
+    body.ui-modern:not(.ui-mode-mobile) #ui-theme-tools #btn-toggle-ui-theme span {
+        display: none;
+    }
+}
+
+@media (max-height: 780px) {
+    body.ui-modern:not(.ui-mode-mobile) #modern-hud-left-dock {
+        padding: 6px 5px;
+        max-height: calc(100vh - 142px);
+    }
+    body.ui-modern:not(.ui-mode-mobile) #modern-hud-left-dock button {
+        width: 34px;
+        height: 29px;
+        min-height: 29px;
+    }
+}
+
+/* Empêcher la sélection de texte accidentelle sur les éléments d'interface (Classique et Moderne)
+   afin qu'une sélection DOM ne déclenche jamais de glisser-déposer natif bloquant la finalisation d'un tracé */
+header.toolbar,
+footer.layers-panel,
+#canvas-container,
+#mobile-topbar,
+#fg-help-btn,
+#fg-help-menu,
+#fg-checklist,
+#disabled-tool-hint,
+.signs-hover-preview,
+.ar-align-banner,
+.modern-print-guides {
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+header.toolbar input[type="text"],
+header.toolbar input[type="number"],
+header.toolbar input[type="search"],
+header.toolbar textarea,
+footer.layers-panel input[type="text"],
+footer.layers-panel input[type="number"],
+footer.layers-panel input[type="search"],
+footer.layers-panel textarea,
+#canvas-container input[type="text"],
+#canvas-container input[type="number"],
+#canvas-container input[type="search"],
+#canvas-container textarea,
+[contenteditable="true"] {
+    -webkit-user-select: text;
+    user-select: text;
+}
+
+/* ============================================================================
+   INTERFACE MODERNE — VERSION MOBILE (Glassmorphism Cockpit, AR plein écran intact)
+   ============================================================================ */
+
+body.ui-modern.ui-mode-mobile #canvas-container {
+    background-color: #0d1526;
+    background-image:
+        radial-gradient(circle at 50% 45%, rgba(6, 182, 212, 0.07), transparent 64%),
+        radial-gradient(rgba(148, 163, 184, 0.16) 1px, transparent 1px);
+    background-size: 100% 100%, 22px 22px;
+    background-position: 0 0, 0 0;
+}
+
+body.ui-modern.ui-mode-mobile #canvas-container.empty-canvas-logo::before {
+    border-radius: 26px;
+    box-shadow: 0 20px 52px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+/* Barre supérieure mobile Glassmorphism */
+body.ui-modern.ui-mode-mobile #mobile-topbar.mobile-only-bar {
+    height: calc(52px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) 10px 0 12px;
+    background: rgba(15, 23, 42, 0.88);
+    backdrop-filter: blur(18px) saturate(145%);
+    -webkit-backdrop-filter: blur(18px) saturate(145%);
+    border-bottom: 1px solid var(--hud-border);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.42);
+}
+
+body.ui-modern.ui-mode-mobile .mobile-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #f8fafc;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+body.ui-modern.ui-mode-mobile .mobile-topbar-right {
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+body.ui-modern.ui-mode-mobile .mobile-top-icon {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #e2e8f0;
+    border-radius: 9px;
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+@media (max-width: 410px) {
+    body.ui-modern.ui-mode-mobile #mobile-topbar.mobile-only-bar {
+        padding-left: 8px;
+        padding-right: 8px;
+        gap: 4px;
+    }
+    body.ui-modern.ui-mode-mobile .mobile-brand {
+        font-size: 12.5px;
+    }
+    body.ui-modern.ui-mode-mobile .mobile-top-icon {
+        min-width: 30px;
+        min-height: 30px;
+    }
+}
+
+body.ui-modern.ui-mode-mobile .mobile-top-icon:not(:disabled):active,
+body.ui-modern.ui-mode-mobile .mobile-top-icon.active {
+    background: rgba(6, 182, 212, 0.25);
+    border-color: rgba(34, 211, 238, 0.72);
+    color: #ffffff;
+}
+
+body.ui-mode-mobile #mobile-btn-toggle-theme {
+    background: linear-gradient(135deg, rgba(6, 182, 212, 0.2), rgba(14, 116, 144, 0.34));
+    border-color: rgba(34, 211, 238, 0.45);
+    color: #e0f2fe;
+}
+
+body.ui-modern.ui-mode-mobile #mobile-btn-toggle-theme {
+    background: rgba(6, 182, 212, 0.14);
+    border-color: rgba(34, 211, 238, 0.38);
+    color: #bae6fd;
+}
+
+/* Dock inférieur mobile Glassmorphism */
+body.ui-modern.ui-mode-mobile #mobile-bottom-nav.mobile-bottom-nav {
+    height: calc(62px + env(safe-area-inset-bottom, 0px));
+    padding: 6px 10px calc(6px + env(safe-area-inset-bottom, 0px)) 10px;
+    gap: 8px;
+    background: rgba(15, 23, 42, 0.9);
+    backdrop-filter: blur(20px) saturate(150%);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+    border-top: 1px solid var(--hud-border);
+    box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.45);
+}
+
+body.ui-modern.ui-mode-mobile .mobile-nav-btn {
+    border-radius: 12px;
+    border: 1px solid transparent;
+    background: rgba(255, 255, 255, 0.04);
+    color: #cbd5e1;
+    gap: 3px;
+    padding: 5px 4px;
+    transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+body.ui-modern.ui-mode-mobile .mobile-nav-btn:not(:disabled):active,
+body.ui-modern.ui-mode-mobile .mobile-nav-btn.active {
+    background: rgba(6, 182, 212, 0.2);
+    border-color: rgba(34, 211, 238, 0.58);
+    color: #22d3ee;
+    box-shadow: 0 0 14px rgba(6, 182, 212, 0.22);
+}
+
+body.ui-modern.ui-mode-mobile .mobile-nav-btn.accent {
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.24), rgba(5, 150, 105, 0.34));
+    border-color: rgba(52, 211, 153, 0.5);
+    color: #d1fae5;
+    box-shadow: 0 0 16px rgba(16, 185, 129, 0.2);
+}
+
+body.ui-modern.ui-mode-mobile .mobile-nav-btn.accent:active {
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.4), rgba(5, 150, 105, 0.55));
+    color: #ffffff;
+}
+
+body.ui-modern.ui-mode-mobile .mobile-nav-ico {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+}
+
+body.ui-modern.ui-mode-mobile .mobile-nav-lbl {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+}
+
+/* Tiroir Calques mobile Glassmorphism */
+body.ui-modern.ui-mode-mobile .mobile-drawer-backdrop.visible {
+    inset: calc(52px + env(safe-area-inset-top, 0px)) 0 calc(62px + env(safe-area-inset-bottom, 0px)) 0;
+    background: rgba(2, 6, 23, 0.52);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+}
+
+body.ui-modern.ui-mode-mobile .layers-panel {
+    bottom: calc(62px + env(safe-area-inset-bottom, 0px));
+    padding: 0 0 10px 0;
+    background: rgba(15, 23, 42, 0.92);
+    backdrop-filter: blur(22px) saturate(150%);
+    -webkit-backdrop-filter: blur(22px) saturate(150%);
+    border-top: 1px solid rgba(34, 211, 238, 0.42);
+    border-radius: 18px 18px 0 0;
+    box-shadow: 0 -14px 36px rgba(0, 0, 0, 0.58);
+}
+
+body.ui-modern.ui-mode-mobile .layers-panel .modern-layers-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+    cursor: pointer;
+}
+
+body.ui-modern.ui-mode-mobile #layers-list {
+    padding: 10px 12px 4px 12px;
+    gap: 10px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}
+
+body.ui-modern.ui-mode-mobile .layer-item {
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    background: rgba(255, 255, 255, 0.055);
+    padding: 8px 10px;
+}
+
+body.ui-modern.ui-mode-mobile .layer-item.active {
+    background: rgba(6, 182, 212, 0.16);
+    border-color: rgba(34, 211, 238, 0.68);
+}
+
+body.ui-modern.ui-mode-mobile .layer-preview {
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+body.ui-modern.ui-mode-mobile .layer-item .name {
+    color: #f1f5f9;
+    font-weight: 600;
+}
+
+body.ui-modern.ui-mode-mobile .opacity-control input[type="range"],
+body.ui-modern.ui-mode-mobile .white-background-control input[type="checkbox"] {
+    accent-color: var(--hud-accent);
+}
+
+body.ui-modern.ui-mode-mobile .rotation-input {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #f8fafc;
+    border-radius: 6px;
+}
+
+body.ui-modern.ui-mode-mobile .ar-align-banner {
+    top: calc(58px + env(safe-area-inset-top, 0px));
+    background: var(--hud-bg-strong);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(245, 158, 11, 0.65);
+    border-radius: 14px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+/* Mode PAYSAGE sur mobile en thème Moderne */
+body.ui-modern.ui-mode-mobile.mobile-landscape #mobile-topbar.mobile-only-bar {
+    height: calc(40px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) max(10px, env(safe-area-inset-right, 10px)) 0 max(10px, env(safe-area-inset-left, 10px));
+}
+
+body.ui-modern.ui-mode-mobile.mobile-landscape .mobile-top-icon {
+    min-width: 32px;
+    min-height: 28px;
+    border-radius: 8px;
+}
+
+body.ui-modern.ui-mode-mobile.mobile-landscape #mobile-bottom-nav.mobile-bottom-nav {
+    height: calc(44px + env(safe-area-inset-bottom, 0px));
+    padding: 4px max(10px, env(safe-area-inset-right, 10px)) calc(4px + env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 10px));
+}
+
+body.ui-modern.ui-mode-mobile.mobile-landscape .mobile-nav-btn {
+    flex-direction: row;
+    gap: 6px;
+    padding: 3px 8px;
+    border-radius: 10px;
+}
+
+body.ui-modern.ui-mode-mobile.mobile-landscape .mobile-drawer-backdrop.visible {
+    inset: calc(40px + env(safe-area-inset-top, 0px)) 0 calc(44px + env(safe-area-inset-bottom, 0px)) 0;
+}
+
+body.ui-modern.ui-mode-mobile.mobile-landscape .layers-panel {
+    bottom: calc(44px + env(safe-area-inset-bottom, 0px));
+}
+
+body.ui-modern.ui-mode-mobile.mobile-landscape .ar-align-banner {
+    top: calc(44px + env(safe-area-inset-top, 0px));
+}
+
+/* ============================================================================
+   INTERFACE MODERNE — MODULE WALONMAP & STREET VIEW (PC + Mobile)
+   ============================================================================ */
+
+body.ui-modern #webview-container {
+    background-color: #0b1120;
+    color: var(--hud-text);
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+body.ui-modern #webview-container input[type="text"],
+body.ui-modern #webview-container input[type="search"] {
+    -webkit-user-select: text;
+    user-select: text;
+}
+
+body.ui-modern #webview-container .webview-header {
+    padding: 9px 14px;
+    gap: 10px;
+    background: rgba(15, 23, 42, 0.92);
+    backdrop-filter: blur(18px) saturate(145%);
+    -webkit-backdrop-filter: blur(18px) saturate(145%);
+    border-bottom: 1px solid var(--hud-border);
+    box-shadow: 0 8px 26px rgba(0, 0, 0, 0.45);
+    z-index: 15;
+}
+
+body.ui-modern #webview-container .webview-title {
+    color: #f8fafc;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    display: inline-flex;
+    align-items: center;
+}
+
+body.ui-modern #webview-search-input {
+    padding: 7px 12px;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 10px;
+    color: #f8fafc;
+    font-size: 13px;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+body.ui-modern #webview-search-input::placeholder {
+    color: #94a3b8;
+}
+
+body.ui-modern #webview-search-input:focus {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(34, 211, 238, 0.72);
+    box-shadow: 0 0 0 3px rgba(6, 182, 212, 0.18);
+}
+
+body.ui-modern #webview-search-results {
+    background: rgba(15, 23, 42, 0.96);
+    backdrop-filter: blur(20px) saturate(150%);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+    border: 1px solid var(--hud-border-strong);
+    border-radius: 12px;
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.58);
+    overflow-x: hidden;
+    padding: 4px;
+}
+
+body.ui-modern .webview-search-item {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 8px;
+    color: #e2e8f0;
+    padding: 8px 10px;
+    transition: background 0.12s ease, color 0.12s ease;
+}
+
+body.ui-modern .webview-search-item:hover {
+    background: rgba(6, 182, 212, 0.25);
+    color: #ffffff;
+}
+
+body.ui-modern .webview-search-empty {
+    color: #94a3b8;
+}
+
+body.ui-modern .webview-layer-label {
+    color: #94a3b8;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+body.ui-modern #webview-basemap-select {
+    padding: 6px 10px;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 9px;
+    color: #f1f5f9;
+    font-size: 12.5px;
+    font-weight: 500;
+}
+
+body.ui-modern #webview-basemap-select option {
+    background: #0f172a;
+    color: #f8fafc;
+}
+
+body.ui-modern .webview-layers > .webview-layer-toggle {
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 9px;
+    padding: 5px 9px;
+    color: #e2e8f0;
+    font-size: 12.5px;
+    font-weight: 500;
+    gap: 5px;
+}
+
+body.ui-modern .webview-layers > .webview-picc-wrap {
+    padding: 3px 6px 3px 9px;
+    gap: 4px;
+}
+
+body.ui-modern .webview-picc-wrap > label.webview-layer-toggle {
+    background: transparent;
+    border: none;
+    padding: 2px 0;
+    color: #e2e8f0;
+    font-size: 12.5px;
+    font-weight: 500;
+}
+
+body.ui-modern .webview-layer-toggle input,
+body.ui-modern #webview-picc-menu input[type="checkbox"] {
+    accent-color: var(--hud-accent);
+}
+
+body.ui-modern #btn-webview-picc-menu {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 6px;
+    color: #cbd5e1;
+    padding: 3px 6px;
+    font-size: 11px;
+}
+
+body.ui-modern #btn-webview-picc-menu:hover {
+    background: rgba(6, 182, 212, 0.22);
+    border-color: rgba(34, 211, 238, 0.55);
+    color: #ffffff;
+}
+
+body.ui-modern #webview-picc-menu {
+    background: rgba(15, 23, 42, 0.96);
+    backdrop-filter: blur(20px) saturate(150%);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+    border: 1px solid var(--hud-border-strong);
+    border-radius: 12px;
+    padding: 12px 14px;
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.6);
+}
+
+body.ui-modern .webview-picc-menu-title {
+    color: #22d3ee;
+    font-weight: 700;
+}
+
+body.ui-modern .webview-picc-name,
+body.ui-modern #webview-picc-menu label {
+    color: #e2e8f0;
+}
+
+body.ui-modern .webview-picc-children label {
+    color: #cbd5e1;
+}
+
+body.ui-modern .webview-picc-menu-actions button {
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 8px;
+    color: #e2e8f0;
+    padding: 6px 8px;
+    font-weight: 600;
+}
+
+body.ui-modern .webview-picc-menu-actions button:hover {
+    background: rgba(6, 182, 212, 0.24);
+    border-color: rgba(34, 211, 238, 0.6);
+    color: #ffffff;
+}
+
+body.ui-modern .webview-actions button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border-radius: 10px;
+    padding: 7px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
+}
+
+body.ui-modern #btn-webview-zoom-in,
+body.ui-modern #btn-webview-zoom-out {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    font-size: 17px;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    color: #f1f5f9;
+}
+
+body.ui-modern #btn-webview-zoom-in:hover,
+body.ui-modern #btn-webview-zoom-out:hover {
+    background: rgba(255, 255, 255, 0.15);
+    border-color: rgba(255, 255, 255, 0.28);
+}
+
+body.ui-modern #btn-webview-import {
+    background: linear-gradient(135deg, #06b6d4, #0891b2);
+    border: 1px solid rgba(103, 232, 249, 0.6);
+    color: #ffffff;
+    box-shadow: 0 4px 16px rgba(6, 182, 212, 0.32);
+}
+
+body.ui-modern #btn-webview-import:hover:not(:disabled) {
+    background: linear-gradient(135deg, #22d3ee, #06b6d4);
+    border-color: rgba(165, 243, 252, 0.85);
+    box-shadow: 0 6px 20px rgba(6, 182, 212, 0.45);
+}
+
+body.ui-modern #btn-webview-import:disabled,
+body.ui-modern #btn-webview-import:disabled:hover {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.12);
+    color: rgba(148, 163, 184, 0.6);
+    box-shadow: none;
+    opacity: 0.65;
+}
+
+body.ui-modern #btn-close-webview {
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    color: #e2e8f0;
+}
+
+body.ui-modern #btn-close-webview:hover {
+    background: rgba(255, 255, 255, 0.15);
+    border-color: rgba(255, 255, 255, 0.28);
+    color: #ffffff;
+}
+
+/* Overlays sur la carte WalonMap */
+body.ui-modern #webview-map-area {
+    background-color: #0d1526;
+}
+
+body.ui-modern #webview-scale-info {
+    left: 14px;
+    bottom: 14px;
+    padding: 7px 12px;
+    background: rgba(15, 23, 42, 0.84);
+    backdrop-filter: blur(14px) saturate(140%);
+    -webkit-backdrop-filter: blur(14px) saturate(140%);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+
+/* Sur PC Moderne, le bouton d'aide (?) est fixé en bas à gauche (14..54px) :
+   dégager la barre d'échelle WalonMap et la barre inférieure de la preview */
+body.ui-modern:not(.ui-mode-mobile) #webview-scale-info {
+    left: 66px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #webview-preview-bottombar {
+    padding-left: 66px;
+}
+
+body.ui-modern #webview-scalebar-label,
+body.ui-modern #webview-scale-denominator {
+    color: #e2e8f0;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+body.ui-modern #webview-scalebar-bar {
+    border-color: #22d3ee;
+    background: repeating-linear-gradient(to right, #22d3ee 0, #22d3ee 50%, transparent 50%, transparent 100%);
+}
+
+body.ui-modern .webview-overlay {
+    background: rgba(11, 17, 32, 0.62);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+    color: #e2e8f0;
+}
+
+body.ui-modern .spinner {
+    border-color: rgba(148, 163, 184, 0.28);
+    border-top-color: #22d3ee;
+}
+
+body.ui-modern #webview-baseline-bar {
+    padding: 10px 14px;
+    gap: 10px;
+    background: rgba(15, 23, 42, 0.92);
+    backdrop-filter: blur(18px) saturate(150%);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+    border: 1px solid rgba(34, 211, 238, 0.55);
+    border-radius: 14px;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+}
+
+body.ui-modern #webview-baseline-msg {
+    color: #f1f5f9;
+    font-weight: 500;
+}
+
+body.ui-modern #webview-baseline-bar button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border-radius: 9px;
+    padding: 7px 13px;
+    font-size: 13px;
+    font-weight: 600;
+    transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+body.ui-modern #btn-webview-baseline-trace {
+    background: linear-gradient(135deg, #06b6d4, #0891b2);
+    border: 1px solid rgba(103, 232, 249, 0.6);
+    color: #ffffff;
+    box-shadow: 0 4px 14px rgba(6, 182, 212, 0.32);
+}
+
+body.ui-modern #btn-webview-baseline-trace:hover {
+    background: linear-gradient(135deg, #22d3ee, #06b6d4);
+}
+
+body.ui-modern #btn-webview-baseline-skip {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: #f1f5f9;
+}
+
+body.ui-modern #btn-webview-baseline-skip:hover {
+    background: rgba(255, 255, 255, 0.16);
+}
+
+body.ui-modern #btn-webview-baseline-cancel {
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #cbd5e1;
+}
+
+body.ui-modern #btn-webview-baseline-cancel:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #ffffff;
+}
+
+/* Écran d'aperçu & cadrage WalonMap (#webview-preview) */
+body.ui-modern #webview-preview {
+    background-color: #0b1120;
+}
+
+body.ui-modern #webview-preview-topbar,
+body.ui-modern #webview-preview-bottombar {
+    background: rgba(15, 23, 42, 0.92);
+    backdrop-filter: blur(18px) saturate(145%);
+    -webkit-backdrop-filter: blur(18px) saturate(145%);
+    border-color: var(--hud-border);
+    padding: 9px 14px;
+    gap: 7px;
+}
+
+body.ui-modern .webview-preview-label {
+    color: #94a3b8;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+body.ui-modern .webview-preview-sep {
+    background-color: rgba(255, 255, 255, 0.14);
+    height: 22px;
+}
+
+body.ui-modern .webview-scale-btn,
+body.ui-modern .webview-format-btn,
+body.ui-modern .webview-ratio-btn,
+body.ui-modern .webview-ortho-toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 5px 10px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #e2e8f0;
+    border-radius: 9px;
+    font-size: 12.5px;
+    font-weight: 500;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+body.ui-modern .webview-scale-btn:hover:not(:disabled),
+body.ui-modern .webview-format-btn:hover:not(:disabled),
+body.ui-modern .webview-ratio-btn:hover:not(:disabled),
+body.ui-modern .webview-ortho-toggle-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(34, 211, 238, 0.55);
+    color: #ffffff;
+}
+
+body.ui-modern .webview-scale-btn.webview-scale-recommended {
+    border-color: rgba(251, 191, 36, 0.52);
+    background: rgba(245, 158, 11, 0.14);
+    color: #fef3c7;
+}
+
+body.ui-modern .webview-scale-btn.active,
+body.ui-modern .webview-format-btn.active,
+body.ui-modern .webview-ratio-btn.active,
+body.ui-modern .webview-ortho-toggle-btn.active {
+    background: rgba(6, 182, 212, 0.28);
+    border-color: rgba(34, 211, 238, 0.8);
+    color: #ffffff;
+    font-weight: 600;
+    box-shadow: 0 0 12px rgba(6, 182, 212, 0.26);
+}
+
+body.ui-modern .webview-scale-btn.webview-scale-recommended.active {
+    background: linear-gradient(135deg, rgba(6, 182, 212, 0.36), rgba(8, 145, 178, 0.44));
+    border-color: #fbbf24;
+    box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.45), 0 0 14px rgba(6, 182, 212, 0.28);
+}
+
+body.ui-modern .webview-scale-btn:disabled,
+body.ui-modern .webview-format-btn:disabled,
+body.ui-modern .webview-ratio-btn:disabled {
+    background: rgba(255, 255, 255, 0.03);
+    border-color: rgba(255, 255, 255, 0.07);
+    color: rgba(148, 163, 184, 0.42);
+    opacity: 0.55;
+}
+
+body.ui-modern .webview-ortho-select {
+    padding: 5px 9px;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 9px;
+    color: #f1f5f9;
+    font-size: 12.5px;
+}
+
+body.ui-modern .webview-ortho-select option {
+    background: #0f172a;
+    color: #f8fafc;
+}
+
+body.ui-modern #webview-preview-frame {
+    border: 2.5px dashed #22d3ee;
+    box-shadow: 0 0 0 9999px rgba(7, 11, 22, 0.54);
+    border-radius: 2px;
+}
+
+body.ui-modern .webview-preview-page-divider {
+    border-left: 2px dashed rgba(34, 211, 238, 0.85);
+    box-shadow: 0 0 8px rgba(6, 182, 212, 0.35);
+}
+
+body.ui-modern .webview-preview-page-badge {
+    background: rgba(15, 23, 42, 0.86);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(34, 211, 238, 0.65);
+    color: #bae6fd;
+    padding: 2px 9px;
+    border-radius: 999px;
+}
+
+body.ui-modern #webview-preview-hint {
+    background: rgba(15, 23, 42, 0.86);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
+    color: #e2e8f0;
+    font-size: 12.5px;
+    font-weight: 500;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+
+body.ui-modern #btn-webview-preview-flip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 9px 14px;
+    background: rgba(15, 23, 42, 0.88);
+    backdrop-filter: blur(16px) saturate(145%);
+    -webkit-backdrop-filter: blur(16px) saturate(145%);
+    border: 1px solid rgba(34, 211, 238, 0.45);
+    border-radius: 12px;
+    color: #f1f5f9;
+    font-weight: 600;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+    transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+body.ui-modern #btn-webview-preview-flip:hover {
+    background: rgba(6, 182, 212, 0.24);
+    border-color: rgba(34, 211, 238, 0.85);
+    color: #ffffff;
+    box-shadow: 0 12px 30px rgba(6, 182, 212, 0.28);
+}
+
+body.ui-modern #webview-preview-dims {
+    color: #cbd5e1;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+}
+
+body.ui-modern #btn-webview-preview-import {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 15px;
+    border-radius: 10px;
+    font-weight: 600;
+    background: linear-gradient(135deg, #06b6d4, #0891b2);
+    border: 1px solid rgba(103, 232, 249, 0.6);
+    color: #ffffff;
+    box-shadow: 0 4px 16px rgba(6, 182, 212, 0.34);
+}
+
+body.ui-modern #btn-webview-preview-import:hover:not(:disabled) {
+    background: linear-gradient(135deg, #22d3ee, #06b6d4);
+    border-color: rgba(165, 243, 252, 0.85);
+}
+
+body.ui-modern #btn-webview-preview-import:disabled {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.12);
+    color: rgba(148, 163, 184, 0.55);
+    box-shadow: none;
+}
+
+body.ui-modern #btn-webview-preview-cancel {
+    padding: 7px 13px;
+    border-radius: 10px;
+    font-weight: 600;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    color: #e2e8f0;
+}
+
+body.ui-modern #btn-webview-preview-cancel:hover {
+    background: rgba(255, 255, 255, 0.15);
+    color: #ffffff;
+}
+
+/* Adaptation ergonomique de WalonMap sur Mobile Moderne (portrait et paysage) */
+body.ui-modern.ui-mode-mobile #webview-container .webview-header {
+    padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px 10px;
+    gap: 7px;
+}
+
+body.ui-modern.ui-mode-mobile #webview-container .webview-title {
+    font-size: 13.5px;
+}
+
+body.ui-modern.ui-mode-mobile #webview-container .webview-search {
+    flex: 1 1 100%;
+    max-width: none;
+    min-width: 0;
+}
+
+body.ui-modern.ui-mode-mobile #webview-container .webview-layers {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    gap: 6px;
+    white-space: normal;
+}
+
+body.ui-modern.ui-mode-mobile #webview-container .webview-actions {
+    width: 100%;
+    justify-content: space-between;
+    gap: 5px;
+}
+
+body.ui-modern.ui-mode-mobile #webview-container #btn-webview-zoom-in,
+body.ui-modern.ui-mode-mobile #webview-container #btn-webview-zoom-out {
+    flex: 0 0 34px;
+    min-width: 34px;
+}
+
+body.ui-modern.ui-mode-mobile #webview-container #btn-webview-import {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 7px 9px;
+    font-size: 12px;
+    gap: 5px;
+}
+
+body.ui-modern.ui-mode-mobile #webview-container #btn-close-webview {
+    flex-shrink: 0;
+    padding: 7px 9px;
+    font-size: 12px;
+    gap: 4px;
+}
+
+body.ui-modern.ui-mode-mobile.mobile-landscape #webview-container .webview-header {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: calc(5px + env(safe-area-inset-top, 0px)) max(10px, env(safe-area-inset-right, 10px)) 5px max(10px, env(safe-area-inset-left, 10px));
+    gap: 6px;
+}
+
+body.ui-modern.ui-mode-mobile.mobile-landscape #webview-container .webview-search {
+    flex: 1 0 180px;
+}
+
+body.ui-modern.ui-mode-mobile.mobile-landscape #webview-container .webview-layers {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+}
+
+body.ui-modern.ui-mode-mobile.mobile-landscape #webview-container .webview-actions {
+    width: auto;
+    flex-shrink: 0;
+}
+
+body.ui-modern.ui-mode-mobile #webview-preview-bottombar {
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px)) 10px;
+}
+
+body.ui-modern.ui-mode-mobile #btn-webview-preview-flip {
+    right: 10px;
+    padding: 7px 11px;
+    font-size: 12px;
+}
+
+/* Encart flottant Google Street View harmonisé Glassmorphism */
+body.ui-modern #streetview-panel {
+    background: rgba(15, 23, 42, 0.94);
+    border: 1px solid var(--hud-border-strong);
+    border-radius: 14px;
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.58);
+    overflow: hidden;
+}
+
+body.ui-modern .streetview-panel-header {
+    background: rgba(15, 23, 42, 0.96);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    color: #f8fafc;
+}
+
+body.ui-modern .streetview-panel-actions button {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    color: #e2e8f0;
+    border-radius: 7px;
+}
+
+body.ui-modern .streetview-panel-actions button:hover {
+    background: rgba(6, 182, 212, 0.25);
+    border-color: rgba(34, 211, 238, 0.65);
+    color: #ffffff;
+}
+
+/* ============================================================================
+   INTERFACE MODERNE — HARMONISATION DU MODE GUIDÉ (#fg-welcome, #fg-bubble, etc.)
+   ============================================================================ */
+
+body.ui-modern #fg-welcome {
+    background: rgba(2, 6, 23, 0.68);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+}
+
+body.ui-modern #fg-welcome .fg-welcome-box {
+    background: rgba(15, 23, 42, 0.94);
+    backdrop-filter: blur(22px) saturate(150%);
+    -webkit-backdrop-filter: blur(22px) saturate(150%);
+    border: 1px solid var(--hud-border-strong);
+    border-radius: 18px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+    color: #f1f5f9;
+}
+
+body.ui-modern #fg-welcome h2 {
+    color: #22d3ee;
+}
+
+body.ui-modern .fg-welcome-choices button {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 14px;
+    transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+
+body.ui-modern .fg-welcome-choices button:hover {
+    background: rgba(6, 182, 212, 0.14);
+    border-color: rgba(34, 211, 238, 0.72);
+    transform: translateY(-1px);
+}
+
+body.ui-modern .fg-welcome-choices strong {
+    color: #22d3ee;
+}
+
+body.ui-modern .fg-welcome-choices span {
+    color: #cbd5e1;
+}
+
+body.ui-modern #fg-bubble {
+    background: rgba(15, 23, 42, 0.94);
+    backdrop-filter: blur(20px) saturate(150%);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+    border: 1px solid rgba(34, 211, 238, 0.55);
+    border-radius: 14px;
+    color: #f1f5f9;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.58);
+}
+
+body.ui-modern #fg-bubble .fg-titre {
+    color: #22d3ee;
+}
+
+body.ui-modern #fg-bubble button {
+    background: linear-gradient(135deg, #06b6d4, #0891b2);
+    border: 1px solid rgba(103, 232, 249, 0.55);
+    border-radius: 9px;
+    font-weight: 600;
+}
+
+body.ui-modern #fg-bubble button.fg-secondaire {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #e2e8f0;
+}
+
+body.ui-modern #fg-checklist {
+    background: rgba(15, 23, 42, 0.9);
+    backdrop-filter: blur(18px) saturate(145%);
+    -webkit-backdrop-filter: blur(18px) saturate(145%);
+    border: 1px solid var(--hud-border);
+    border-radius: 14px;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+    overflow: hidden;
+}
+
+body.ui-modern #fg-checklist .fg-cl-head {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    color: #f8fafc;
+}
+
+body.ui-modern #fg-checklist .fg-cl-item {
+    color: #94a3b8;
+}
+
+body.ui-modern #fg-checklist .fg-cl-item.fait {
+    color: #4ade80;
+}
+
+body.ui-modern #fg-checklist .fg-cl-item.encours {
+    color: #ffffff;
+    background: rgba(6, 182, 212, 0.18);
+}
+
+body.ui-modern #fg-checklist .fg-cl-foot {
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+body.ui-modern #fg-checklist .fg-cl-foot button {
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 8px;
+    color: #cbd5e1;
+}
+
+body.ui-modern #fg-checklist .fg-cl-foot button:hover {
+    border-color: rgba(34, 211, 238, 0.72);
+    background: rgba(6, 182, 212, 0.14);
+    color: #ffffff;
+}
+
+body.ui-modern #fg-toast {
+    background: rgba(15, 23, 42, 0.94);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(34, 211, 238, 0.55);
+    border-radius: 12px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
+}
+
+body.ui-modern .guide-halo {
+    animation: fg-halo-modern 1.4s ease-in-out infinite !important;
+}
+
+@keyframes fg-halo-modern {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.85), 0 0 16px rgba(6, 182, 212, 0.45); }
+    50% { box-shadow: 0 0 0 12px rgba(34, 211, 238, 0), 0 0 6px rgba(6, 182, 212, 0.2); }
+}
+
+/* Badges d'icônes inline dans les bulles du mode guidé et messages d'étapes (cohérents Classique / Moderne) */
+.fg-inline-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    margin: 0 1px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: #f8fafc;
+    font-weight: 600;
+    font-size: 0.92em;
+    vertical-align: middle;
+    line-height: 1.35;
+}
+
+.fg-inline-chip svg {
+    flex-shrink: 0;
+    color: #22d3ee;
+}
+
+.fg-inline-chip.accent {
+    background: rgba(6, 182, 212, 0.22);
+    border-color: rgba(34, 211, 238, 0.55);
+    color: #cffafe;
+}
+
+.fg-inline-chip.emerald {
+    background: rgba(16, 185, 129, 0.22);
+    border-color: rgba(52, 211, 153, 0.55);
+    color: #d1fae5;
+}
+
+.fg-inline-chip.emerald svg {
+    color: #34d399;
+}
+
+/* Callout voiture (#fg-car-callout) en mode Moderne : pointé horizontalement depuis la droite du dock gauche */
+#fg-car-callout.fg-car-callout-right {
+    flex-direction: row;
+    align-items: center;
+    animation: fg-arrow-bounce-x 0.9s ease-in-out infinite;
+}
+
+#fg-car-callout.fg-car-callout-right .fg-car-arrow {
+    margin-right: 4px;
+}
+
+#fg-car-callout.fg-car-callout-right .fg-car-label {
+    margin-top: 0;
+}
+
+@keyframes fg-arrow-bounce-x {
+    0%, 100% { transform: translate(0, -50%); }
+    50% { transform: translate(6px, -50%); }
+}

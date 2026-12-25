@@ -103,6 +103,11 @@
             // ✅ FIX : Ajouter LayerTransformManager pour gérer les poignées de redimensionnement
             const layerTransformManager = new window.PlanEditor.LayerTransformManager(state, layerManager, eventManager);
 
+            // ✨ Gestionnaire d'interface Classique / Moderne (Cockpit Glassmorphism Option 3)
+            const uiThemeManager = window.PlanEditor.UIThemeManager
+                ? new window.PlanEditor.UIThemeManager(state, uiManager, eventManager, exportManager)
+                : null;
+
             // 🎓 Mode guidé pour primo-utilisateurs (inactif en mode libre)
             const guideManager = window.PlanEditor.GuideManager
                 ? new window.PlanEditor.GuideManager(state)
@@ -132,6 +137,7 @@
                 projectionManager,
                 projectManager,
                 layerTransformManager,
+                uiThemeManager,
                 guideManager,
                 arModelsManager,
                 arSurveyManager
@@ -148,6 +154,11 @@
 
                 eventManager.init();
                 console.log('✅ Events initialisés');
+
+                if (uiThemeManager) {
+                    uiThemeManager.init();
+                    console.log('✅ UIThemeManager initialisé');
+                }
 
                 // 🎓 Démarrage du guide (modale de choix du mode 1re visite)
                 if (guideManager) {

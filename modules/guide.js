@@ -113,13 +113,63 @@
         '#btn-webview-preview-cancel'
     ];
 
+    // Chips d'icônes inline adaptatifs : rendent l'icône SVG exacte en interface Moderne
+    // et l'emoji/libellé d'origine en interface Classique pour une cohérence totale du guide.
+    const GUIDE_CHIPS = {
+        walonmap: {
+            modern: `<span class="fg-inline-chip"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>WalonMap</span>`,
+            classic: `le globe 🌍`
+        },
+        use_as_bg: {
+            modern: `<span class="fg-inline-chip accent"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Utiliser comme fond</span>`,
+            classic: `<strong>📥 Utiliser comme fond</strong>`
+        },
+        ortho_preview: {
+            modern: `<span class="fg-inline-chip"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>Aperçu ortho</span>`,
+            classic: `<strong>👁️ Aperçu ortho</strong>`
+        },
+        preview_import: {
+            modern: `<span class="fg-inline-chip accent"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Importer</span>`,
+            classic: `<strong>📥 Importer</strong>`
+        },
+        preview_flip: {
+            modern: `<span class="fg-inline-chip"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Pivoter 180°</span>`,
+            classic: `<strong>🔄 Pivoter 180°</strong>`
+        },
+        streetview: {
+            modern: `<span class="fg-inline-chip"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2.6"/><path d="M9.5 10h5l1 5h-1.8v4.5h-3.4V15H8.5z"/><ellipse cx="12" cy="21" rx="7" ry="1.6"/></svg>Street View</span>`,
+            classic: `ce bouton`
+        },
+        ar_survey: {
+            modern: `<span class="fg-inline-chip emerald"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3z"/><polyline points="4 7.5 12 12 20 7.5"/><line x1="12" y1="12" x2="12" y2="21"/></svg>Relevé AR</span>`,
+            classic: `<strong>📱AR</strong>`
+        },
+        baseline: {
+            modern: `<span class="fg-inline-chip"><svg width="14" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="18" x2="21" y2="18"/><line x1="3" y1="15" x2="3" y2="21"/><line x1="21" y1="15" x2="21" y2="21"/><text x="12" y="13" text-anchor="middle" fill="currentColor" stroke="none" font-family="system-ui, sans-serif" font-size="10.5" font-weight="700">LB</text></svg>Ligne de base</span>`,
+            classic: `<strong>Ligne de base (LB)</strong>`
+        },
+        save: {
+            modern: `<span class="fg-inline-chip"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>Sauvegarder</span>`,
+            classic: `<strong>💾</strong>`
+        },
+        export_pdf: {
+            modern: `<span class="fg-inline-chip accent"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Exporter PDF</span>`,
+            classic: `<strong>Exporter en PDF</strong>`
+        }
+    };
+
     // Étapes du parcours. advanceOn : sélecteur dont un clic termine l'étape ;
     // event : CustomEvent terminant l'étape ; wait : prédicat de complétion.
+    // texte peut être une chaîne ou une fonction ({ modern, modernDesktop, chip }) => string.
     const STEPS = [
         {
             id: 'carte', list: 'carte', titre: 'Ouvrir la carte',
-            texte: "Bienvenue ! Cliquez sur le globe 🌍 pour ouvrir la carte Walonmap et chercher le lieu de l'accident.",
-            elem: () => (window.innerWidth <= 900 ? document.getElementById('mobile-btn-map') : document.getElementById('btn-toggle-webview')),
+            texte: ({ modern, chip }) => modern
+                ? `Bienvenue ! Cliquez sur le bouton ${chip('walonmap')} pour ouvrir la carte Walonmap et chercher le lieu de l'accident.`
+                : `Bienvenue ! Cliquez sur ${chip('walonmap')} pour ouvrir la carte Walonmap et chercher le lieu de l'accident.`,
+            elem: () => (document.body.classList.contains('ui-mode-mobile')
+                ? document.getElementById('mobile-nav-map')
+                : document.getElementById('btn-toggle-webview')),
             blocking: false, halo: true, advanceOn: '#btn-toggle-webview'
         },
         {
@@ -140,7 +190,7 @@
         },
         {
             id: 'importer', list: 'importer', titre: 'Centrer la vue',
-            texte: "Centrer la vue sur l'endroit voulu en la déplaçant à l'aide de la souris. Si un élément du plan affiché vous dérange, cliquez sur la flèche à côté de PICC pour décocher l'élément dérangeant. Une fois que vous êtes satisfait, appuyez sur le bouton Utiliser comme fond",
+            texte: ({ chip }) => `Centrez la vue sur l'endroit voulu en la déplaçant à l'aide de la souris. Si un élément du plan affiché vous dérange, cliquez sur la flèche <strong>▾</strong> à côté de <strong>PICC</strong> pour le décocher. Une fois satisfait, appuyez sur le bouton ${chip('use_as_bg')}.`,
             target: '#btn-webview-import', blocking: false, halo: true,
             webviewAllowed: ['.webview-picc-wrap', '#webview-layer-picc', '#btn-webview-picc-menu', '#btn-webview-zoom-in', '#btn-webview-zoom-out', '#btn-webview-import'],
             advanceOn: '#btn-webview-import'
@@ -172,7 +222,7 @@
         },
         {
             id: 'ortho', list: 'baseline', titre: "Choix de l'orthophoto",
-            texte: "Choisissez l'année de l'orthophoto (<strong>Vue du ciel</strong>, classée de la plus récente à la plus ancienne) qui accompagnera votre plan.<br><strong>Pourquoi changer d'année ?</strong> Sur la prise de vue la plus récente, des <strong>arbres en feuilles</strong>, des <strong>ombres portées</strong>, un <strong>chantier</strong> ou des <strong>véhicules stationnés</strong> peuvent masquer les marquages routiers. Sélectionnez une campagne plus ancienne (ou de printemps) puis cliquez sur <strong>👁️ Aperçu ortho</strong> pour vérifier en direct la visibilité de la chaussée avant d'importer.",
+            texte: ({ chip }) => `Choisissez l'année de l'orthophoto (<strong>Vue du ciel</strong>, classée de la plus récente à la plus ancienne) qui accompagnera votre plan.<br><strong>Pourquoi changer d'année ?</strong> Sur la prise de vue la plus récente, des <strong>arbres en feuilles</strong>, des <strong>ombres portées</strong>, un <strong>chantier</strong> ou des <strong>véhicules stationnés</strong> peuvent masquer les marquages routiers. Sélectionnez une campagne plus ancienne (ou de printemps) puis cliquez sur ${chip('ortho_preview')} pour vérifier en direct la visibilité de la chaussée avant d'importer.`,
             target: '#webview-preview-ortho-select', blocking: false, optionnelle: true,
             halo: ['#webview-preview-ortho-select', '#btn-webview-preview-toggle-ortho'],
             webviewAllowed: ['#webview-preview-ortho-select', '#btn-webview-preview-toggle-ortho'],
@@ -180,7 +230,7 @@
         },
         {
             id: 'cadrer', list: 'baseline', titre: 'Cadrer la zone',
-            texte: "Faites glisser l'image pour ne garder que l'image affichée dans le cadre en pointillé puis appuyez sur le bouton Importer. La ligne rouge en pointillés matérialise votre ligne de base. Le bouton pivoter 180° sert à orienter le plan pour que, de préférence, la ligne de base se trouve sous l'emplacement des véhicules afin d'afficher les distances en positif.",
+            texte: ({ chip }) => `Faites glisser l'image pour ne garder que la zone affichée dans le cadre en pointillé puis appuyez sur ${chip('preview_import')}. La ligne rouge en pointillés matérialise votre ligne de base. Le bouton ${chip('preview_flip')} sert à orienter le plan pour que, de préférence, la ligne de base se trouve sous l'emplacement des véhicules afin d'afficher les distances en positif.`,
             target: '#webview-preview-stage', blocking: false,
             webviewAllowed: ['#btn-webview-preview-import', '#btn-webview-preview-flip', '.webview-scale-btn', '.webview-format-btn', '.webview-ratio-btn', '#webview-preview-ortho-select', '#btn-webview-preview-toggle-ortho'],
             halo: ['#btn-webview-preview-import', '#btn-webview-preview-flip'],
@@ -194,14 +244,16 @@
             waitEvent: e => e.detail.state === 'ready_for_drawing'
         },
         {
-            id: 'calques', list: 'croquis', titre: 'Barre des calques',
-            texte: "Ci-dessous se trouvent les différentes couches du plan. Il est possible d'afficher ou de cacher les couches indépendamment les unes des autres.",
+            id: 'calques', list: 'croquis', titre: 'Panneau des calques',
+            texte: ({ modernDesktop }) => modernDesktop
+                ? "Dans le panneau <strong>Calques</strong> à droite se trouvent les différentes couches du plan. Il est possible d'afficher ou de cacher chaque couche indépendamment (et de replier ce panneau depuis son en-tête)."
+                : "Ci-dessous se trouvent les différentes couches du plan. Il est possible d'afficher ou de cacher les couches indépendamment les unes des autres.",
             target: '.layers-panel', blocking: false,
             boutons: [{ label: 'Compris', action: 'advance' }]
         },
         {
             id: 'vue-du-ciel', list: 'croquis', titre: 'Vue du ciel',
-            texte: "Le calque « Vue du ciel » est utile pour dessiner les marquages routiers qui ne se trouvent pas sur le calque de fond. Jouez avec la barre d'opacité pour vous faciliter la tâche. Appuyez sur l'icône en forme d'œil pour le rendre invisible avant d'exporter en PDF.",
+            texte: "Le calque « Vue du ciel » est utile pour dessiner les marquages routiers qui ne se trouvent pas sur le calque de fond. Jouez avec la barre d'opacité pour vous faciliter la tâche. Appuyez sur l'icône en forme d'œil (👁️) pour le rendre invisible avant d'exporter en PDF.",
             elem: g => g.trouverCalqueItem('Vue du ciel'), position: 'dessus',
             blocking: false,
             boutons: [{ label: 'Compris', action: 'advance' }]
@@ -215,19 +267,19 @@
         },
         {
             id: 'streetview', list: 'croquis', titre: 'Google Street View intégré',
-            texte: "Une fois la vue importée depuis Walonmap, ce bouton ouvre un <strong>encart Google Street View</strong> directement dans l'éditeur à l'adresse de l'accident. Très pratique pour vérifier les panneaux de signalisation, les marquages au sol ou les zones masquées par des arbres sans quitter votre plan.",
+            texte: ({ modern, chip }) => `Une fois la vue importée depuis Walonmap, ${modern ? `le bouton ${chip('streetview')}` : chip('streetview')} ouvre un <strong>encart Google Street View</strong> directement dans l'éditeur à l'adresse de l'accident. Très pratique pour vérifier les panneaux de signalisation, les marquages au sol ou les zones masquées par des arbres sans quitter votre plan.`,
             target: '#btn-open-streetview', blocking: false, optionnelle: true, halo: true,
             boutons: [{ label: 'Compris', action: 'advance' }]
         },
         {
             id: 'ar-terrain', list: 'croquis', titre: 'Relevé terrain en Réalité Augmentée',
-            texte: "Si vous avez relevé des coordonnées de véhicules et / ou de repères sur le terrain à l'aide de la version mobile de ce site, vous pouvez importer le fichier sauvegardé ici.",
+            texte: ({ chip }) => `Si vous avez relevé des coordonnées de véhicules et / ou de repères sur le terrain à l'aide de la version mobile de ce site, vous pouvez importer le fichier sauvegardé via ${chip('ar_survey')}.`,
             target: '#btn-ar-survey', blocking: false, optionnelle: true, halo: true,
             boutons: [{ label: 'Compris', action: 'advance' }]
         },
         {
             id: 'lb', list: 'croquis', titre: 'Tracer la ligne de base',
-            texte: "Aucune ligne de base n'a été importée depuis Walonmap. Cliquez sur l'outil <strong>Ligne de base (LB)</strong> ci-dessus pour la tracer sur votre plan : elle vous permettra ensuite d'ajouter et de positionner précisément les véhicules.",
+            texte: ({ modernDesktop, chip }) => `Aucune ligne de base n'a été importée depuis Walonmap. Cliquez sur l'outil ${chip('baseline')} ${modernDesktop ? 'dans la barre verticale à gauche' : 'ci-dessus'} pour la tracer sur votre plan : elle vous permettra ensuite d'ajouter et de positionner précisément les véhicules.`,
             target: '#btn-baseline', blocking: false, optionnelle: true, halo: true,
             boutons: [{ label: 'Plus tard', action: 'advance' }],
             advanceOn: '#btn-baseline',
@@ -235,21 +287,25 @@
         },
         {
             id: 'croquis', list: 'croquis', titre: 'Dessinez le croquis',
-            texte: "Utilisez les outils ci-dessus pour ajouter les marquages routiers et les véhicules sur votre plan. Passez votre souris sur les boutons pour afficher leur fonction.",
+            texte: ({ modernDesktop }) => modernDesktop
+                ? "Utilisez les outils de la barre verticale à gauche pour ajouter les marquages routiers et les véhicules sur votre plan. Passez votre souris sur chaque icône pour afficher sa fonction."
+                : "Utilisez les outils ci-dessus pour ajouter les marquages routiers et les véhicules sur votre plan. Passez votre souris sur les boutons pour afficher leur fonction.",
             target: '#main-tools', blocking: false, halo: '#btn-add-car',
             eviter: '#fg-car-callout',
             boutons: [{ label: 'Compris', action: 'advance' }]
         },
         {
             id: 'sauvegarde', list: 'sauvegarde', titre: 'Sauvegardez votre projet',
-            texte: "Pensez à sauvegarder régulièrement votre projet en cliquant sur le bouton ci-dessus",
+            texte: ({ modernDesktop, chip }) => modernDesktop
+                ? `Pensez à sauvegarder régulièrement votre projet en cliquant sur ${chip('save')} en haut à gauche.`
+                : `Pensez à sauvegarder régulièrement votre projet en cliquant sur le bouton ${chip('save')} ci-dessus.`,
             target: '#btn-save-project', blocking: false, halo: true,
             advanceOn: '#btn-save-project',
             boutons: [{ label: 'Continuer', action: 'advance' }]
         },
         {
             id: 'export', list: 'export', titre: 'Exportez en PDF',
-            texte: "Lorsque votre croquis est finalisé, cliquez sur le bouton <strong>Exporter en PDF</strong> ci-dessus. Pensez au préalable à masquer le calque « Vue du ciel » (icône 👁️) si vous ne souhaitez pas l'inclure dans le document final.",
+            texte: ({ modernDesktop, chip }) => `Lorsque votre croquis est finalisé, cliquez sur le bouton ${chip('export_pdf')} ${modernDesktop ? 'en haut à droite' : 'ci-dessus'}. Pensez au préalable à masquer le calque « Vue du ciel » (icône 👁️) si vous ne souhaitez pas l'inclure dans le document final.`,
             target: '#btn-export-pdf', blocking: false, halo: true, masquerChecklist: true,
             boutons: [{ label: 'Fermer', action: 'fermer' }],
             advanceOn: '#btn-export-pdf'
@@ -628,7 +684,7 @@ body.guided #btn-webview-import.fg-step-locked:hover {
             this.applyStepControlLocks(step);
 
             // Étape « lb » : affichée uniquement si aucune ligne de base n'a été importée
-            const texte = step.texte;
+            const texte = this.resolveStepText(step);
             if (step.onEntree === 'ignorer-si-lb' && this.editorHasBaseline()) {
                 this.setStep('croquis');
                 return;
@@ -651,6 +707,41 @@ body.guided #btn-webview-import.fg-step-locked:hover {
 
             // Complétion par prédicat (ex. preview ouverte)
             if (step.wait) this.pollWait(step);
+        }
+
+        isModernTheme() {
+            return document.body.classList.contains('ui-modern');
+        }
+
+        isModernDesktop() {
+            return document.body.classList.contains('ui-modern') && !document.body.classList.contains('ui-mode-mobile');
+        }
+
+        resolveStepText(step) {
+            if (!step) return '';
+            if (typeof step.texte !== 'function') return step.texte || '';
+            const modern = this.isModernTheme();
+            const modernDesktop = this.isModernDesktop();
+            const chip = (key) => {
+                const entry = GUIDE_CHIPS[key];
+                if (!entry) return '';
+                return modern ? entry.modern : entry.classic;
+            };
+            return step.texte({ modern, modernDesktop, chip });
+        }
+
+        // Rafraîchit immédiatement texte, icônes et positions lors d'un basculement Classique <-> Moderne
+        repositionner() {
+            if (this.mode !== 'guided' || !this.stepId) return;
+            const step = this.currentStep();
+            if (!step) return;
+            if (this.ui.bubble && this.ui.bubble.style.display !== 'none') {
+                const texteEl = this.ui.bubble.querySelector('.fg-texte');
+                if (texteEl) texteEl.innerHTML = this.resolveStepText(step);
+            }
+            this.updateCarCalloutPos();
+            this.placeBubble(step);
+            this.placeChecklist();
         }
 
         pollWait(step) {
@@ -710,6 +801,12 @@ body.guided #btn-webview-import.fg-step-locked:hover {
         // Positionne la bulle près de la cible
         placeBubble(step) {
             if (!step || this.mode !== 'guided') return;
+            if (['calques', 'vue-du-ciel', 'calque-dessin'].includes(step.id)) {
+                const tm = window.PlanEditor.instances && window.PlanEditor.instances.uiThemeManager;
+                if (tm && typeof tm.expandLayersPanel === 'function') {
+                    tm.expandLayersPanel();
+                }
+            }
             const { bubble } = this.ui;
             // cible : sélecteur CSS (target) ou fonction (elem) pour les
             // éléments dynamiques — lignes de la barre des calques
@@ -734,7 +831,8 @@ body.guided #btn-webview-import.fg-step-locked:hover {
             bubble.style.left = '0px';
             bubble.style.top = '0px';
             const bw = bubble.offsetWidth, bh = bubble.offsetHeight;
-            const left = Math.min(Math.max(10, rect.left), Math.max(10, innerWidth - bw - 10));
+
+            const isModernDesktop = this.isModernDesktop();
             let evRect = null;
             if (step.eviter) {
                 const ev = document.querySelector(step.eviter);
@@ -742,6 +840,54 @@ body.guided #btn-webview-import.fg-step-locked:hover {
                     evRect = ev.getBoundingClientRect();
                 }
             }
+
+            // 1. En Moderne Desktop, si la cible est dans le dock vertical gauche -> ouvrir à DROITE du dock
+            const leftDock = isModernDesktop && target && target.closest && target.closest('#modern-hud-left-dock');
+            if (leftDock) {
+                const dockRect = leftDock.getBoundingClientRect();
+                const left = Math.min(Math.max(10, dockRect.right + 14), Math.max(10, innerWidth - bw - 10));
+                const chevauche = t => !!evRect &&
+                    t < evRect.bottom + 8 && t + bh > evRect.top - 8 &&
+                    left < evRect.right + 8 && left + bw > evRect.left - 8;
+                const candidats = [
+                    Math.max(76, rect.top),
+                    evRect ? evRect.top - bh - 12 : Math.max(76, rect.top),
+                    evRect ? evRect.bottom + 12 : rect.bottom + 12,
+                    Math.max(76, (innerHeight - bh) / 2)
+                ];
+                let top = candidats[0];
+                for (const c of candidats) {
+                    const clamped = Math.min(Math.max(72, c), Math.max(72, innerHeight - bh - 14));
+                    top = clamped;
+                    if (!chevauche(clamped)) break;
+                }
+                bubble.style.left = `${left}px`;
+                bubble.style.top = `${top}px`;
+                bubble.style.visibility = 'visible';
+                return;
+            }
+
+            // 2. En Moderne Desktop, si la cible est la carte Calques (ou un calque dedans) -> ouvrir à GAUCHE de la carte
+            const layersPanel = isModernDesktop && target && (
+                (target.matches && target.matches('footer.layers-panel')) ||
+                (target.closest && target.closest('footer.layers-panel'))
+            );
+            if (layersPanel) {
+                const panelEl = target.matches && target.matches('footer.layers-panel') ? target : layersPanel;
+                const panelRect = panelEl.getBoundingClientRect();
+                const leftIfSide = panelRect.left - bw - 14;
+                if (leftIfSide >= 76) {
+                    const desiredTop = rect.top + (rect.height / 2) - (bh / 2);
+                    const top = Math.min(Math.max(74, desiredTop), Math.max(74, innerHeight - bh - 16));
+                    bubble.style.left = `${leftIfSide}px`;
+                    bubble.style.top = `${top}px`;
+                    bubble.style.visibility = 'visible';
+                    return;
+                }
+            }
+
+            // 3. Placement standard (haut/bas de la cible)
+            const left = Math.min(Math.max(10, rect.left), Math.max(10, innerWidth - bw - 10));
             const chevauche = t => !!evRect &&
                 t < evRect.bottom + 4 && t + bh > evRect.top - 4 &&
                 left < evRect.right + 4 && left + bw > evRect.left - 4;
@@ -802,10 +948,23 @@ body.guided #btn-webview-import.fg-step-locked:hover {
                 el.style.display = 'none';
                 return;
             }
+            const arrowEl = el.querySelector('.fg-car-arrow');
+            const leftDock = this.isModernDesktop() && btn.closest && btn.closest('#modern-hud-left-dock');
             const r = btn.getBoundingClientRect();
-            const cx = Math.max(120, Math.min(window.innerWidth - 120, r.left + r.width / 2));
-            el.style.left = cx + 'px';
-            el.style.top = (r.bottom + 6) + 'px';
+
+            if (leftDock) {
+                const dockRect = leftDock.getBoundingClientRect();
+                el.classList.add('fg-car-callout-right');
+                if (arrowEl) arrowEl.textContent = '◀';
+                el.style.left = (dockRect.right + 10) + 'px';
+                el.style.top = Math.max(82, Math.min(window.innerHeight - 40, r.top + r.height / 2)) + 'px';
+            } else {
+                el.classList.remove('fg-car-callout-right');
+                if (arrowEl) arrowEl.textContent = '▲';
+                const cx = Math.max(120, Math.min(window.innerWidth - 120, r.left + r.width / 2));
+                el.style.left = cx + 'px';
+                el.style.top = (r.bottom + 6) + 'px';
+            }
         }
 
         hideCarCallout() {
@@ -848,12 +1007,30 @@ body.guided #btn-webview-import.fg-step-locked:hover {
             this.placeChecklist();
         }
 
-        // Place la checklist sous le bord réel de la barre d'outils : celle-ci
-        // peut passer sur plusieurs lignes (flex-wrap) et la valeur fixe
-        // recouvrait les boutons « Exporter en PNG/PDF » situés à droite
+        // Place la checklist sous la barre active (haut-droite en aperçu WalonMap,
+        // sous le header en carte WalonMap, sous l'îlot haut-droite en Moderne, ou sous la toolbar en Classique)
         placeChecklist() {
             if (!this.ui.checklist) return;
-            const bar = document.querySelector('header.toolbar');
+            const webviewEl = document.getElementById('webview-container');
+            const previewEl = document.getElementById('webview-preview');
+            const webviewVisible = !!(webviewEl && webviewEl.style.display !== 'none');
+            const previewVisible = !!(webviewVisible && previewEl && previewEl.style.display !== 'none');
+
+            // Dans #webview-preview, #webview-preview-topbar est en BAS de l'écran (sous la stage) :
+            // ancrer la checklist en haut à droite de la stage pour ne jamais recouvrir Importer/Annuler
+            if (previewVisible) {
+                this.ui.checklist.style.top = '14px';
+                return;
+            }
+
+            let bar = null;
+            if (webviewVisible) {
+                bar = webviewEl.querySelector('.webview-header');
+            } else if (this.isModernDesktop()) {
+                bar = document.getElementById('modern-hud-top-right');
+            } else {
+                bar = document.querySelector('header.toolbar');
+            }
             const top = bar ? bar.getBoundingClientRect().bottom + 12 : 60;
             this.ui.checklist.style.top = `${Math.max(10, top)}px`;
         }
@@ -861,6 +1038,10 @@ body.guided #btn-webview-import.fg-step-locked:hover {
         // ========== ÉVÉNEMENTS ==========
 
         bindGlobalListeners() {
+            // Re-rendre icônes, textes et placements du guide instantanément si l'utilisateur change d'interface
+            document.addEventListener('ui-theme-changed', () => {
+                requestAnimationFrame(() => this.repositionner());
+            });
             // Complétion par CustomEvent (adresse, workflow)
             document.addEventListener('walonmap-address-selected', () => {
                 if (this.mode === 'guided' && this.stepId === 'lieu') {
