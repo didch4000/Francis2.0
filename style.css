@@ -8603,7 +8603,7 @@ body.ui-modern:not(.ui-mode-mobile) footer.layers-panel {
     bottom: 66px;
     right: 14px;
     width: 294px;
-    max-height: min(390px, calc(100vh - 154px));
+    max-height: min(520px, calc(100vh - 140px));
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -8759,8 +8759,9 @@ body.ui-modern:not(.ui-mode-mobile) #layers-list {
     align-items: stretch;
     gap: 6px;
     padding: 8px 10px 10px;
+    flex: 1 1 auto;
     min-height: 0;
-    max-height: 280px;
+    max-height: none;
     overflow-y: auto;
     overflow-x: hidden;
     scrollbar-width: thin;
