@@ -8096,6 +8096,23 @@ body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-left {
     flex-shrink: 0;
 }
 
+.modern-brand-logo {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    object-fit: cover;
+    flex-shrink: 0;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow: 0 0 10px rgba(6, 182, 212, 0.32);
+    display: block;
+}
+
+#mobile-topbar .modern-brand-logo {
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+}
+
 .modern-brand-name {
     font-size: 14px;
     font-weight: 700;
@@ -8113,16 +8130,6 @@ body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-center {
 }
 
 body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-center #btn-toggle-webview {
-    padding: 6px 11px;
-    background: rgba(255, 255, 255, 0.05);
-    border-color: rgba(255, 255, 255, 0.09);
-}
-
-body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-center #btn-open-streetview {
-    padding: 6px 11px;
-}
-
-body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-center #btn-ar-survey {
     padding: 6px 12px;
     background: linear-gradient(135deg, rgba(16, 185, 129, 0.28), rgba(5, 150, 105, 0.38));
     border: 1px solid rgba(52, 211, 153, 0.48);
@@ -8131,11 +8138,21 @@ body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-center #btn-ar-survey {
     box-shadow: 0 0 14px rgba(16, 185, 129, 0.18);
 }
 
-body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-center #btn-ar-survey:not(:disabled):hover {
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-center #btn-toggle-webview:not(:disabled):hover {
     background: linear-gradient(135deg, rgba(16, 185, 129, 0.42), rgba(5, 150, 105, 0.56));
     border-color: rgba(52, 211, 153, 0.8);
     color: #ffffff;
     box-shadow: 0 0 18px rgba(16, 185, 129, 0.32);
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-center #btn-open-streetview {
+    padding: 6px 11px;
+}
+
+body.ui-modern:not(.ui-mode-mobile) #modern-hud-top-center #btn-ar-survey {
+    padding: 6px 11px;
+    background: rgba(255, 255, 255, 0.05);
+    border-color: rgba(255, 255, 255, 0.09);
 }
 
 /* Badge Échelle & Plan imprimé + Popover */
