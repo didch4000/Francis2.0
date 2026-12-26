@@ -8833,7 +8833,6 @@
             overlay.id = 'ar-post-finish-save-modal';
             overlay.style.cssText = 'position:fixed;inset:0;z-index:20050;background:rgba(15,23,42,0.72);display:flex;align-items:center;justify-content:center;padding:16px;';
 
-            const canShare = (typeof navigator !== 'undefined' && typeof navigator.share === 'function');
             const isIOSAppClip = Boolean(this._isIOS && this._isIOSARLaunch);
             const safariReturnUrl = isIOSAppClip ? this._buildSafariReturnUrl(this.currentSurvey) : null;
 
@@ -8845,21 +8844,16 @@
                 '<p style="margin:0 0 6px 0;font-size:13px;color:#38bdf8;font-weight:600;">' + summaryTxt + '</p>' +
                 '<p style="margin:0 0 18px 0;font-size:13px;color:#cbd5e1;line-height:1.45;">' +
                     (isIOSAppClip
-                        ? 'Enregistrez ce relevé dans <strong>Fichiers</strong> / <strong>AirDrop</strong> ou transférez-le directement dans <strong>Safari</strong> pour le caler sur votre plan.'
-                        : 'Téléchargez le fichier <code>.json</code> ou partagez ce relevé vers votre PC / un collègue (partage système, lien direct, QR Code, e-mail, WhatsApp).') +
+                        ? 'Téléchargez le relevé <code>.json</code>, envoyez-le par e-mail, copiez le JSON ou ouvrez-le directement dans <strong>Safari</strong>.'
+                        : 'Téléchargez le fichier <code>.json</code>, envoyez-le par e-mail ou copiez le JSON brut pour l\'importer sur PC.') +
                 '</p>' +
                 '<div style="display:flex;flex-direction:column;gap:8px;">' +
-                    (isIOSAppClip && canShare
-                        ? '<button type="button" id="ar-post-save-share" class="ar-btn primary" style="width:100%;padding:11px 14px;font-size:14px;">📤 Enregistrer dans Fichiers / Partager (.json)</button>'
-                        : '') +
                     (safariReturnUrl
-                        ? '<a id="ar-post-open-safari" href="' + escapeHtml(safariReturnUrl) + '" target="_blank" rel="noopener" class="ar-btn secondary" style="width:100%;padding:10px 14px;font-size:14px;text-decoration:none;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;">🌐 Ouvrir dans Safari (caler sur le plan)</a>'
+                        ? '<a id="ar-post-open-safari" href="' + escapeHtml(safariReturnUrl) + '" target="_blank" rel="noopener" class="ar-btn primary" style="width:100%;padding:11px 14px;font-size:14px;text-decoration:none;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;">🌐 Ouvrir dans Safari (caler sur le plan)</a>'
                         : '') +
-                    '<button type="button" id="ar-post-save-download" class="ar-btn ' + (isIOSAppClip && canShare ? 'secondary' : 'primary') + '" style="width:100%;padding:11px 14px;font-size:14px;">💾 Télécharger le fichier (.json)</button>' +
-                    (!isIOSAppClip && canShare
-                        ? '<button type="button" id="ar-post-save-share" class="ar-btn secondary" style="width:100%;padding:10px 14px;font-size:14px;">📤 Partage rapide (AirDrop / WhatsApp / Mail…)</button>'
-                        : '') +
-                    '<button type="button" id="ar-post-open-share-hub" class="ar-btn secondary" style="width:100%;padding:10px 14px;font-size:13.5px;">🔗 Plus d\'options (Lien direct, QR Code, Mail, JSON…)</button>' +
+                    '<button type="button" id="ar-post-save-download" class="ar-btn ' + (safariReturnUrl ? 'secondary' : 'primary') + '" style="width:100%;padding:11px 14px;font-size:14px;">💾 Télécharger .json</button>' +
+                    '<button type="button" id="ar-post-save-email" class="ar-btn secondary" style="width:100%;padding:10px 14px;font-size:14px;">✉️ Envoyer par e-mail</button>' +
+                    '<button type="button" id="ar-post-copy-json" class="ar-btn secondary" style="width:100%;padding:10px 14px;font-size:14px;">{ } Copier le JSON brut</button>' +
                     '<button type="button" id="ar-post-save-later" class="ar-btn cancel" style="width:100%;padding:9px 14px;font-size:13px;">Plus tard</button>' +
                 '</div>';
             overlay.appendChild(card);
@@ -8867,17 +8861,19 @@
 
             const close = () => overlay.remove();
             const btnDl = card.querySelector('#ar-post-save-download');
-            const btnShare = card.querySelector('#ar-post-save-share');
-            const btnShareHub = card.querySelector('#ar-post-open-share-hub');
+            const btnEmail = card.querySelector('#ar-post-save-email');
+            const btnCopy = card.querySelector('#ar-post-copy-json');
             const btnLater = card.querySelector('#ar-post-save-later');
             if (btnDl) btnDl.addEventListener('click', () => { this.downloadCurrentSurvey(); close(); });
-            if (btnShare) btnShare.addEventListener('click', async () => {
-                const res = await this.shareCurrentSurvey({ fallbackToModal: true });
-                if (res && res.ok) close();
-            });
-            if (btnShareHub) btnShareHub.addEventListener('click', () => {
-                close();
-                this.openShareModal();
+            if (btnEmail) btnEmail.addEventListener('click', () => { this.sendCurrentSurveyByEmail(); close(); });
+            if (btnCopy) btnCopy.addEventListener('click', async () => {
+                const ok = await this._copyTextToClipboard(JSON.stringify(this.currentSurvey, null, 2));
+                if (ok) {
+                    alert('JSON brut copié dans le presse-papiers.');
+                    close();
+                } else {
+                    alert('Impossible de copier automatiquement. Utilisez Télécharger .json.');
+                }
             });
             if (btnLater) btnLater.addEventListener('click', close);
             overlay.addEventListener('click', (e) => {
@@ -9178,56 +9174,18 @@
             return filename;
         }
 
-        async shareCurrentSurvey(options = {}) {
-            if (!this.currentSurvey) return { ok: false, error: 'Aucun relevé chargé' };
-            const json = JSON.stringify(this.currentSurvey, null, 2);
-            const filename = this._getSurveyFilename(this.currentSurvey);
-            const title = this.currentSurvey.name
-                ? `Relevé AR — ${this.currentSurvey.name}`
-                : 'Relevé AR Francis 2.0';
-            const shortText = `Relevé terrain AR (${this.currentSurvey.vehicles.length} véhicule(s), base ${formatM(this.currentSurvey.anchorDistanceM)})`;
-
-            if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-                // Essai 1 : fichier .json (MIME application/json) puis fallback MIME text/plain (contourne les blocages Android/WhatsApp/Mail)
-                const mimeCandidates = ['application/json', 'text/plain'];
-                for (const mime of mimeCandidates) {
-                    try {
-                        const file = new File([json], filename, { type: mime });
-                        if (typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] })) {
-                            await navigator.share({ title, text: shortText, files: [file] });
-                            return { ok: true, method: 'file:' + mime, filename };
-                        }
-                    } catch (err) {
-                        if (err && err.name === 'AbortError') {
-                            return { ok: false, aborted: true };
-                        }
-                        // Essayer le MIME suivant ou le partage par lien
-                    }
-                }
-
-                // Essai 2 : partage du lien direct + résumé si le partage de fichier est refusé par le navigateur/OS
-                try {
-                    const shareUrl = await this._buildDirectShareUrl(this.currentSurvey);
-                    if (shareUrl) {
-                        await navigator.share({ title, text: shortText, url: shareUrl });
-                        return { ok: true, method: 'url' };
-                    }
-                } catch (err) {
-                    if (err && err.name === 'AbortError') {
-                        return { ok: false, aborted: true };
-                    }
-                }
-            }
-
-            if (options.fallbackToModal) {
-                this.openShareModal();
-                return { ok: false, openedModal: true };
-            }
-            this.downloadCurrentSurvey();
-            return { ok: true, method: 'download', filename };
+        sendCurrentSurveyByEmail() {
+            if (!this.currentSurvey) return false;
+            const s = this.currentSurvey;
+            const filename = this._getSurveyFilename(s);
+            const subject = s.name ? `Relevé AR — ${s.name}` : 'Relevé terrain AR — Francis 2.0';
+            const body = this._buildSurveyTextSummary(s, null)
+                + `\n\nFichier à joindre : ${filename}\n(Téléchargez le fichier .json ou collez le JSON brut depuis Francis 2.0.)`;
+            window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+            return true;
         }
 
-        async openShareModal() {
+        openShareModal() {
             if (!this.currentSurvey) return;
             const existing = document.getElementById('ar-share-modal');
             if (existing) existing.remove();
@@ -9244,7 +9202,6 @@
             if (s.markings && s.markings.length) parts.push(`${s.markings.length} marquage${s.markings.length > 1 ? 's' : ''}`);
             const summaryLine = (parts.length ? parts.join(' • ') : 'Relevé prêt') + ` • ${sizeKb} Ko`;
 
-            const canNativeShare = (typeof navigator !== 'undefined' && typeof navigator.share === 'function');
             const initialFilename = this._getSurveyFilename(s);
             const initialBaseName = s.name || initialFilename.replace(/\.json$/i, '');
 
@@ -9274,62 +9231,28 @@
                 <div id="ar-share-feedback" class="ar-share-feedback" style="display: none;"></div>
 
                 <div class="ar-share-grid">
-                    ${canNativeShare ? `
-                    <button type="button" id="ar-share-act-native" class="ar-share-tile primary">
-                        <span class="ar-share-tile-ico">📤</span>
-                        <span class="ar-share-tile-title">Partage système (.json)</span>
-                        <span class="ar-share-tile-sub">AirDrop, Quick Share, WhatsApp, Drive, Mail…</span>
-                    </button>` : ''}
-                    <button type="button" id="ar-share-act-download" class="ar-share-tile${canNativeShare ? '' : ' primary'}">
+                    <button type="button" id="ar-share-act-download" class="ar-share-tile primary">
                         <span class="ar-share-tile-ico">💾</span>
-                        <span class="ar-share-tile-title">Télécharger .json</span>
-                        <span class="ar-share-tile-sub" id="ar-share-dl-sub">${escapeHtml(initialFilename)}</span>
-                    </button>
-                    <button type="button" id="ar-share-act-link" class="ar-share-tile">
-                        <span class="ar-share-tile-ico">🔗</span>
-                        <span class="ar-share-tile-title">Copier le lien direct</span>
-                        <span class="ar-share-tile-sub" id="ar-share-link-sub">Préparation du lien compressé…</span>
-                    </button>
-                    <button type="button" id="ar-share-act-qr" class="ar-share-tile">
-                        <span class="ar-share-tile-ico">📱</span>
-                        <span class="ar-share-tile-title">QR Code (GSM ↔ PC)</span>
-                        <span class="ar-share-tile-sub" id="ar-share-qr-sub">Scanner pour ouvrir sans fichier</span>
+                        <span class="ar-share-tile-body">
+                            <span class="ar-share-tile-title">Télécharger .json</span>
+                            <span class="ar-share-tile-sub" id="ar-share-dl-sub">${escapeHtml(initialFilename)}</span>
+                        </span>
                     </button>
                     <button type="button" id="ar-share-act-email" class="ar-share-tile">
                         <span class="ar-share-tile-ico">✉️</span>
-                        <span class="ar-share-tile-title">Envoyer par e-mail</span>
-                        <span class="ar-share-tile-sub">Résumé complet + lien direct</span>
-                    </button>
-                    <button type="button" id="ar-share-act-whatsapp" class="ar-share-tile">
-                        <span class="ar-share-tile-ico">💬</span>
-                        <span class="ar-share-tile-title">Partager sur WhatsApp</span>
-                        <span class="ar-share-tile-sub">Résumé + lien ouvrable en 1 clic</span>
+                        <span class="ar-share-tile-body">
+                            <span class="ar-share-tile-title">Envoyer par e-mail</span>
+                            <span class="ar-share-tile-sub">Ouvre le client mail avec le résumé du relevé</span>
+                        </span>
                     </button>
                     <button type="button" id="ar-share-act-copy-json" class="ar-share-tile">
                         <span class="ar-share-tile-ico">{ }</span>
-                        <span class="ar-share-tile-title">Copier le JSON brut</span>
-                        <span class="ar-share-tile-sub">À coller dans l'onglet Import</span>
-                    </button>
-                    <button type="button" id="ar-share-act-copy-summary" class="ar-share-tile">
-                        <span class="ar-share-tile-ico">📝</span>
-                        <span class="ar-share-tile-title">Copier le résumé texte</span>
-                        <span class="ar-share-tile-sub">GPS, base et dimensions (PV / rapport)</span>
+                        <span class="ar-share-tile-body">
+                            <span class="ar-share-tile-title">Copier le JSON brut</span>
+                            <span class="ar-share-tile-sub">À coller directement dans « Coller un JSON »</span>
+                        </span>
                     </button>
                 </div>
-
-                <div id="ar-share-qr-panel" class="ar-share-qr-panel" style="display: none;">
-                    <div class="ar-share-qr-canvas-wrap">
-                        <canvas id="ar-share-qr-canvas"></canvas>
-                    </div>
-                    <div id="ar-share-qr-info" class="ar-share-qr-info"></div>
-                    <div class="ar-share-qr-actions">
-                        <button type="button" id="ar-share-qr-download" class="ar-btn secondary small">💾 Enregistrer le QR (.png)</button>
-                    </div>
-                </div>
-
-                <p class="ar-share-privacy-note">
-                    🔒 <strong>100 % local et confidentiel</strong> : le lien direct et le QR Code encodent le relevé compressé dans l'URL (après <code>#</code>) sans envoyer aucune donnée sur un serveur.
-                </p>
             `;
 
             overlay.appendChild(card);
@@ -9351,63 +9274,6 @@
 
             const nameInput = card.querySelector('#ar-share-filename-input');
             const dlSub = card.querySelector('#ar-share-dl-sub');
-            const linkSub = card.querySelector('#ar-share-link-sub');
-            const qrSub = card.querySelector('#ar-share-qr-sub');
-            const qrPanel = card.querySelector('#ar-share-qr-panel');
-            const qrCanvas = card.querySelector('#ar-share-qr-canvas');
-            const qrInfo = card.querySelector('#ar-share-qr-info');
-            const btnQrDownload = card.querySelector('#ar-share-qr-download');
-
-            let cachedShareUrl = null;
-            let qrRendered = false;
-
-            const refreshEncodedUrl = async () => {
-                cachedShareUrl = await this._buildDirectShareUrl(s);
-                if (linkSub) {
-                    linkSub.textContent = cachedShareUrl
-                        ? `Ouvrable en 1 clic (${cachedShareUrl.length} car.)`
-                        : 'Relevé trop volumineux pour un lien — utilisez .json';
-                }
-                const qrOk = Boolean(cachedShareUrl && cachedShareUrl.length <= 2200 && window.PlanEditor.QRMini);
-                if (qrSub) {
-                    qrSub.textContent = qrOk
-                        ? 'Scanner avec la caméra (hors-ligne)'
-                        : 'Relevé trop dense pour un QR Code — utilisez .json ou lien';
-                }
-                if (qrRendered && qrPanel && qrPanel.style.display !== 'none') {
-                    renderQrIfPossible();
-                }
-            };
-
-            const renderQrIfPossible = () => {
-                if (!qrPanel || !qrCanvas || !qrInfo) return false;
-                if (!cachedShareUrl) {
-                    showFeedback('Ce relevé est trop volumineux pour un QR Code. Utilisez le fichier .json.', 'warn');
-                    return false;
-                }
-                const QR = window.PlanEditor.QRMini;
-                if (!QR) {
-                    showFeedback('Module QR Code indisponible.', 'warn');
-                    return false;
-                }
-                if (cachedShareUrl.length > 2400) {
-                    showFeedback(`Lien trop long pour un QR lisible (${cachedShareUrl.length} car.). Utilisez « Copier le lien direct » ou le fichier .json.`, 'warn');
-                    return false;
-                }
-                const res = QR.renderToCanvas(qrCanvas, cachedShareUrl, {
-                    ecl: cachedShareUrl.length <= 900 ? 'M' : 'L',
-                    pixelSize: 280,
-                    quietZone: 4
-                });
-                if (!res) {
-                    showFeedback('Impossible de générer le QR Code pour ce relevé. Utilisez le fichier .json.', 'warn');
-                    return false;
-                }
-                qrRendered = true;
-                qrPanel.style.display = 'flex';
-                qrInfo.textContent = `QR version ${res.version} (${cachedShareUrl.length} car.) — Scannez avec un smartphone pour ouvrir directement ce relevé dans Francis 2.0.`;
-                return true;
-            };
 
             if (nameInput) {
                 nameInput.addEventListener('input', () => {
@@ -9415,27 +9281,12 @@
                     if (val) s.name = val;
                     else delete s.name;
                     if (dlSub) dlSub.textContent = this._getSurveyFilename(s);
-                    refreshEncodedUrl();
                 });
             }
-
-            refreshEncodedUrl();
 
             card.querySelector('#ar-share-close-btn')?.addEventListener('click', close);
             overlay.addEventListener('click', (e) => {
                 if (window.PlanEditor.isGenuineBackdropClick ? window.PlanEditor.isGenuineBackdropClick(e, overlay) : (e.target === overlay)) close();
-            });
-
-            card.querySelector('#ar-share-act-native')?.addEventListener('click', async () => {
-                const res = await this.shareCurrentSurvey({ fallbackToModal: false });
-                if (res && res.aborted) return;
-                if (res && res.ok) {
-                    showFeedback(res.method === 'url'
-                        ? '✓ Partage du lien direct ouvert.'
-                        : `✓ Fichier ${res.filename || '.json'} partagé.`);
-                } else {
-                    showFeedback('Partage système non supporté sur cet appareil — utilisez Télécharger .json ou Lien direct.', 'warn');
-                }
             });
 
             card.querySelector('#ar-share-act-download')?.addEventListener('click', () => {
@@ -9443,60 +9294,9 @@
                 showFeedback(`✓ Fichier téléchargé : ${fn}`);
             });
 
-            card.querySelector('#ar-share-act-link')?.addEventListener('click', async () => {
-                if (!cachedShareUrl) await refreshEncodedUrl();
-                if (!cachedShareUrl) {
-                    showFeedback('Ce relevé est trop volumineux pour un lien direct. Téléchargez le fichier .json.', 'warn');
-                    return;
-                }
-                const ok = await this._copyTextToClipboard(cachedShareUrl);
-                showFeedback(ok
-                    ? '✓ Lien direct copié ! Envoyez-le par mail, Teams ou WhatsApp pour ouvrir le relevé en 1 clic.'
-                    : 'Impossible de copier automatiquement dans le presse-papiers.', ok ? 'ok' : 'warn');
-            });
-
-            card.querySelector('#ar-share-act-qr')?.addEventListener('click', async () => {
-                if (!cachedShareUrl) await refreshEncodedUrl();
-                if (qrPanel && qrPanel.style.display !== 'none') {
-                    qrPanel.style.display = 'none';
-                    return;
-                }
-                renderQrIfPossible();
-            });
-
-            if (btnQrDownload) {
-                btnQrDownload.addEventListener('click', () => {
-                    if (!qrCanvas || !qrRendered) return;
-                    const a = document.createElement('a');
-                    a.href = qrCanvas.toDataURL('image/png');
-                    a.download = this._getSurveyFilename(s).replace(/\.json$/i, '-qr.png');
-                    document.body.appendChild(a);
-                    a.click();
-                    document.body.removeChild(a);
-                    showFeedback('✓ Image QR Code (.png) enregistrée.');
-                });
-            }
-
-            card.querySelector('#ar-share-act-email')?.addEventListener('click', async () => {
-                if (!cachedShareUrl) await refreshEncodedUrl();
-                const subject = s.name ? `Relevé AR — ${s.name}` : 'Relevé terrain AR — Francis 2.0';
-                const canEmbedLinkInMailto = Boolean(cachedShareUrl && cachedShareUrl.length <= 1500);
-                let body = this._buildSurveyTextSummary(s, canEmbedLinkInMailto ? cachedShareUrl : null);
-                if (!canEmbedLinkInMailto) {
-                    body += '\n\n(Joignez le fichier .json téléchargé ou collez le lien direct copié depuis Francis 2.0.)';
-                }
-                window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-                showFeedback(canEmbedLinkInMailto
-                    ? '✓ Client e-mail ouvert avec le résumé et le lien direct.'
-                    : '✓ Client e-mail ouvert (pensez à joindre le .json ou coller le lien).');
-            });
-
-            card.querySelector('#ar-share-act-whatsapp')?.addEventListener('click', async () => {
-                if (!cachedShareUrl) await refreshEncodedUrl();
-                const canEmbedLink = Boolean(cachedShareUrl && cachedShareUrl.length <= 3500);
-                const text = this._buildSurveyTextSummary(s, canEmbedLink ? cachedShareUrl : null);
-                window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
-                showFeedback('✓ Ouverture de WhatsApp avec le résumé et le lien direct.');
+            card.querySelector('#ar-share-act-email')?.addEventListener('click', () => {
+                this.sendCurrentSurveyByEmail();
+                showFeedback('✓ Client e-mail ouvert (pensez à joindre le fichier .json téléchargé).');
             });
 
             card.querySelector('#ar-share-act-copy-json')?.addEventListener('click', async () => {
@@ -9504,15 +9304,6 @@
                 showFeedback(ok
                     ? '✓ Contenu JSON copié dans le presse-papiers.'
                     : 'Impossible de copier automatiquement le JSON.', ok ? 'ok' : 'warn');
-            });
-
-            card.querySelector('#ar-share-act-copy-summary')?.addEventListener('click', async () => {
-                if (!cachedShareUrl) await refreshEncodedUrl();
-                const text = this._buildSurveyTextSummary(s, cachedShareUrl && cachedShareUrl.length <= 3500 ? cachedShareUrl : null);
-                const ok = await this._copyTextToClipboard(text);
-                showFeedback(ok
-                    ? '✓ Résumé texte copié (prêt à coller dans un PV ou un e-mail).'
-                    : 'Impossible de copier automatiquement le résumé.', ok ? 'ok' : 'warn');
             });
         }
 
@@ -9576,12 +9367,12 @@
             card.innerHTML = `
                 <div class="ar-share-header">
                     <div>
-                        <h3>📋 Coller un relevé AR</h3>
-                        <div class="ar-share-subtitle">Collez un lien direct (<code>#ar_survey=…</code>) ou le texte <code>.json</code> copié depuis le smartphone.</div>
+                        <h3>📋 Coller un relevé AR (.json)</h3>
+                        <div class="ar-share-subtitle">Collez le contenu <code>.json</code> brut copié depuis le smartphone.</div>
                     </div>
                     <button type="button" class="ar-share-close" id="ar-paste-close-btn" title="Fermer">×</button>
                 </div>
-                <textarea id="ar-paste-textarea" class="ar-paste-textarea" rows="6" placeholder="Collez ici le lien direct Francis 2.0 ou le contenu JSON du relevé…"></textarea>
+                <textarea id="ar-paste-textarea" class="ar-paste-textarea" rows="6" placeholder="Collez ici le contenu JSON du relevé…"></textarea>
                 <div class="ar-paste-actions">
                     <button type="button" id="ar-paste-cancel-btn" class="ar-btn cancel">Annuler</button>
                     <button type="button" id="ar-paste-confirm-btn" class="ar-btn primary">📥 Importer ce relevé</button>

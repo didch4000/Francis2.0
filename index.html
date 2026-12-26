@@ -1434,13 +1434,13 @@
                     </div>
                     <div class="ar-card ar-import-card" id="ar-import-dropzone">
                         <h3>2. Sur le plan (PC, Android ou iPhone)</h3>
-                        <p>Importez un relevé AR (<code>.json</code>), <strong>glissez-déposez</strong> le fichier ici ou collez un <strong>lien direct / JSON</strong> reçu depuis le terrain.</p>
+                        <p>Importez un relevé AR (<code>.json</code>), <strong>glissez-déposez</strong> le fichier ici ou collez le <strong>JSON brut</strong> copié depuis le terrain.</p>
                         <div class="ar-import-actions">
                             <button type="button" id="btn-ar-import-json" class="ar-btn secondary">
                                 📂 Importer .json
                             </button>
-                            <button type="button" id="btn-ar-paste-json" class="ar-btn secondary" title="Coller un lien direct (#ar_survey=...) ou un contenu JSON depuis le presse-papiers">
-                                📋 Coller JSON / lien
+                            <button type="button" id="btn-ar-paste-json" class="ar-btn secondary" title="Coller le contenu JSON brut d'un relevé AR depuis le presse-papiers">
+                                📋 Coller un JSON
                             </button>
                         </div>
                         <input type="file" id="ar-survey-file-input" accept=".json,.txt,application/json,text/plain" style="display: none;">
@@ -2138,7 +2138,6 @@
     <script src="modules/guide.js?v=20261223-120158"></script>
     <!-- 2bis-ar. Relevé véhicules en Réalité Augmentée (WebXR Android & iPhone via Variant Launch) -->
     <script src="modules/ar-models.js?v=20261223-120158"></script>
-    <script src="modules/qr-mini.js?v=20261223-120158"></script>
     <script src="modules/ar-survey.js?v=20261223-120158"></script>
     <!-- 3. Enfin l'initialisation -->
     <script src="app.js?v=20261223-120158"></script>
