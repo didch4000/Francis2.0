@@ -689,8 +689,17 @@
 
         ensureCursorOnTop() {
             // Mettre à jour les z-index CSS pour s'assurer que le curseur reste visible
+            // En mode Moderne ou Plein Écran, le positionnement fixed + z-index est piloté par style.css
             const canvasContainer = document.getElementById('canvas-container');
-            if (canvasContainer) {
+            if (!canvasContainer) return;
+            const isFullCanvas = (
+                document.body.classList.contains('ui-modern') &&
+                !document.body.classList.contains('ui-mode-mobile')
+            ) || document.body.classList.contains('fullscreen-active');
+            if (isFullCanvas) {
+                canvasContainer.style.removeProperty('position');
+                canvasContainer.style.removeProperty('z-index');
+            } else {
                 canvasContainer.style.position = 'relative';
                 canvasContainer.style.zIndex = '1000';
             }
@@ -1066,6 +1075,17 @@
 
         // MÉTHODE CORRIGÉE : startDrawing avec debug curseur
 startDrawing(canvas, pointer) {
+    // Nettoyer tout guide temporaire précédent pour éviter les tracés pointillés orphelins
+    const prevCanvas = this.state.drawingCanvas || canvas;
+    if (this.state.guideShape && prevCanvas) {
+        prevCanvas.remove(this.state.guideShape);
+        this.state.guideShape = null;
+    }
+    if (this.state.guideMeasureText && prevCanvas) {
+        prevCanvas.remove(this.state.guideMeasureText);
+        this.state.guideMeasureText = null;
+    }
+
     this.state.isDrawing = true;
     this.state.startPoint = pointer;
     this.state.drawingCanvas = canvas; // Mémoriser le canvas de dessin

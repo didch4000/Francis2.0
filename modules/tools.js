@@ -4217,6 +4217,7 @@ debugCursor() {
 
         // FORCER les propriétés anti-curseur directement sur les boutons
         forceButtonProperties() {
+            const isModern = document.body.classList.contains('ui-modern') && !document.body.classList.contains('ui-mode-mobile');
             const buttons = [
                 document.getElementById('btn-save-project'),
                 document.getElementById('btn-load-project'),
@@ -4228,8 +4229,13 @@ debugCursor() {
                     // Forcer les propriétés directement via JavaScript
                     button.style.setProperty('cursor', 'pointer', 'important');
                     button.style.setProperty('pointer-events', 'auto', 'important');
-                    button.style.setProperty('z-index', '10001', 'important');
-                    button.style.setProperty('position', 'relative', 'important');
+                    if (isModern) {
+                        button.style.removeProperty('z-index');
+                        button.style.removeProperty('position');
+                    } else {
+                        button.style.setProperty('z-index', '10001', 'important');
+                        button.style.setProperty('position', 'relative', 'important');
+                    }
                     
                     // Supprimer toutes les classes de curseur personnalisé
                     button.classList.remove('layer-move-cursor', 'scale-cursor', 'draw-cursor', 'select-cursor');
@@ -4248,15 +4254,15 @@ debugCursor() {
                 console.log('💉 [PROJECT TOOLS] CSS existant supprimé, réinjection forcée');
             }
 
-            // Créer un nouveau style element avec une spécificité maximale
+            // Créer un nouveau style element scopé au mode Classique pour préserver le thème Moderne
             const style = document.createElement('style');
             style.id = 'project-buttons-ultimate-style';
             style.innerHTML = `
-                /* SOLUTION ULTIME - Spécificité maximale pour les boutons projet */
-                #btn-save-project.project-btn-active,
-                #btn-load-project.project-btn-active,
-                #btn-new-project.project-btn-active,
-                #project-tools .project-btn-active {
+                /* SOLUTION ULTIME - Spécificité maximale pour les boutons projet (mode Classique uniquement) */
+                body:not(.ui-modern) #btn-save-project.project-btn-active,
+                body:not(.ui-modern) #btn-load-project.project-btn-active,
+                body:not(.ui-modern) #btn-new-project.project-btn-active,
+                body:not(.ui-modern) #project-tools .project-btn-active {
                     background: #3c3c3c !important;
                     border: 1px solid #555 !important;
                     color: #eee !important;
@@ -4268,16 +4274,16 @@ debugCursor() {
                     transition: background-color 0.2s ease !important;
                 }
 
-                #btn-save-project.project-btn-active:hover,
-                #btn-load-project.project-btn-active:hover,
-                #btn-new-project.project-btn-active:hover,
-                #project-tools .project-btn-active:hover {
+                body:not(.ui-modern) #btn-save-project.project-btn-active:hover,
+                body:not(.ui-modern) #btn-load-project.project-btn-active:hover,
+                body:not(.ui-modern) #btn-new-project.project-btn-active:hover,
+                body:not(.ui-modern) #project-tools .project-btn-active:hover {
                     background: #4a4a4a !important;
                     border-color: #666 !important;
                 }
 
-                #btn-save-project.project-btn-disabled,
-                #project-tools .project-btn-disabled {
+                body:not(.ui-modern) #btn-save-project.project-btn-disabled,
+                body:not(.ui-modern) #project-tools .project-btn-disabled {
                     background: #2a2a2a !important;
                     border: 1px solid #333 !important;
                     color: #666 !important;
@@ -4289,7 +4295,7 @@ debugCursor() {
                 }
 
                 /* Force la visibilité des boutons projet */
-                #project-tools {
+                body:not(.ui-modern) #project-tools {
                     display: flex !important;
                     visibility: visible !important;
                     opacity: 1 !important;
@@ -4300,7 +4306,7 @@ debugCursor() {
                     margin-right: 0 !important;
                 }
 
-                #project-tools button {
+                body:not(.ui-modern) #project-tools button {
                     display: inline-block !important;
                     visibility: visible !important;
                     pointer-events: auto !important;
@@ -4315,6 +4321,10 @@ debugCursor() {
                 #btn-new-project {
                     cursor: pointer !important;
                     pointer-events: auto !important;
+                }
+                body:not(.ui-modern) #btn-save-project,
+                body:not(.ui-modern) #btn-load-project, 
+                body:not(.ui-modern) #btn-new-project {
                     z-index: 10001 !important;
                     position: relative !important;
                 }
@@ -4328,10 +4338,10 @@ debugCursor() {
                 }
 
                 /* Force le titre Projet en blanc - RÈGLE FINALE POUR PRIORITÉ MAXIMALE */
-                html body header.toolbar div.permanent-tools#project-tools > strong,
-                html body .toolbar .tool-group > strong,
-                #project-tools > strong,
-                .toolbar .tool-group strong {
+                body:not(.ui-modern) header.toolbar div.permanent-tools#project-tools > strong,
+                body:not(.ui-modern) .toolbar .tool-group > strong,
+                body:not(.ui-modern) #project-tools > strong,
+                body:not(.ui-modern) .toolbar .tool-group strong {
                     color: #ffffff !important;
                 }
             `;

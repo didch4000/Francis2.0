@@ -644,40 +644,51 @@
 
             console.log(`📏 Contenu total: ${contentWidth}x${contentHeight}, centre: (${contentCenterX}, ${contentCenterY})`);
 
-            // Obtenir les dimensions de la zone d'affichage
+            // Obtenir les dimensions de la zone d'affichage utile (tient compte des îlots HUD en mode Moderne)
             const container = document.getElementById('canvas-container');
             const containerRect = container.getBoundingClientRect();
-            const viewportWidth = containerRect.width;
-            const viewportHeight = containerRect.height;
+            const themeMgr = window.PlanEditor.instances && window.PlanEditor.instances.uiThemeManager;
+            const insets = (themeMgr && typeof themeMgr.getUsableViewportInsets === 'function')
+                ? themeMgr.getUsableViewportInsets()
+                : { top: 0, right: 0, bottom: 0, left: 0 };
+            const isModern = Boolean(themeMgr && themeMgr.isModernActive());
+            const viewportWidth = Math.max(200, containerRect.width - insets.left - insets.right);
+            const viewportHeight = Math.max(200, containerRect.height - insets.top - insets.bottom);
 
             // Calculer le zoom pour afficher tout le contenu avec une marge
-            const margin = 50; // Marge en pixels
+            const margin = isModern ? 24 : 50; // Marge en pixels
             const zoomX = (viewportWidth - 2 * margin) / contentWidth;
             const zoomY = (viewportHeight - 2 * margin) / contentHeight;
             const optimalZoom = Math.min(zoomX, zoomY, this.state.MAX_ZOOM || 3);
             const finalZoom = Math.max(optimalZoom, this.state.MIN_ZOOM || 0.1);
 
-            console.log(`📏 Zoom calculé: ${finalZoom} (viewport: ${viewportWidth}x${viewportHeight})`);
+            console.log(`📏 Zoom calculé: ${finalZoom} (viewport utile: ${viewportWidth}x${viewportHeight})`);
 
             // Appliquer le zoom
             this.state.zoom = finalZoom;
             document.getElementById('zoom-wrapper').style.transform = `scale(${finalZoom})`;
 
-            // Centrer le contenu
-            const scaledContentCenterX = contentCenterX * finalZoom;
-            const scaledContentCenterY = contentCenterY * finalZoom;
-            
-            const scrollLeft = scaledContentCenterX - viewportWidth / 2;
-            const scrollTop = scaledContentCenterY - viewportHeight / 2;
-
-            container.scrollLeft = Math.max(0, scrollLeft);
-            container.scrollTop = Math.max(0, scrollTop);
-
-            // Mettre à jour l'affichage du niveau de zoom
+            // Mettre à jour l'affichage du niveau de zoom et les dimensions scrollables avant centrage
             const eventManager = window.PlanEditor.instances.eventManager;
             if (eventManager) {
                 eventManager.updateScrollContentSize();
                 eventManager.uiManager.updateZoomDisplay();
+            }
+
+            if (isModern && typeof themeMgr._centerPlanScroll === 'function') {
+                themeMgr._centerPlanScroll();
+                if (typeof themeMgr.updatePlanScaleUI === 'function') themeMgr.updatePlanScaleUI();
+                if (typeof themeMgr.updatePrintGuides === 'function') themeMgr.updatePrintGuides();
+            } else {
+                // Centrer le contenu (mode Classique)
+                const scaledContentCenterX = contentCenterX * finalZoom;
+                const scaledContentCenterY = contentCenterY * finalZoom;
+
+                const scrollLeft = scaledContentCenterX - viewportWidth / 2;
+                const scrollTop = scaledContentCenterY - viewportHeight / 2;
+
+                container.scrollLeft = Math.max(0, scrollLeft);
+                container.scrollTop = Math.max(0, scrollTop);
             }
 
             console.log(`✅ Zoom ajusté à ${Math.round(finalZoom * 100)}% et contenu centré`);
@@ -688,19 +699,23 @@
             const notification = document.createElement('div');
             notification.className = `notification notification-${type}`;
             notification.textContent = message;
+            const isModern = document.body.classList.contains('ui-modern') && !document.body.classList.contains('ui-mode-mobile');
+            const topPx = isModern ? '72px' : '20px';
             notification.style.cssText = `
                 position: fixed;
-                top: 20px;
-                right: 20px;
-                padding: 15px 20px;
-                border-radius: 5px;
+                top: ${topPx};
+                right: 16px;
+                padding: 12px 18px;
+                border-radius: ${isModern ? '12px' : '5px'};
                 color: white;
-                font-weight: bold;
+                font-weight: 600;
+                font-size: 13px;
                 z-index: 10000;
+                box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
                 transition: opacity 0.3s;
-                ${type === 'success' ? 'background-color: #4CAF50;' : ''}
-                ${type === 'error' ? 'background-color: #f44336;' : ''}
-                ${type === 'info' ? 'background-color: #2196F3;' : ''}
+                ${type === 'success' ? 'background-color: #10b981;' : ''}
+                ${type === 'error' ? 'background-color: #ef4444;' : ''}
+                ${type === 'info' ? 'background-color: #0ea5e9;' : ''}
             `;
             
             document.body.appendChild(notification);
