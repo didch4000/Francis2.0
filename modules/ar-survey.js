@@ -8836,6 +8836,7 @@
             const isIOSAppClip = Boolean(this._isIOS && this._isIOSARLaunch);
             const safariReturnUrl = isIOSAppClip ? this._buildSafariReturnUrl(this.currentSurvey) : null;
 
+            const mailtoUrl = this._buildSurveyMailtoUrl(this.currentSurvey);
             const card = document.createElement('div');
             card.style.cssText = 'background:#1e293b;color:#f8fafc;border:1px solid rgba(148,163,184,0.3);border-radius:14px;max-width:380px;width:100%;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,0.5);text-align:center;';
             card.innerHTML =
@@ -8852,7 +8853,7 @@
                         ? '<a id="ar-post-open-safari" href="' + escapeHtml(safariReturnUrl) + '" target="_blank" rel="noopener" class="ar-btn primary" style="width:100%;padding:11px 14px;font-size:14px;text-decoration:none;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;">🌐 Ouvrir dans Safari (caler sur le plan)</a>'
                         : '') +
                     '<button type="button" id="ar-post-save-download" class="ar-btn ' + (safariReturnUrl ? 'secondary' : 'primary') + '" style="width:100%;padding:11px 14px;font-size:14px;">💾 Télécharger .json</button>' +
-                    '<button type="button" id="ar-post-save-email" class="ar-btn secondary" style="width:100%;padding:10px 14px;font-size:14px;">✉️ Envoyer par e-mail</button>' +
+                    '<a id="ar-post-save-email" href="' + escapeHtml(mailtoUrl) + '" class="ar-btn secondary" style="width:100%;padding:10px 14px;font-size:14px;text-decoration:none;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;">✉️ Envoyer par e-mail</a>' +
                     '<button type="button" id="ar-post-copy-json" class="ar-btn secondary" style="width:100%;padding:10px 14px;font-size:14px;">{ } Copier le JSON brut</button>' +
                     '<button type="button" id="ar-post-save-later" class="ar-btn cancel" style="width:100%;padding:9px 14px;font-size:13px;">Plus tard</button>' +
                 '</div>';
@@ -8865,11 +8866,7 @@
             const btnCopy = card.querySelector('#ar-post-copy-json');
             const btnLater = card.querySelector('#ar-post-save-later');
             if (btnDl) btnDl.addEventListener('click', () => { this.downloadCurrentSurvey(); close(); });
-            if (btnEmail) btnEmail.addEventListener('click', () => {
-                this.sendCurrentSurveyByEmail().then((res) => {
-                    if (res && res.ok) close();
-                });
-            });
+            if (btnEmail) btnEmail.addEventListener('click', () => { setTimeout(close, 300); });
             if (btnCopy) btnCopy.addEventListener('click', async () => {
                 const ok = await this._copyTextToClipboard(JSON.stringify(this.currentSurvey, null, 2));
                 if (ok) {
@@ -9178,72 +9175,46 @@
             return filename;
         }
 
-        sendCurrentSurveyByEmail() {
-            if (!this.currentSurvey) return Promise.resolve({ ok: false });
-            const s = this.currentSurvey;
-            const json = JSON.stringify(s, null, 2);
-            const filename = this._getSurveyFilename(s);
-            const subject = s.name ? `Relevé AR — ${s.name}` : 'Relevé terrain AR — Francis 2.0';
-            const summary = this._buildSurveyTextSummary(s, null);
+        _buildCompactSurveyJson(survey = this.currentSurvey) {
+            if (!survey) return '';
+            if (Array.isArray(survey.zones) && survey.zones.length > 0) {
+                return JSON.stringify({
+                    format: survey.format,
+                    version: survey.version,
+                    ...(survey.name ? { name: survey.name } : {}),
+                    platform: survey.platform,
+                    createdAt: survey.createdAt,
+                    ...(survey.gps ? { gps: survey.gps } : {}),
+                    zones: survey.zones
+                });
+            }
+            return JSON.stringify(survey);
+        }
 
-            const openMailtoDirect = () => {
-                const maxBodyChars = 1400;
-                const trimmedSummary = summary.length > maxBodyChars
-                    ? summary.slice(0, maxBodyChars) + '\n…'
-                    : summary;
-                const body = `${trimmedSummary}\n\nFichier à joindre : ${filename}\n(Téléchargez le fichier .json ou collez le JSON brut depuis Francis 2.0.)`;
-                window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-                return { ok: true, method: 'mailto', filename };
-            };
+        _buildSurveyMailtoUrl(survey = this.currentSurvey) {
+            if (!survey) return 'mailto:';
+            const filename = this._getSurveyFilename(survey);
+            const subject = survey.name ? `Relevé AR — ${survey.name}` : 'Relevé terrain AR — Francis 2.0';
+            const summary = this._buildSurveyTextSummary(survey, null);
+            const compactJson = this._buildCompactSurveyJson(survey);
 
-            const isMobile = Boolean(
-                this._isIOS ||
-                /Android|iPhone|iPad|iPod/i.test((typeof navigator !== 'undefined' && navigator.userAgent) || '')
-            );
-
-            // 1) Sur smartphone (Android Chrome / iPhone Safari) :
-            //    Web Share API avec fichier -> ouvre la feuille de partage avec le fichier
-            //    déjà joint (choisir Gmail / Outlook / Mail).
-            //    Note : Chrome Android refuse .json dans navigator.canShare({ files })
-            //    mais autorise .json.txt (text/plain), importé nativement par Francis 2.0.
-            if (isMobile && typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
-                const candidates = [
-                    { name: filename, mime: 'application/json' },
-                    { name: filename, mime: 'text/plain' },
-                    { name: `${filename}.txt`, mime: 'text/plain' }
-                ];
-                let shareableFile = null;
-                for (const c of candidates) {
-                    try {
-                        const f = new File([json], c.name, { type: c.mime });
-                        if (navigator.canShare({ files: [f] })) {
-                            shareableFile = f;
-                            break;
-                        }
-                    } catch (_) { /* essayer le candidat suivant */ }
-                }
-
-                if (shareableFile) {
-                    return navigator.share({
-                        title: subject,
-                        text: summary,
-                        files: [shareableFile]
-                    }).then(
-                        () => ({ ok: true, method: 'share-file', filename: shareableFile.name }),
-                        (err) => {
-                            if (err && err.name === 'AbortError') {
-                                return { ok: false, aborted: true };
-                            }
-                            return openMailtoDirect();
-                        }
-                    );
-                }
+            // Les navigateurs interdisent aux liens mailto: de joindre un fichier local.
+            // Si le JSON compact tient dans une URL mailto sûre (<= 1900 car. encodés), on l'inclut
+            // directement dans le corps du mail pour un import en 1 clic via « Coller un JSON » sur PC.
+            const bodyWithJson = `${summary}\n\n--- JSON FRANCIS AR (copier ce mail puis cliquer « Coller un JSON » dans Francis 2.0) ---\n${compactJson}`;
+            const candidateWithJson = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(bodyWithJson)}`;
+            if (candidateWithJson.length <= 1950) {
+                return candidateWithJson;
             }
 
-            // 2) PC (ou navigateur sans partage de fichiers natif) :
-            //    ouvrir directement l'application mail de façon 100 % synchrone via mailto:
-            //    (sans téléchargement simultané qui peut annuler l'ouverture du client mail).
-            return Promise.resolve(openMailtoDirect());
+            const bodyFallback = `${summary}\n\nFichier à joindre : ${filename}\n(Téléchargez le fichier .json ou utilisez « Copier le JSON brut » depuis Francis 2.0.)`;
+            return `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(bodyFallback)}`;
+        }
+
+        sendCurrentSurveyByEmail() {
+            if (!this.currentSurvey) return false;
+            window.location.href = this._buildSurveyMailtoUrl(this.currentSurvey);
+            return true;
         }
 
         openShareModal() {
@@ -9265,6 +9236,8 @@
 
             const initialFilename = this._getSurveyFilename(s);
             const initialBaseName = s.name || initialFilename.replace(/\.json$/i, '');
+            const initialMailtoUrl = this._buildSurveyMailtoUrl(s);
+            const emailHasInlineJson = initialMailtoUrl.includes('JSON%20FRANCIS%20AR');
 
             const overlay = document.createElement('div');
             overlay.id = 'ar-share-modal';
@@ -9299,13 +9272,13 @@
                             <span class="ar-share-tile-sub" id="ar-share-dl-sub">${escapeHtml(initialFilename)}</span>
                         </span>
                     </button>
-                    <button type="button" id="ar-share-act-email" class="ar-share-tile">
+                    <a id="ar-share-act-email" href="${escapeHtml(initialMailtoUrl)}" class="ar-share-tile" style="text-decoration: none;">
                         <span class="ar-share-tile-ico">✉️</span>
                         <span class="ar-share-tile-body">
                             <span class="ar-share-tile-title">Envoyer par e-mail</span>
-                            <span class="ar-share-tile-sub">Pièce jointe auto sur mobile (choisir l'app mail) • mail prérempli sur PC</span>
+                            <span class="ar-share-tile-sub" id="ar-share-email-sub">${emailHasInlineJson ? 'Ouvre le mail avec résumé + JSON intégré (prêt à coller sur PC)' : 'Ouvre le mail prérempli (pensez à joindre le .json téléchargé)'}</span>
                         </span>
-                    </button>
+                    </a>
                     <button type="button" id="ar-share-act-copy-json" class="ar-share-tile">
                         <span class="ar-share-tile-ico">{ }</span>
                         <span class="ar-share-tile-body">
@@ -9335,6 +9308,8 @@
 
             const nameInput = card.querySelector('#ar-share-filename-input');
             const dlSub = card.querySelector('#ar-share-dl-sub');
+            const emailLink = card.querySelector('#ar-share-act-email');
+            const emailSub = card.querySelector('#ar-share-email-sub');
 
             if (nameInput) {
                 nameInput.addEventListener('input', () => {
@@ -9342,6 +9317,15 @@
                     if (val) s.name = val;
                     else delete s.name;
                     if (dlSub) dlSub.textContent = this._getSurveyFilename(s);
+                    if (emailLink) {
+                        const updatedUrl = this._buildSurveyMailtoUrl(s);
+                        emailLink.href = updatedUrl;
+                        if (emailSub) {
+                            emailSub.textContent = updatedUrl.includes('JSON%20FRANCIS%20AR')
+                                ? 'Ouvre le mail avec résumé + JSON intégré (prêt à coller sur PC)'
+                                : 'Ouvre le mail prérempli (pensez à joindre le .json téléchargé)';
+                        }
+                    }
                 });
             }
 
@@ -9355,15 +9339,11 @@
                 showFeedback(`✓ Fichier téléchargé : ${fn}`);
             });
 
-            card.querySelector('#ar-share-act-email')?.addEventListener('click', () => {
-                this.sendCurrentSurveyByEmail().then((res) => {
-                    if (!res || res.aborted) return;
-                    if (res.method === 'share-file') {
-                        showFeedback(`✓ Fichier ${res.filename} prêt en pièce jointe dans votre application mail.`);
-                    } else {
-                        showFeedback(`✓ Client e-mail ouvert (pensez à joindre le .json téléchargé — les navigateurs PC interdisent les pièces jointes via mailto:).`);
-                    }
-                });
+            emailLink?.addEventListener('click', () => {
+                const hasInline = (emailLink.href || '').includes('JSON%20FRANCIS%20AR');
+                showFeedback(hasInline
+                    ? '✓ Application mail ouverte avec le résumé et le JSON inclus.'
+                    : '✓ Application mail ouverte (joignez le fichier .json téléchargé).');
             });
 
             card.querySelector('#ar-share-act-copy-json')?.addEventListener('click', async () => {
