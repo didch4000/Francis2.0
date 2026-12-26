@@ -9185,39 +9185,66 @@
             const subject = s.name ? `Relevé AR — ${s.name}` : 'Relevé terrain AR — Francis 2.0';
             const summary = this._buildSurveyTextSummary(s, null);
 
-            // 1) Sur smartphone (Android / iPhone) et navigateurs compatibles :
-            //    Web Share API avec fichier -> joint automatiquement le .json en pièce jointe
+            // 1) Sur smartphone (Android Chrome / iPhone Safari) et OS compatibles :
+            //    Web Share API avec fichier -> joint automatiquement le fichier en pièce jointe
             //    dans Mail / Gmail / Outlook avec l'objet et le résumé préremplis.
-            if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-                const mimeCandidates = ['application/json', 'text/plain'];
-                for (const mime of mimeCandidates) {
+            //    Note : Chrome Android refuse l'extension .json dans navigator.canShare({ files })
+            //    mais autorise .json.txt (text/plain), qui est importé nativement par Francis 2.0.
+            if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
+                const candidates = [
+                    { name: filename, mime: 'application/json' },
+                    { name: filename, mime: 'text/plain' },
+                    { name: `${filename}.txt`, mime: 'text/plain' }
+                ];
+                let shareableFile = null;
+                for (const c of candidates) {
                     try {
-                        const file = new File([json], filename, { type: mime });
-                        if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
-                            await navigator.share({
-                                title: subject,
-                                text: summary,
-                                files: [file]
-                            });
-                            return { ok: true, method: 'share-file', filename };
+                        const f = new File([json], c.name, { type: c.mime });
+                        if (navigator.canShare({ files: [f] })) {
+                            shareableFile = f;
+                            break;
                         }
+                    } catch (_) { /* essayer le candidat suivant */ }
+                }
+
+                if (shareableFile) {
+                    try {
+                        await navigator.share({
+                            title: subject,
+                            text: summary,
+                            files: [shareableFile]
+                        });
+                        return { ok: true, method: 'share-file', filename: shareableFile.name };
                     } catch (err) {
                         if (err && err.name === 'AbortError') {
                             return { ok: false, aborted: true };
                         }
+                        // En cas d'échec inattendu, continuer sur le fallback mailto + téléchargement
                     }
                 }
             }
 
-            // 2) Fallback PC / navigateur ne supportant pas les pièces jointes natives :
-            //    le protocole mailto: interdit l'ajout automatique d'un fichier local.
-            //    On télécharge donc automatiquement le .json puis on ouvre le client mail prérempli.
-            this.downloadCurrentSurvey();
-            const body = summary
-                + `\n\nFichier téléchargé à joindre : ${filename}`;
+            // 2) Fallback (PC / navigateur ne supportant pas les pièces jointes Web Share) :
+            //    déclencher mailto: SYNCHRONEMENT dans le geste utilisateur (sinon Chrome/Safari
+            //    bloquent l'ouverture de l'app mail), puis télécharger le .json à joindre.
+            const maxBodyChars = 1400;
+            const trimmedSummary = summary.length > maxBodyChars
+                ? summary.slice(0, maxBodyChars) + '\n…'
+                : summary;
+            const body = `${trimmedSummary}\n\nFichier téléchargé à joindre : ${filename}`;
+            const mailtoUrl = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+
+            const mailLink = document.createElement('a');
+            mailLink.href = mailtoUrl;
+            mailLink.style.display = 'none';
+            document.body.appendChild(mailLink);
+            mailLink.click();
+            document.body.removeChild(mailLink);
+
             setTimeout(() => {
-                window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-            }, 250);
+                this.downloadCurrentSurvey();
+            }, 150);
+
             return { ok: true, method: 'mailto+download', filename };
         }
 
