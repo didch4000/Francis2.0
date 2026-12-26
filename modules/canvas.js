@@ -960,7 +960,7 @@
 
     if (this.state.currentMode === 'fill') {
         if (!this.isPointInsideCanvas(canvas, pointer)) return;
-        document.dispatchEvent(new CustomEvent('handle-fill', { detail: { pointer, target: o.target } }));
+        document.dispatchEvent(new CustomEvent('handle-fill', { detail: { pointer, target: o.target, sourceCanvas: canvas } }));
         return;
     }
 
@@ -1292,12 +1292,12 @@ finishDrawing(canvas, endPoint, saveCurrentState) {
             break;
         case 'crossing':
             document.dispatchEvent(new CustomEvent('handle-crossing-draw', { 
-                detail: { rect: this.state.guideShape } 
+                detail: { rect: this.state.guideShape, start: startPoint, end: endPoint } 
             }));
             break;
         case 'yield':
             document.dispatchEvent(new CustomEvent('handle-yield-draw', { 
-                detail: { rect: this.state.guideShape } 
+                detail: { rect: this.state.guideShape, start: startPoint, end: endPoint } 
             }));
             break;
         case 'scale':
@@ -1334,7 +1334,7 @@ finishDrawing(canvas, endPoint, saveCurrentState) {
     // Sauvegarde gérée individuellement par chaque méthode de création
     // Ne plus sauvegarder automatiquement ici pour éviter les doublons
 
-    const persistentTools = ['draw', 'circle', 'arrow'];
+    const persistentTools = ['draw', 'circle'];
     if (!persistentTools.includes(currentMode)) {
         // Pour le mode 'scale', retarder le changement de mode pour permettre 
         // à handleScale() de gérer les erreurs et maintenir le mode si nécessaire
@@ -1392,59 +1392,83 @@ finishDrawing(canvas, endPoint, saveCurrentState) {
             
             const options = this.getDrawOptions();
             
-            // Calculer l'angle et la longueur de la flèche
-            const dx = end.x - start.x;
-            const dy = end.y - start.y;
-            const length = Math.hypot(dx, dy);
-            const angle = Math.atan2(dy, dx);
-            
-            // Taille de la pointe de flèche (proportionnelle à l'épaisseur)
-            const headLength = Math.max(15, options.strokeWidth * 5);
-            const headAngle = Math.PI / 6; // 30 degrés
-            
             // Centrer la flèche sur la croix du curseur
             const halfStroke = options.strokeWidth / 2;
             const adjustedStartY = start.y - halfStroke;
             const adjustedEndY = end.y - halfStroke;
-            
-            // Créer la ligne principale
-            const shaft = new fabric.Line([start.x, adjustedStartY, end.x, adjustedEndY], {
-                ...options,
-                strokeLineCap: 'round'
-            });
-            
-            // Créer les deux lignes de la pointe (ajustées)
-            const headLeft = new fabric.Line([
-                end.x,
-                adjustedEndY,
-                end.x - headLength * Math.cos(angle - headAngle),
-                adjustedEndY - headLength * Math.sin(angle - headAngle)
-            ], {
-                ...options,
-                strokeLineCap: 'round'
-            });
-            
-            const headRight = new fabric.Line([
-                end.x,
-                adjustedEndY,
-                end.x - headLength * Math.cos(angle + headAngle),
-                adjustedEndY - headLength * Math.sin(angle + headAngle)
-            ], {
-                ...options,
-                strokeLineCap: 'round'
-            });
-            
-            // Grouper tous les éléments de la flèche
-            const arrow = new fabric.Group([shaft, headLeft, headRight], {
-                selectable: true,
-                evented: true
-            });
+
+            const dx = end.x - start.x;
+            const dy = adjustedEndY - adjustedStartY;
+            const length = Math.hypot(dx, dy);
+            if (length < 5) return;
+
+            const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+            const centerX = (start.x + end.x) / 2;
+            const centerY = (adjustedStartY + adjustedEndY) / 2;
+            const dashArray = Array.isArray(options.strokeDashArray) && options.strokeDashArray.length > 0
+                ? options.strokeDashArray
+                : null;
+
+            const toolsManager = this.state.toolsManager || window.PlanEditor?.instances?.toolsManager;
+            let arrow;
+            if (toolsManager && typeof toolsManager.buildArrowGroup === 'function') {
+                arrow = toolsManager.buildArrowGroup({
+                    centerX,
+                    centerY,
+                    length,
+                    angleDeg,
+                    color: options.stroke,
+                    strokeWidth: options.strokeWidth,
+                    dashArray,
+                    curveOffset: 0
+                });
+            } else {
+                const angle = Math.atan2(dy, dx);
+                const headLength = Math.max(15, options.strokeWidth * 5);
+                const headAngle = Math.PI / 6;
+                const shaft = new fabric.Line([start.x, adjustedStartY, end.x, adjustedEndY], {
+                    ...options,
+                    strokeLineCap: 'round'
+                });
+                const headLeft = new fabric.Line([
+                    end.x,
+                    adjustedEndY,
+                    end.x - headLength * Math.cos(angle - headAngle),
+                    adjustedEndY - headLength * Math.sin(angle - headAngle)
+                ], {
+                    ...options,
+                    strokeLineCap: 'round'
+                });
+                const headRight = new fabric.Line([
+                    end.x,
+                    adjustedEndY,
+                    end.x - headLength * Math.cos(angle + headAngle),
+                    adjustedEndY - headLength * Math.sin(angle + headAngle)
+                ], {
+                    ...options,
+                    strokeLineCap: 'round'
+                });
+                arrow = new fabric.Group([shaft, headLeft, headRight], {
+                    selectable: true,
+                    evented: true
+                });
+            }
             
             canvas.add(arrow);
             
             // Sauvegarder l'état APRÈS la création de la flèche
             const layer = this.state.layers.find(l => l.fabricCanvas === canvas);
             this.layerManager.undoRedoManager.saveState(canvas, layer);
+
+            // Passer en sélection et sélectionner la flèche pour exposer immédiatement la poignée de courbure
+            if (toolsManager && typeof toolsManager.setMode === 'function') {
+                toolsManager.setMode('select');
+            } else {
+                this.state.setCurrentMode('select');
+            }
+            canvas.setActiveObject(arrow);
+            canvas.requestRenderAll();
+            document.dispatchEvent(new CustomEvent('object-selection-changed'));
         }
 
         createCircle(canvas, start, end) {

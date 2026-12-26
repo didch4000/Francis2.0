@@ -94,6 +94,7 @@
             const canvasManager = new window.PlanEditor.CanvasManager(state, layerManager);
             const toolsManager = new window.PlanEditor.ToolsManager(state, layerManager, canvasManager);
             const uiManager = new window.PlanEditor.UIManager(state, layerManager, canvasManager, toolsManager);
+            toolsManager.uiManager = uiManager;
             const exportManager = new window.PlanEditor.ExportManager(state, layerManager);
             const eventManager = new window.PlanEditor.EventManager(state, layerManager, canvasManager, toolsManager, uiManager, exportManager);
             
@@ -143,6 +144,19 @@
                 arSurveyManager
             };
 
+            // 🔌 Pont MCP local uniquement (actif exclusivement sur localhost / 127.0.0.1 / file://)
+            const isLocalMcp = Boolean(window.PlanEditor.MCPBridge && window.PlanEditor.MCPBridge.isLocalEnvironment());
+            const markingAPI = (isLocalMcp && window.PlanEditor.MarkingAPI)
+                ? new window.PlanEditor.MarkingAPI(window.PlanEditor.instances)
+                : null;
+            const mcpBridge = (isLocalMcp && markingAPI)
+                ? new window.PlanEditor.MCPBridge(markingAPI)
+                : null;
+            if (isLocalMcp) {
+                window.PlanEditor.instances.markingAPI = markingAPI;
+                window.PlanEditor.instances.mcpBridge = mcpBridge;
+            }
+
             console.log('✅ Instances exposées globalement');
 
             // Fonction d'initialisation de l'UI
@@ -176,6 +190,12 @@
                 if (arSurveyManager) {
                     arSurveyManager.init();
                     console.log('✅ Module AR initialisé');
+                }
+
+                // 🔌 Démarrage du pont MCP local (inactif en ligne)
+                if (mcpBridge) {
+                    mcpBridge.init();
+                    console.log('✅ Pont MCP local initialisé');
                 }
 
 

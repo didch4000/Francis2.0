@@ -1323,6 +1323,184 @@
         return controls;
     }
 
+    // Détecte si un groupe Fabric est une flèche, un céder le passage ou un passage piéton courbable
+    function detectCurvableMarkingKind(obj) {
+        if (!obj || obj.type !== 'group') return null;
+        if (
+            obj.isVehicle || obj.isScaleBar || obj.isSign || obj.isSkidMark ||
+            obj.isZeroPoint || obj.isLandmark || obj.isProjectionElement ||
+            obj.isARGroundArea || obj.isARRoadMarking || obj.isBaseline ||
+            obj.isMeasurement || obj.isControlPoint ||
+            (typeof obj.aiMarkingType === 'string' && obj.aiMarkingType.startsWith('sign_'))
+        ) {
+            return null;
+        }
+        if (obj.isArrow) return 'arrow';
+        if (obj.isYieldMarking || obj.aiMarkingType === 'yield_marking') return 'yield';
+        if (obj.isCrossing || obj.aiMarkingType === 'crosswalk') return 'crossing';
+        const children = typeof obj.getObjects === 'function' ? obj.getObjects() : (obj._objects || []);
+        if (children.length === 0) return null;
+        if (children.length === 3 && children.every(c => c && c.type === 'line')) return 'arrow';
+        if (children.every(c => c && c.type === 'triangle')) return 'yield';
+        if (children.every(c => c && c.type === 'rect')) return 'crossing';
+        return null;
+    }
+
+    // Contrôles pour une flèche, un céder le passage ou un passage piéton : contrôles standards + poignée bleue de courbure
+    function createCurvableMarkingControls(deleteControlTemplate, kind) {
+        const base = fabric.Object.prototype.controls || {};
+        const isArrow = kind === 'arrow';
+        const isYield = kind === 'yield';
+
+        const markingCurveControl = new fabric.Control({
+            cursorStyle: 'crosshair',
+            actionName: isArrow ? 'bendArrow' : (isYield ? 'bendYieldMarking' : 'bendCrossing'),
+            sizeX: 20,
+            sizeY: 20,
+            touchSizeX: 28,
+            touchSizeY: 28,
+            positionHandler: (dim, finalMatrix, fabricObject) => {
+                let localPt;
+                if (isArrow) {
+                    const chordOff = fabricObject.arrowChordOffset || { x: 0, y: 0 };
+                    const bend = Number(fabricObject.arrowCurveOffset) || 0;
+                    localPt = new fabric.Point(chordOff.x, chordOff.y + bend);
+                } else if (isYield) {
+                    const chordOff = fabricObject.yieldChordOffset || { x: 0, y: 0 };
+                    const bend = Number(fabricObject.yieldCurveOffset) || 0;
+                    localPt = new fabric.Point(chordOff.x, chordOff.y + bend);
+                } else {
+                    const chordOff = fabricObject.crossingChordOffset || { x: 0, y: 0 };
+                    const bend = Number(fabricObject.crossingCurveOffset) || 0;
+                    const isVert = !!fabricObject.crossingIsVertical;
+                    localPt = isVert
+                        ? new fabric.Point(chordOff.x + bend, chordOff.y)
+                        : new fabric.Point(chordOff.x, chordOff.y + bend);
+                }
+                const canvasPt = fabric.util.transformPoint(localPt, fabricObject.calcTransformMatrix());
+                return canvasPointToViewport(canvasPt, fabricObject);
+            },
+            mouseDownHandler: (eventData, transform) => {
+                if (eventData && eventData.altKey) {
+                    const group = transform.target;
+                    const toolsManager = window.PlanEditor?.instances?.toolsManager;
+                    if (toolsManager && typeof toolsManager.updateSelectedCurvableMarking === 'function') {
+                        toolsManager.updateSelectedCurvableMarking({ curveOffset: 0 }, { saveHistory: true });
+                    } else if (toolsManager) {
+                        const fn = isArrow
+                            ? toolsManager.rebuildArrowGroupInPlace
+                            : (isYield ? toolsManager.rebuildYieldMarkingGroupInPlace : toolsManager.rebuildCrossingGroupInPlace);
+                        if (typeof fn === 'function') {
+                            fn.call(toolsManager, group, { curveOffset: 0 });
+                            group.canvas && group.canvas.requestRenderAll();
+                        }
+                    }
+                    return false;
+                }
+                return true;
+            },
+            actionHandler: (eventData, transform, x, y) => {
+                const group = transform.target;
+                const toolsManager = window.PlanEditor?.instances?.toolsManager;
+                if (!toolsManager) return false;
+                if (typeof toolsManager.ensureCurvableMarkingMetadata === 'function') {
+                    toolsManager.ensureCurvableMarkingMetadata(group);
+                }
+
+                const invMatrix = fabric.util.invertTransform(group.calcTransformMatrix());
+                const localPt = fabric.util.transformPoint(new fabric.Point(x, y), invMatrix);
+
+                let ok = false;
+                if (isArrow) {
+                    if (typeof toolsManager.rebuildArrowGroupInPlace !== 'function') return false;
+                    const chordOff = group.arrowChordOffset || { x: 0, y: 0 };
+                    const len = Math.max(8, (group.arrowLength || group.width || 40) * Math.abs(group.scaleX || 1));
+                    const rawBend = (localPt.y - chordOff.y) * Math.abs(group.scaleY || 1);
+                    const maxBend = len * 0.75;
+                    let newBend = Math.max(-maxBend, Math.min(maxBend, rawBend));
+                    if (Math.abs(newBend) < 3) newBend = 0; // magnétisme léger sur tracé droit
+                    ok = toolsManager.rebuildArrowGroupInPlace(group, { curveOffset: newBend });
+                } else if (isYield) {
+                    if (typeof toolsManager.rebuildYieldMarkingGroupInPlace !== 'function') return false;
+                    const chordOff = group.yieldChordOffset || { x: 0, y: 0 };
+                    const len = Math.max(12, (group.yieldLength || group.width || 40) * Math.abs(group.scaleX || 1));
+                    const rawBend = (localPt.y - chordOff.y) * Math.abs(group.scaleY || 1);
+                    const maxBend = len * 0.75;
+                    let newBend = Math.max(-maxBend, Math.min(maxBend, rawBend));
+                    if (Math.abs(newBend) < 3) newBend = 0; // magnétisme léger sur tracé droit
+                    ok = toolsManager.rebuildYieldMarkingGroupInPlace(group, { curveOffset: newBend });
+                } else {
+                    if (typeof toolsManager.rebuildCrossingGroupInPlace !== 'function') return false;
+                    const chordOff = group.crossingChordOffset || { x: 0, y: 0 };
+                    const isVert = !!group.crossingIsVertical;
+                    const len = isVert
+                        ? Math.max(12, (group.crossingLength || group.height || 60) * Math.abs(group.scaleY || 1))
+                        : Math.max(12, (group.crossingLength || group.width || 60) * Math.abs(group.scaleX || 1));
+                    const rawBend = isVert
+                        ? (localPt.x - chordOff.x) * Math.abs(group.scaleX || 1)
+                        : (localPt.y - chordOff.y) * Math.abs(group.scaleY || 1);
+                    const maxBend = len * 0.70;
+                    let newBend = Math.max(-maxBend, Math.min(maxBend, rawBend));
+                    if (Math.abs(newBend) < 3) newBend = 0; // magnétisme léger sur tracé droit
+                    ok = toolsManager.rebuildCrossingGroupInPlace(group, { curveOffset: newBend });
+                }
+
+                if (ok && typeof toolsManager.syncShapeCurveSlider === 'function') {
+                    toolsManager.syncShapeCurveSlider(group);
+                }
+                return ok;
+            },
+            render: (ctx, left, top) => {
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(left, top, 7.5, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(0, 122, 255, 0.92)';
+                ctx.fill();
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = '#ffffff';
+                ctx.stroke();
+
+                // Petit arc blanc à l'intérieur pour signifier la courbure
+                ctx.beginPath();
+                ctx.arc(left, top + 1.5, 3.6, Math.PI * 1.15, Math.PI * 1.85);
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 1.4;
+                ctx.lineCap = 'round';
+                ctx.stroke();
+                ctx.restore();
+            }
+        });
+
+        // Pour la flèche et le céder le passage (fins en hauteur), on omet mt/mb afin que la poignée bleue centrale ne chevauche jamais
+        const controls = (isYield || isArrow)
+            ? {
+                tl: base.tl,
+                tr: base.tr,
+                bl: base.bl,
+                br: base.br,
+                ml: base.ml,
+                mr: base.mr,
+                mtr: base.mtr
+            }
+            : {
+                tl: base.tl,
+                tr: base.tr,
+                bl: base.bl,
+                br: base.br,
+                ml: base.ml,
+                mr: base.mr,
+                mt: base.mt,
+                mb: base.mb,
+                mtr: base.mtr
+            };
+
+        if (deleteControlTemplate) {
+            controls.deleteControl = deleteControlTemplate;
+        }
+        controls.markingCurveControl = markingCurveControl;
+        return controls;
+    }
+
     // Helper : applique la matrice locale complète de l'objet sur ctx pour dessiner sa silhouette exacte
     function withLocalObjectTransform(ctx, obj, drawFn) {
         const canvas = obj.canvas;
@@ -1401,6 +1579,9 @@
             this._lineControls = createLineControls(deleteControlTemplate);
             this._circleControls = createCircleControls(deleteControlTemplate);
             this._skidControls = createSkidMarkControls(deleteControlTemplate);
+            this._arrowControls = createCurvableMarkingControls(deleteControlTemplate, 'arrow');
+            this._yieldControls = createCurvableMarkingControls(deleteControlTemplate, 'yield');
+            this._crossingControls = createCurvableMarkingControls(deleteControlTemplate, 'crossing');
 
             // 2. Hit-testing précis au pixel près sur les formes non-rectangulaires
             fabric.Polygon.prototype.perPixelTargetFind = true;
@@ -1722,6 +1903,25 @@
                 if (obj.isSkidMark) {
                     obj.perPixelTargetFind = false; // boîte orientée collée au couloir de freinage
                     obj.controls = this._skidControls || createSkidMarkControls(deleteControlTemplate);
+                    if (typeof obj.setCoords === 'function') obj.setCoords();
+                    return;
+                }
+                const curvableKind = detectCurvableMarkingKind(obj);
+                if (curvableKind === 'arrow') {
+                    obj.perPixelTargetFind = true;
+                    obj.controls = this._arrowControls || createCurvableMarkingControls(deleteControlTemplate, 'arrow');
+                    if (typeof obj.setCoords === 'function') obj.setCoords();
+                    return;
+                }
+                if (curvableKind === 'yield') {
+                    obj.perPixelTargetFind = false;
+                    obj.controls = this._yieldControls || createCurvableMarkingControls(deleteControlTemplate, 'yield');
+                    if (typeof obj.setCoords === 'function') obj.setCoords();
+                    return;
+                }
+                if (curvableKind === 'crossing') {
+                    obj.perPixelTargetFind = false;
+                    obj.controls = this._crossingControls || createCurvableMarkingControls(deleteControlTemplate, 'crossing');
                     if (typeof obj.setCoords === 'function') obj.setCoords();
                     return;
                 }

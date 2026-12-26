@@ -179,6 +179,11 @@
                         <option value="16">Très Espacé</option>
                     </select>
                 </span>
+                <span id="drawing-curve-container" style="display: none; align-items: center; gap: 6px;">
+                    <label for="drawing-curve-slider" title="Courber la flèche (ou glisser la poignée bleue sur le plan)">Courbure:</label>
+                    <input type="range" id="drawing-curve-slider" min="-100" max="100" step="1" value="0" style="width: 72px;">
+                    <button type="button" id="btn-drawing-curve-reset" class="shape-curve-reset-btn" title="Remettre droit (ou Alt+clic sur la poignée bleue)">↺</button>
+                </span>
             </div>
             <div class="tool-group options-group" id="shape-options-tools" style="display: none;">
                 <strong>Options formes :</strong>
@@ -191,6 +196,11 @@
                     <option value="8">Épaisse</option>
                     <option value="16">Très Épaisse</option>
                 </select>
+                <span id="shape-curve-container" style="display: none; align-items: center; gap: 6px;">
+                    <label for="shape-curve-slider" title="Courber le marquage (ou glisser la poignée bleue sur le plan)">Courbure:</label>
+                    <input type="range" id="shape-curve-slider" min="-100" max="100" step="1" value="0" style="width: 90px;">
+                    <button type="button" id="btn-shape-curve-reset" class="shape-curve-reset-btn" title="Remettre droit (ou Alt+clic sur la poignée bleue)">↺</button>
+                </span>
             </div>
             <div class="tool-group options-group" id="skid-options-tools" style="display: none;">
                 <strong>Freinage :</strong>
@@ -2139,6 +2149,9 @@
     <!-- 2bis-ar. Relevé véhicules en Réalité Augmentée (WebXR Android & iPhone via Variant Launch) -->
     <script src="modules/ar-models.js?v=20261223-120158"></script>
     <script src="modules/ar-survey.js?v=20261223-120158"></script>
+    <!-- 2ter. Pont MCP strictement local (totalement inactif et invisible en ligne) -->
+    <script src="modules/marking-api.js?v=20261223-120158"></script>
+    <script src="modules/mcp-bridge.js?v=20261223-120158"></script>
     <!-- 3. Enfin l'initialisation -->
     <script src="app.js?v=20261223-120158"></script>
 </body>
