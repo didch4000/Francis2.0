@@ -48,6 +48,9 @@
     <script defer src="https://cloud.umami.is/script.js" data-website-id="d752cee3-1964-4d2b-a9f8-65ff2edcdc20" data-domains="didch4000.github.io"></script>
 </head>
 <body>
+    <script>
+        try { if (localStorage.getItem('francis.uiTheme') !== 'classic') document.body.classList.add('ui-modern'); } catch (_) {}
+    </script>
     <div class="app-wrapper">
         <!-- Barre supérieure compacte mobile (masquée sur PC > 900px) -->
         <div id="mobile-topbar" class="mobile-only-bar">
@@ -2025,26 +2028,38 @@
     </div>
 
     <!-- Fenêtre modale pour le disclaimer -->
-    <div id="disclaimer-modal" class="modal" style="display: flex; z-index: 20000;">
-        <div class="modal-content" style="max-width: 600px; height: auto; text-align: center; border: 2px solid #ff4444;">
-            <header class="modal-header" style="justify-content: center; border-bottom: 1px solid #555;">
-                <h2 style="color: #ff4444; margin: 0;">⚠️ AVERTISSEMENT IMPORTANT</h2>
+    <div id="disclaimer-modal" class="modal disclaimer-modal" style="display: flex; z-index: 20000;">
+        <div class="modal-content disclaimer-modal-content">
+            <header class="modal-header disclaimer-header">
+                <div class="disclaimer-brand-row ui-modern-label" style="display: none;">
+                    <img class="disclaimer-brand-logo" src="logo.jpg" alt="" aria-hidden="true">
+                    <span class="disclaimer-brand-pill">Francis 2.0 · Conditions d’utilisation</span>
+                </div>
+                <div class="disclaimer-title-row">
+                    <span class="disclaimer-icon-badge ui-modern-label" style="display: none;" aria-hidden="true">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    </span>
+                    <h2 class="disclaimer-title"><span class="ui-classic-label">⚠️ </span>AVERTISSEMENT IMPORTANT</h2>
+                </div>
             </header>
-            <main class="modal-body" style="padding: 20px;">
-                <p style="font-size: 16px; line-height: 1.6; margin-bottom: 20px; text-align: left;">
+            <main class="modal-body disclaimer-body">
+                <p class="disclaimer-text">
                     L’utilisateur est seul responsable de la vérification du résultat final, notamment de l’exactitude des mesures, des coordonnées et des représentations graphiques.
                 </p>
-                <p style="font-size: 16px; line-height: 1.6; margin-bottom: 20px; text-align: left;">
+                <p class="disclaimer-text">
                     Ce logiciel est fourni « tel quel » comme outil d’aide et peut comporter des approximations ou erreurs.
                 </p>
-                <p style="font-size: 16px; line-height: 1.6; margin-bottom: 20px; text-align: left;">
+                <p class="disclaimer-text">
                     Le créateur du logiciel décline toute responsabilité pour tout usage, décision, dommage, perte ou conséquence liés aux résultats obtenus ou à leur interprétation.
                 </p>
-                <p style="font-size: 16px; line-height: 1.6; margin-bottom: 30px; font-weight: bold; color: #eee; text-align: left; background-color: #3c3c3c; padding: 15px; border-radius: 5px; border-left: 4px solid #ff4444;">
+                <p class="disclaimer-highlight">
                     En utilisant ce logiciel, vous vous engagez à contrôler et valider de manière indépendante toutes les informations avant toute utilisation, publication ou transmission.
                 </p>
-                <button id="accept-disclaimer-btn" style="background-color: #28a745; color: white; border: none; padding: 15px 30px; font-size: 18px; font-weight: bold; border-radius: 5px; cursor: pointer; width: 100%; transition: background-color 0.2s;">
-                    J'ai lu et j'accepte les conditions
+                <button id="accept-disclaimer-btn" type="button" class="disclaimer-accept-btn">
+                    <span class="ui-modern-label" style="display: none;" aria-hidden="true">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                    </span>
+                    <span>J'ai lu et j'accepte les conditions</span>
                 </button>
             </main>
         </div>

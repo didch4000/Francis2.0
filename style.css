@@ -10632,3 +10632,240 @@ body.ui-modern .ar-share-card {
         padding: 14px;
     }
 }
+
+/* ============================================================================
+   MODALE DISCLAIMER (Classique & Thème Moderne Glassmorphism)
+   ============================================================================ */
+
+#disclaimer-modal .disclaimer-modal-content {
+    max-width: 600px;
+    width: min(92vw, 600px);
+    height: auto;
+    max-height: calc(100vh - 32px);
+    text-align: center;
+    border: 2px solid #ff4444;
+    overflow-y: auto;
+}
+
+#disclaimer-modal .disclaimer-header {
+    justify-content: center;
+    border-bottom: 1px solid #555;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+#disclaimer-modal .disclaimer-title-row {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+}
+
+#disclaimer-modal .disclaimer-title {
+    color: #ff4444;
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+}
+
+#disclaimer-modal .disclaimer-body {
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+}
+
+#disclaimer-modal .disclaimer-text {
+    font-size: 16px;
+    line-height: 1.6;
+    margin: 0 0 18px 0;
+    text-align: left;
+}
+
+#disclaimer-modal .disclaimer-highlight {
+    font-size: 16px;
+    line-height: 1.6;
+    margin: 0 0 26px 0;
+    font-weight: 700;
+    color: #eee;
+    text-align: left;
+    background-color: #3c3c3c;
+    padding: 15px;
+    border-radius: 6px;
+    border-left: 4px solid #ff4444;
+}
+
+#disclaimer-modal .disclaimer-accept-btn {
+    background-color: #28a745;
+    color: #ffffff;
+    border: none;
+    padding: 15px 30px;
+    font-size: 18px;
+    font-weight: 700;
+    border-radius: 6px;
+    cursor: pointer;
+    width: 100%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    transition: background-color 0.2s ease, transform 0.15s ease, box-shadow 0.2s ease;
+}
+
+#disclaimer-modal .disclaimer-accept-btn:hover {
+    background-color: #218838;
+}
+
+/* Variante Thème Moderne (Cockpit Glassmorphism) */
+body.ui-modern #disclaimer-modal {
+    background: radial-gradient(circle at 50% 25%, rgba(14, 116, 144, 0.22), rgba(7, 11, 22, 0.84) 68%) !important;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    padding: 16px;
+    box-sizing: border-box;
+}
+
+body.ui-modern #disclaimer-modal .disclaimer-modal-content {
+    max-width: 560px;
+    width: min(92vw, 560px);
+    background: linear-gradient(180deg, rgba(15, 23, 42, 0.94), rgba(11, 17, 32, 0.96));
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 20px;
+    box-shadow:
+        0 28px 64px rgba(0, 0, 0, 0.62),
+        0 0 0 1px rgba(6, 182, 212, 0.12),
+        inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    overflow: hidden;
+    color: var(--hud-text, #f1f5f9);
+}
+
+body.ui-modern #disclaimer-modal .disclaimer-header {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0));
+    border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+    padding: 22px 26px 18px;
+    gap: 14px;
+}
+
+body.ui-modern #disclaimer-modal .disclaimer-brand-row {
+    display: inline-flex !important;
+    align-items: center;
+    gap: 9px;
+    padding: 5px 12px 5px 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+body.ui-modern #disclaimer-modal .disclaimer-brand-logo {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    object-fit: cover;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+body.ui-modern #disclaimer-modal .disclaimer-brand-pill {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: #cbd5e1;
+}
+
+body.ui-modern #disclaimer-modal .disclaimer-icon-badge {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    background: rgba(245, 158, 11, 0.15);
+    border: 1px solid rgba(251, 191, 36, 0.35);
+    color: #fbbf24;
+    box-shadow: 0 0 18px rgba(245, 158, 11, 0.18);
+    flex-shrink: 0;
+}
+
+body.ui-modern #disclaimer-modal .disclaimer-title {
+    color: #f8fafc;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+}
+
+body.ui-modern #disclaimer-modal .disclaimer-body {
+    padding: 22px 26px 26px;
+    gap: 12px;
+}
+
+body.ui-modern #disclaimer-modal .disclaimer-text {
+    font-size: 14.5px;
+    line-height: 1.62;
+    color: #cbd5e1;
+    margin: 0;
+}
+
+body.ui-modern #disclaimer-modal .disclaimer-highlight {
+    font-size: 14.5px;
+    line-height: 1.58;
+    font-weight: 600;
+    color: #f8fafc;
+    margin: 6px 0 12px 0;
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.12), rgba(244, 63, 94, 0.10));
+    border: 1px solid rgba(251, 191, 36, 0.28);
+    border-left: 3px solid #f59e0b;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+body.ui-modern #disclaimer-modal .disclaimer-accept-btn {
+    background: linear-gradient(135deg, #10b981, #06b6d4);
+    color: #ffffff;
+    border: 1px solid rgba(103, 232, 249, 0.40);
+    border-radius: 12px;
+    padding: 14px 24px;
+    font-size: 15.5px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    box-shadow:
+        0 10px 26px rgba(16, 185, 129, 0.30),
+        inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+body.ui-modern #disclaimer-modal .disclaimer-accept-btn:hover {
+    background: linear-gradient(135deg, #059669, #0891b2);
+    transform: translateY(-1px);
+    box-shadow:
+        0 14px 30px rgba(6, 182, 212, 0.36),
+        inset 0 1px 0 rgba(255, 255, 255, 0.32);
+}
+
+body.ui-modern #disclaimer-modal .disclaimer-accept-btn:active {
+    transform: translateY(0) scale(0.99);
+}
+
+@media (max-width: 600px) {
+    body.ui-modern #disclaimer-modal .disclaimer-header {
+        padding: 16px 18px 14px;
+        gap: 10px;
+    }
+
+    body.ui-modern #disclaimer-modal .disclaimer-title {
+        font-size: 16px;
+    }
+
+    body.ui-modern #disclaimer-modal .disclaimer-body {
+        padding: 16px 18px 20px;
+        gap: 10px;
+    }
+
+    body.ui-modern #disclaimer-modal .disclaimer-text,
+    body.ui-modern #disclaimer-modal .disclaimer-highlight {
+        font-size: 13.5px !important;
+        margin-bottom: 4px !important;
+    }
+
+    body.ui-modern #disclaimer-modal .disclaimer-accept-btn {
+        font-size: 14.5px !important;
+        padding: 12px 16px !important;
+    }
+}
