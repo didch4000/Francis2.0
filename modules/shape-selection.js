@@ -433,6 +433,8 @@
         return true;
     }
 
+    let _loupeSnapshotCanvas = null;
+
     // Rendu « boule de zoom transparent » (loupe de précision en temps réel avec réticule ouvert au centre)
     function renderZoomLoupe(ctx, left, top, fabricObject, opts = {}) {
         const canvas = fabricObject && fabricObject.canvas;
@@ -495,6 +497,37 @@
             const vptScale = Math.hypot(vpt[0], vpt[1]) || 1;
             const totalScale = zoomFactor * vptScale;
 
+            const activeEl = canvas.lowerCanvasEl || (typeof canvas.getElement === 'function' ? canvas.getElement() : null);
+            const isSelfDraw = !!(activeEl && ctx.canvas === activeEl);
+            let selfSnap = null;
+            if (isSelfDraw && activeEl.width > 0 && activeEl.height > 0) {
+                const retina = activeEl.width / Math.max(1, canvas.width || activeEl.width);
+                const srcHalf = Math.ceil(radius / Math.max(0.2, zoomFactor)) + 4;
+                const sxLog = Math.max(0, Math.floor(canvasPt.x - srcHalf));
+                const syLog = Math.max(0, Math.floor(canvasPt.y - srcHalf));
+                const exLog = Math.min(canvas.width || activeEl.width, Math.ceil(canvasPt.x + srcHalf));
+                const eyLog = Math.min(canvas.height || activeEl.height, Math.ceil(canvasPt.y + srcHalf));
+                const swLog = exLog - sxLog;
+                const shLog = eyLog - syLog;
+                if (swLog > 0 && shLog > 0) {
+                    const swPx = Math.max(1, Math.round(swLog * retina));
+                    const shPx = Math.max(1, Math.round(shLog * retina));
+                    if (!_loupeSnapshotCanvas) _loupeSnapshotCanvas = document.createElement('canvas');
+                    if (_loupeSnapshotCanvas.width !== swPx) _loupeSnapshotCanvas.width = swPx;
+                    if (_loupeSnapshotCanvas.height !== shPx) _loupeSnapshotCanvas.height = shPx;
+                    const snapCtx = _loupeSnapshotCanvas.getContext('2d');
+                    snapCtx.clearRect(0, 0, swPx, shPx);
+                    try {
+                        snapCtx.drawImage(
+                            activeEl,
+                            sxLog * retina, syLog * retina, swLog * retina, shLog * retina,
+                            0, 0, swPx, shPx
+                        );
+                        selfSnap = { el: _loupeSnapshotCanvas, x: sxLog, y: syLog, w: swLog, h: shLog };
+                    } catch (_) { /* ignore */ }
+                }
+            }
+
             // Légère base claire translucide pour éviter tout dédoublement si aucun fond opaque n'est visible
             ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
             ctx.fillRect(left - radius, top - radius, radius * 2, radius * 2);
@@ -527,7 +560,11 @@
                     try {
                         if (layer === activeLayer) {
                             ctx.globalAlpha = opacity;
-                            ctx.drawImage(el, 0, 0, lfc.width, lfc.height);
+                            if (selfSnap) {
+                                ctx.drawImage(selfSnap.el, selfSnap.x, selfSnap.y, selfSnap.w, selfSnap.h);
+                            } else {
+                                ctx.drawImage(el, 0, 0, lfc.width, lfc.height);
+                            }
                         } else {
                             if (drawAngle) {
                                 const dcx = canvas.width / 2;
@@ -553,13 +590,14 @@
                     } catch (_) { /* ignore */ }
                     ctx.restore();
                 }
-            } else {
-                const el = canvas.lowerCanvasEl || (typeof canvas.getElement === 'function' ? canvas.getElement() : null);
-                if (el && el.width && el.height) {
-                    try {
-                        ctx.drawImage(el, 0, 0, canvas.width, canvas.height);
-                    } catch (_) { /* ignore */ }
-                }
+            } else if (selfSnap) {
+                try {
+                    ctx.drawImage(selfSnap.el, selfSnap.x, selfSnap.y, selfSnap.w, selfSnap.h);
+                } catch (_) { /* ignore */ }
+            } else if (activeEl && activeEl.width && activeEl.height) {
+                try {
+                    ctx.drawImage(activeEl, 0, 0, canvas.width, canvas.height);
+                } catch (_) { /* ignore */ }
             }
             ctx.restore();
 
@@ -2121,6 +2159,7 @@
             if (!canvas) return;
             canvas.perPixelTargetFind = false; // respecte obj.perPixelTargetFind individuellement
             canvas.targetFindTolerance = 12;
+            canvas.controlsAboveOverlay = true; // dessine les poignées sur upperCanvasEl afin que lowerCanvasEl reste intact pour la loupe
 
             // Préparer tous les objets déjà présents
             canvas.getObjects().forEach(o => this.prepareObject(o));
