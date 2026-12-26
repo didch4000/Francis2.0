@@ -435,6 +435,49 @@
 
     let _loupeSnapshotCanvas = null;
 
+    // Retourne les calques triés du bas vers le haut dans l'ordre visuel EXACT du navigateur
+    // (identique à ExportManager._getLayersInPaintOrder : Fond -> Vue du ciel -> PICC -> Calque Dessin)
+    function getLayersInVisualPaintOrder(state) {
+        const exportMgr = window.PlanEditor?.instances?.exportManager;
+        if (exportMgr && typeof exportMgr._getLayersInPaintOrder === 'function') {
+            return exportMgr._getLayersInPaintOrder();
+        }
+        const layers = (state && Array.isArray(state.layers)) ? [...state.layers] : [];
+        const zoomWrapper = (typeof document !== 'undefined') ? document.getElementById('zoom-wrapper') : null;
+        const domChildren = zoomWrapper ? Array.from(zoomWrapper.children) : [];
+        const drawingName = state ? state.DRAWING_LAYER_NAME : 'Calque de dessin';
+
+        const semanticRank = (layer) => {
+            const name = (layer && layer.name) ? layer.name : '';
+            if (name === drawingName) return 1000;
+            if (name === 'Fond' || name === 'Plan rogné' || name === 'Image de fond') return 10;
+            if (name.trim().toLowerCase() === 'vue du ciel') return 20;
+            if (name === 'PICC') return 30;
+            return 40;
+        };
+
+        return layers
+            .map((layer, idx) => {
+                const isDrawing = layer && layer.name === drawingName;
+                let z = isDrawing ? 100 : 1;
+                if (layer && layer.wrapper && layer.wrapper.style && layer.wrapper.style.zIndex) {
+                    const parsed = parseInt(layer.wrapper.style.zIndex, 10);
+                    if (Number.isFinite(parsed)) z = parsed;
+                }
+                const domIdx = (layer && layer.wrapper && domChildren.length > 0)
+                    ? domChildren.indexOf(layer.wrapper)
+                    : -1;
+                return { layer, z, domIdx, sem: semanticRank(layer), idx };
+            })
+            .sort((a, b) => {
+                if (a.z !== b.z) return a.z - b.z;
+                if (a.domIdx !== -1 && b.domIdx !== -1 && a.domIdx !== b.domIdx) return a.domIdx - b.domIdx;
+                if (a.sem !== b.sem) return a.sem - b.sem;
+                return a.idx - b.idx;
+            })
+            .map(entry => entry.layer);
+    }
+
     // Rendu « boule de zoom transparent » (loupe de précision en temps réel avec réticule ouvert au centre)
     function renderZoomLoupe(ctx, left, top, fabricObject, opts = {}) {
         const canvas = fabricObject && fabricObject.canvas;
@@ -546,9 +589,10 @@
                 const drawY = activeLayer.y || 0;
                 const drawAngle = activeLayer.angle || 0;
 
-                // Parcourir state.layers du plus bas (Fond, fin du tableau) au plus haut (Calque Dessin, index 0)
-                for (let i = state.layers.length - 1; i >= 0; i--) {
-                    const layer = state.layers[i];
+                // Parcourir les calques du bas vers le haut dans l'ordre visuel EXACT du navigateur
+                // (Fond -> Vue du ciel -> PICC -> autres calques -> Calque Dessin)
+                const orderedLayers = getLayersInVisualPaintOrder(state);
+                for (const layer of orderedLayers) {
                     if (!layer || !layer.visible || !layer.fabricCanvas) continue;
                     const opacity = layer.opacity !== undefined ? layer.opacity : 1;
                     if (opacity <= 0) continue;
@@ -559,6 +603,11 @@
                     ctx.save();
                     try {
                         if (layer === activeLayer) {
+                            if (layer.hasWhiteBackground) {
+                                ctx.globalAlpha = opacity;
+                                ctx.fillStyle = '#ffffff';
+                                ctx.fillRect(0, 0, lfc.width, lfc.height);
+                            }
                             ctx.globalAlpha = opacity;
                             if (selfSnap) {
                                 ctx.drawImage(selfSnap.el, selfSnap.x, selfSnap.y, selfSnap.w, selfSnap.h);
@@ -583,6 +632,11 @@
                                 ctx.translate(lcx, lcy);
                                 ctx.rotate((lAngle * Math.PI) / 180);
                                 ctx.translate(-lcx, -lcy);
+                            }
+                            if (layer.hasWhiteBackground) {
+                                ctx.globalAlpha = opacity;
+                                ctx.fillStyle = '#ffffff';
+                                ctx.fillRect(lx, ly, lfc.width, lfc.height);
                             }
                             ctx.globalAlpha = opacity;
                             ctx.drawImage(el, lx, ly, lfc.width, lfc.height);

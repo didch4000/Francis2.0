@@ -3777,13 +3777,18 @@ debugCursor() {
             const drawX = drawingLayer.x || 0;
             const drawY = drawingLayer.y || 0;
             const drawAngle = drawingLayer.angle || 0;
-            const drawingLayerIndex = this.state.layers.indexOf(drawingLayer);
 
-            // Parcourir du plus bas au plus haut les calques sous-jacents visibles (index > drawingLayerIndex)
-            for (let i = this.state.layers.length - 1; i >= 0; i--) {
-                const layer = this.state.layers[i];
+            // Parcourir les calques visibles dans l'ordre visuel exact du navigateur (Fond -> Vue du ciel -> PICC -> ...)
+            const exportMgr = window.PlanEditor?.instances?.exportManager;
+            const paintOrderedLayers = (exportMgr && typeof exportMgr._getLayersInPaintOrder === 'function')
+                ? exportMgr._getLayersInPaintOrder()
+                : [...this.state.layers].reverse();
+            const drawingPaintIdx = paintOrderedLayers.indexOf(drawingLayer);
+
+            for (let i = 0; i < paintOrderedLayers.length; i++) {
+                const layer = paintOrderedLayers[i];
                 if (!layer || layer === drawingLayer || !layer.fabricCanvas) continue;
-                if (drawingLayerIndex >= 0 && i < drawingLayerIndex) continue;
+                if (drawingPaintIdx >= 0 && i > drawingPaintIdx) continue;
                 if (!layer.visible) continue;
                 const opacity = (layer.opacity !== undefined) ? layer.opacity : 1;
                 if (opacity <= 0) continue;
