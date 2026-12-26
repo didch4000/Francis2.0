@@ -10460,6 +10460,37 @@ body.ui-modern .ar-share-card {
     flex-shrink: 0;
 }
 
+.ar-share-cloud-result {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 12.5px;
+    line-height: 1.4;
+}
+
+.ar-share-cloud-result.ok {
+    background: rgba(16, 185, 129, 0.16);
+    border: 1px solid rgba(52, 211, 153, 0.45);
+    color: #d1fae5;
+}
+
+.ar-share-cloud-result.warn {
+    background: rgba(245, 158, 11, 0.16);
+    border: 1px solid rgba(251, 191, 36, 0.45);
+    color: #fef3c7;
+}
+
+.ar-share-cloud-open-link {
+    width: 100%;
+    text-decoration: none;
+    box-sizing: border-box;
+    padding: 9px 12px;
+    font-size: 13.5px;
+}
+
 .ar-share-feedback.ok {
     background: rgba(16, 185, 129, 0.18);
     border: 1px solid rgba(52, 211, 153, 0.45);

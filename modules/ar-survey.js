@@ -8870,11 +8870,12 @@
             if (btnDl) btnDl.addEventListener('click', () => { this.downloadCurrentSurvey(); close(); });
             if (btnCloud) btnCloud.addEventListener('click', () => {
                 if (this._canNativeShareSurveyFile()) {
-                    this.shareCurrentSurveyToCloud('cloud').then((res) => {
-                        if (res && res.ok) close();
-                        else if (res && !res.aborted) {
+                    this.shareCurrentSurveyToCloud('cloud', { autoDownloadOnFail: false }).then((res) => {
+                        if (res && res.ok && res.method === 'native-share') {
                             close();
-                            this.openShareModal();
+                        } else if (res && !res.aborted) {
+                            close();
+                            this.openShareModal({ initialCloudNote: res.errorDetail || 'Partage natif refusé par le navigateur — choisissez un service ci-dessous.' });
                         }
                     });
                 } else {
@@ -9239,14 +9240,25 @@
             }
             const json = JSON.stringify(survey, null, 2);
             const filename = this._getSurveyFilename(survey);
-            // Sur iOS Safari : .json (application/json ou text/plain) est accepté (Enregistrer dans Fichiers / iCloud / OneDrive / Drive).
-            // Sur Android Chrome : .json est filtré par Chromium Web Share, mais .json.txt (text/plain) est accepté
-            // par Google Drive et OneDrive — et importé nativement par Francis 2.0 sans renommage.
-            const candidates = [
-                { name: filename, mime: 'application/json' },
-                { name: filename, mime: 'text/plain' },
-                { name: `${filename}.txt`, mime: 'text/plain' }
-            ];
+            const txtFilename = filename.replace(/\.json$/i, '') + '.txt';
+            const isAndroid = /Android/i.test(navigator.userAgent || '');
+
+            // Sur Android Chrome : Chromium filtre .json dans Web Share Level 2, tandis qu'une
+            // extension simple .txt (text/plain) est 100 % autorisée pour Google Drive / OneDrive
+            // et importée nativement par Francis 2.0 sans renommage.
+            // Sur iOS Safari : .json (application/json puis text/plain) passe nativement vers Fichiers / iCloud / Drive / OneDrive.
+            const candidates = isAndroid
+                ? [
+                    { name: txtFilename, mime: 'text/plain' },
+                    { name: filename, mime: 'text/plain' },
+                    { name: filename, mime: 'application/json' }
+                ]
+                : [
+                    { name: filename, mime: 'application/json' },
+                    { name: filename, mime: 'text/plain' },
+                    { name: txtFilename, mime: 'text/plain' }
+                ];
+
             for (const c of candidates) {
                 try {
                     const f = new File([json], c.name, { type: c.mime });
@@ -9267,12 +9279,12 @@
             return Boolean(this._getShareableSurveyFile(this.currentSurvey));
         }
 
-        shareCurrentSurveyToCloud(provider = 'cloud') {
+        shareCurrentSurveyToCloud(provider = 'cloud', options = {}) {
             if (!this.currentSurvey) return Promise.resolve({ ok: false });
+            const autoDownloadOnFail = options.autoDownloadOnFail !== false;
             const s = this.currentSurvey;
             const json = JSON.stringify(s, null, 2);
             const filename = this._getSurveyFilename(s);
-            const title = s.name ? `Relevé AR — ${s.name}` : 'Relevé AR Francis 2.0';
 
             const CLOUD_META = {
                 onedrive: {
@@ -9303,31 +9315,34 @@
                 /Android|iPhone|iPad|iPod/i.test((typeof navigator !== 'undefined' && navigator.userAgent) || '')
             );
 
-            // 1) Sur smartphone (Android / iPhone) : feuille de partage système native avec uniquement { files, title }
-            //    (sans `text`, que certaines apps Cloud comme Google Drive / OneDrive rejettent en même temps qu'un fichier).
+            // 1) Sur smartphone (Android / iPhone) : feuille de partage système native avec uniquement { files: [file] }
+            //    (format le plus compatible avec Google Drive, OneDrive et Fichiers / iCloud Drive).
             if (isMobile) {
                 const file = this._getShareableSurveyFile(s);
                 if (file) {
-                    return navigator.share({ files: [file], title }).then(
+                    return navigator.share({ files: [file] }).then(
                         () => ({ ok: true, method: 'native-share', filename: file.name, meta }),
                         (err) => {
                             if (err && err.name === 'AbortError') {
                                 return { ok: false, aborted: true, meta };
                             }
-                            // 2e essai minimaliste ({ files } seul) si le titre pose souci
-                            return navigator.share({ files: [file] }).then(
-                                () => ({ ok: true, method: 'native-share', filename: file.name, meta }),
-                                (err2) => {
-                                    if (err2 && err2.name === 'AbortError') {
-                                        return { ok: false, aborted: true, meta };
-                                    }
-                                    this.downloadCurrentSurvey();
-                                    return { ok: true, method: 'download-fallback', filename, meta };
-                                }
-                            );
+                            const errDetail = err ? `${err.name || 'Erreur'}${err.message ? ' : ' + err.message : ''}` : 'Refusé par le navigateur';
+                            if (autoDownloadOnFail) {
+                                this.downloadCurrentSurvey();
+                                return { ok: true, method: 'download-fallback', filename, meta, errorDetail: errDetail };
+                            }
+                            return { ok: false, method: 'native-share-failed', filename, meta, errorDetail: errDetail };
                         }
                     );
                 }
+                const noShareReason = (typeof navigator === 'undefined' || typeof navigator.share !== 'function')
+                    ? 'Partage système non supporté par ce navigateur'
+                    : 'Partage de fichier non autorisé par ce navigateur';
+                if (!autoDownloadOnFail) {
+                    return Promise.resolve({ ok: false, method: 'native-unavailable', filename, meta, errorDetail: noShareReason });
+                }
+                this.downloadCurrentSurvey();
+                return Promise.resolve({ ok: true, method: 'download-fallback', filename, meta, errorDetail: noShareReason });
             }
 
             // 2) Sur PC (Chrome / Edge) : boîte « Enregistrer sous… » (mémorise le dossier OneDrive / Google Drive / iCloud Drive choisi)
@@ -9358,7 +9373,7 @@
             return Promise.resolve({ ok: true, method: 'download-fallback', filename, meta });
         }
 
-        openShareModal() {
+        openShareModal(options = {}) {
             if (!this.currentSurvey) return;
             const existing = document.getElementById('ar-share-modal');
             if (existing) existing.remove();
@@ -9385,7 +9400,7 @@
                 ? 'Ouvre le partage natif du smartphone avec le fichier prêt à envoyer vers votre Cloud.'
                 : (hasSavePicker
                     ? 'Choisissez votre dossier local OneDrive / Google Drive / iCloud Drive (mémorisé) ou ouvrez le portail web.'
-                    : 'Télécharge le .json et propose l\'accès direct au portail Cloud pour le déposer.');
+                    : 'Télécharge le .json puis ouvre le portail Cloud ci-dessous pour le déposer.');
 
             const overlay = document.createElement('div');
             overlay.id = 'ar-share-modal';
@@ -9453,6 +9468,7 @@
                             <span>iCloud Drive</span>
                         </button>
                     </div>
+                    <div id="ar-share-cloud-result" class="ar-share-cloud-result" style="display: none;"></div>
                 </div>
             `;
 
@@ -9461,29 +9477,44 @@
 
             const close = () => overlay.remove();
             const feedbackEl = card.querySelector('#ar-share-feedback');
+            const cloudResultEl = card.querySelector('#ar-share-cloud-result');
             let feedbackTimer = null;
-            const showFeedback = (msg, kind = 'ok', linkObj = null) => {
+            const showFeedback = (msg, kind = 'ok') => {
                 if (!feedbackEl) return;
-                feedbackEl.innerHTML = '';
-                const span = document.createElement('span');
-                span.textContent = msg;
-                feedbackEl.appendChild(span);
-                if (linkObj && linkObj.url) {
-                    const a = document.createElement('a');
-                    a.href = linkObj.url;
-                    a.target = '_blank';
-                    a.rel = 'noopener noreferrer';
-                    a.className = 'ar-share-feedback-link';
-                    a.textContent = linkObj.label || 'Ouvrir';
-                    feedbackEl.appendChild(a);
-                }
+                feedbackEl.textContent = msg;
                 feedbackEl.className = 'ar-share-feedback ' + kind;
                 feedbackEl.style.display = 'flex';
                 clearTimeout(feedbackTimer);
                 feedbackTimer = setTimeout(() => {
                     if (feedbackEl) feedbackEl.style.display = 'none';
-                }, linkObj ? 12000 : 4500);
+                }, 4500);
             };
+            const showCloudResult = (msg, kind = 'ok', linkObj = null) => {
+                if (!cloudResultEl) return;
+                cloudResultEl.innerHTML = '';
+                const textDiv = document.createElement('div');
+                textDiv.className = 'ar-share-cloud-result-msg';
+                textDiv.textContent = msg;
+                cloudResultEl.appendChild(textDiv);
+                if (linkObj && linkObj.url) {
+                    const a = document.createElement('a');
+                    a.href = linkObj.url;
+                    a.target = '_blank';
+                    a.rel = 'noopener noreferrer';
+                    a.className = 'ar-btn primary ar-share-cloud-open-link';
+                    a.textContent = linkObj.label || 'Ouvrir';
+                    cloudResultEl.appendChild(a);
+                }
+                cloudResultEl.className = 'ar-share-cloud-result ' + kind;
+                cloudResultEl.style.display = 'flex';
+                try {
+                    cloudResultEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                } catch (_) { /* ignoré */ }
+            };
+
+            if (options && options.initialCloudNote) {
+                showCloudResult(options.initialCloudNote, 'warn');
+            }
 
             const nameInput = card.querySelector('#ar-share-filename-input');
             const dlSub = card.querySelector('#ar-share-dl-sub');
@@ -9539,16 +9570,17 @@
                         const label = (res.meta && res.meta.label) || 'Cloud';
                         const webUrl = res.meta && res.meta.url;
                         if (res.method === 'native-share') {
-                            showFeedback(`✓ Fichier ${res.filename} partagé vers ${label}.`);
+                            showCloudResult(`✓ Fichier ${res.filename} partagé vers ${label}.`, 'ok');
                         } else if (res.method === 'save-picker') {
-                            showFeedback(
-                                `✓ Enregistré (${res.filename}).`,
+                            showCloudResult(
+                                `✓ Fichier enregistré (${res.filename}).`,
                                 'ok',
                                 webUrl ? { url: webUrl, label: `🌐 Ouvrir ${label} Web` } : null
                             );
                         } else {
-                            showFeedback(
-                                `✓ ${res.filename} téléchargé — déposez-le dans ${label} :`,
+                            const detail = res.errorDetail ? ` (${res.errorDetail})` : '';
+                            showCloudResult(
+                                `✓ ${res.filename} téléchargé${detail}. Appuyez ci-dessous pour ouvrir ${label} et importer le fichier :`,
                                 'ok',
                                 webUrl ? { url: webUrl, label: `🌐 Ouvrir ${label}` } : null
                             );
