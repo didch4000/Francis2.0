@@ -227,14 +227,23 @@
                 }
                 // Ne pas afficher les options de traits par défaut pour le texte
             } else if (fillTools.includes(currentMode)) {
-                // Outil remplissage : afficher les options de remplissage
+                // Outil remplissage : afficher les options de remplissage (y compris le curseur de tolérance)
                 const fillOptions = document.getElementById('fill-options-tools');
                 if (fillOptions) {
                     fillOptions.style.display = 'flex';
                 }
-                // Mettre à jour l'affichage des options de rayures
-                if (this.uiManager) {
-                    this.uiManager.updateFillOptionsUI();
+                const tolContainer = document.getElementById('fill-tolerance-container');
+                if (tolContainer) {
+                    tolContainer.style.display = 'flex';
+                }
+                const segContainer = document.getElementById('fill-segment-edit-container');
+                if (segContainer) {
+                    segContainer.style.display = 'none';
+                }
+                // Mettre à jour l'affichage des options de rayures / tolérance
+                const uiMgr = this.uiManager || (window.PlanEditor && window.PlanEditor.instances && window.PlanEditor.instances.uiManager);
+                if (uiMgr && typeof uiMgr.updateFillOptionsUI === 'function') {
+                    uiMgr.updateFillOptionsUI();
                 }
             } else if (currentMode === 'select') {
                 // Outil sélection : laisser updateSelectionOptionsVisibility gérer l'affichage

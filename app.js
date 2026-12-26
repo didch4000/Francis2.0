@@ -94,6 +94,7 @@
             const canvasManager = new window.PlanEditor.CanvasManager(state, layerManager);
             const toolsManager = new window.PlanEditor.ToolsManager(state, layerManager, canvasManager);
             const uiManager = new window.PlanEditor.UIManager(state, layerManager, canvasManager, toolsManager);
+            toolsManager.uiManager = uiManager;
             const exportManager = new window.PlanEditor.ExportManager(state, layerManager);
             const eventManager = new window.PlanEditor.EventManager(state, layerManager, canvasManager, toolsManager, uiManager, exportManager);
             
