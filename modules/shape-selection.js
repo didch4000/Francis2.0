@@ -433,35 +433,227 @@
         return true;
     }
 
-    // Rendus des poignées personnalisées
-    function renderAnchorCircle(ctx, left, top) {
+    // Rendu « boule de zoom transparent » (loupe de précision en temps réel avec réticule ouvert au centre)
+    function renderZoomLoupe(ctx, left, top, fabricObject, opts = {}) {
+        const canvas = fabricObject && fabricObject.canvas;
+        const state = window.PlanEditor?.instances?.state;
+        const cssZoom = (state && state.zoom > 0) ? state.zoom : 1;
+        const uiScale = Math.max(0.42, Math.min(1.8, 1 / cssZoom));
+
+        const kind = opts.kind || 'anchor';
+        const controlKey = opts.controlKey || null;
+        const activeTransform = canvas && canvas._currentTransform;
+        const isDraggingThis = !!opts.forceExpanded || !!(
+            activeTransform &&
+            activeTransform.target === fabricObject &&
+            controlKey &&
+            activeTransform.corner === controlKey
+        );
+        const isDraggingOther = !isDraggingThis && !!(
+            activeTransform &&
+            activeTransform.target === fabricObject &&
+            controlKey &&
+            activeTransform.corner &&
+            activeTransform.corner !== controlKey
+        );
+
+        let radius;
+        let zoomFactor;
+        if (isDraggingThis) {
+            radius = (kind === 'corner' ? 22 : 26) * uiScale;
+            zoomFactor = 2.8;
+        } else if (isDraggingOther) {
+            radius = 6 * uiScale;
+            zoomFactor = 1;
+        } else if (kind === 'corner') {
+            radius = 7.5 * uiScale;
+            zoomFactor = 1.9;
+        } else {
+            radius = 10.5 * uiScale;
+            zoomFactor = 2.1;
+        }
+
+        const rimColor = kind === 'bezier'
+            ? 'rgba(6, 182, 212, 0.92)'
+            : (kind === 'curve' ? 'rgba(14, 165, 233, 0.92)' : 'rgba(0, 122, 255, 0.92)');
+
+        ctx.save();
+
+        // 1. Intérieur transparent + vue agrandie en direct des calques visibles sous la poignée
         ctx.save();
         ctx.beginPath();
-        ctx.arc(left, top, 5.5, 0, Math.PI * 2);
-        ctx.fillStyle = ACCENT_COLOR;
-        ctx.fill();
-        ctx.lineWidth = 1.8;
-        ctx.strokeStyle = '#ffffff';
+        ctx.arc(left, top, radius, 0, Math.PI * 2);
+        ctx.clip();
+
+        if (zoomFactor > 1 && canvas) {
+            const vpt = canvas.viewportTransform || [1, 0, 0, 1, 0, 0];
+            let canvasPt = opts.canvasPtOverride;
+            if (!canvasPt) {
+                const invVpt = fabric.util.invertTransform(vpt);
+                canvasPt = fabric.util.transformPoint(new fabric.Point(left, top), invVpt);
+            }
+            const vptScale = Math.hypot(vpt[0], vpt[1]) || 1;
+            const totalScale = zoomFactor * vptScale;
+
+            // Légère base claire translucide pour éviter tout dédoublement si aucun fond opaque n'est visible
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+            ctx.fillRect(left - radius, top - radius, radius * 2, radius * 2);
+
+            ctx.save();
+            ctx.translate(left, top);
+            ctx.scale(totalScale, totalScale);
+            ctx.translate(-canvasPt.x, -canvasPt.y);
+
+            const activeLayer = state && Array.isArray(state.layers)
+                ? state.layers.find(l => l && l.fabricCanvas === canvas)
+                : null;
+
+            if (state && Array.isArray(state.layers) && activeLayer) {
+                const drawX = activeLayer.x || 0;
+                const drawY = activeLayer.y || 0;
+                const drawAngle = activeLayer.angle || 0;
+
+                for (const layer of state.layers) {
+                    if (!layer || !layer.visible || !layer.fabricCanvas) continue;
+                    const opacity = layer.opacity !== undefined ? layer.opacity : 1;
+                    if (opacity <= 0) continue;
+                    const lfc = layer.fabricCanvas;
+                    const el = lfc.lowerCanvasEl || (typeof lfc.getElement === 'function' ? lfc.getElement() : null);
+                    if (!el || !el.width || !el.height) continue;
+
+                    ctx.save();
+                    try {
+                        if (layer === activeLayer) {
+                            ctx.globalAlpha = opacity;
+                            ctx.drawImage(el, 0, 0, lfc.width, lfc.height);
+                        } else {
+                            if (drawAngle) {
+                                const dcx = canvas.width / 2;
+                                const dcy = canvas.height / 2;
+                                ctx.translate(dcx, dcy);
+                                ctx.rotate((-drawAngle * Math.PI) / 180);
+                                ctx.translate(-dcx, -dcy);
+                            }
+                            ctx.translate(-drawX, -drawY);
+                            const lx = layer.x || 0;
+                            const ly = layer.y || 0;
+                            const lAngle = layer.angle || 0;
+                            if (lAngle) {
+                                const lcx = lx + lfc.width / 2;
+                                const lcy = ly + lfc.height / 2;
+                                ctx.translate(lcx, lcy);
+                                ctx.rotate((lAngle * Math.PI) / 180);
+                                ctx.translate(-lcx, -lcy);
+                            }
+                            ctx.globalAlpha = opacity;
+                            ctx.drawImage(el, lx, ly, lfc.width, lfc.height);
+                        }
+                    } catch (_) { /* ignore */ }
+                    ctx.restore();
+                }
+            } else {
+                const el = canvas.lowerCanvasEl || (typeof canvas.getElement === 'function' ? canvas.getElement() : null);
+                if (el && el.width && el.height) {
+                    try {
+                        ctx.drawImage(el, 0, 0, canvas.width, canvas.height);
+                    } catch (_) { /* ignore */ }
+                }
+            }
+            ctx.restore();
+
+            // Léger effet lentille de verre (transparent au centre, teinte verre très douce au bord)
+            const glassGrad = ctx.createRadialGradient(left, top, radius * 0.65, left, top, radius);
+            glassGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+            glassGrad.addColorStop(1, kind === 'bezier' ? 'rgba(6, 182, 212, 0.11)' : 'rgba(0, 122, 255, 0.10)');
+            ctx.fillStyle = glassGrad;
+            ctx.fillRect(left - radius, top - radius, radius * 2, radius * 2);
+
+            // Reflet vitré discret en haut à gauche
+            ctx.beginPath();
+            ctx.arc(left, top, Math.max(2, radius - 2.1 * uiScale), Math.PI * 1.12, Math.PI * 1.48);
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
+            ctx.lineWidth = Math.max(1, 1.4 * uiScale);
+            ctx.lineCap = 'round';
+            ctx.stroke();
+        } else {
+            ctx.fillStyle = 'rgba(0, 122, 255, 0.08)';
+            ctx.fillRect(left - radius, top - radius, radius * 2, radius * 2);
+        }
+
+        // 2. Réticule de précision à centre ouvert (laisse le point exact de jonction 100 % visible)
+        if (!isDraggingOther && (isDraggingThis || kind !== 'corner')) {
+            const gap = (isDraggingThis ? 3.6 : 2.5) * uiScale;
+            const arm = isDraggingThis
+                ? Math.min(radius - 3 * uiScale, 11 * uiScale)
+                : Math.min(radius - 2 * uiScale, 5.5 * uiScale);
+            if (arm > gap + 0.5) {
+                const drawTicks = (strokeStyle, lineWidth) => {
+                    ctx.beginPath();
+                    ctx.moveTo(left - arm, top);
+                    ctx.lineTo(left - gap, top);
+                    ctx.moveTo(left + gap, top);
+                    ctx.lineTo(left + arm, top);
+                    ctx.moveTo(left, top - arm);
+                    ctx.lineTo(left, top - gap);
+                    ctx.moveTo(left, top + gap);
+                    ctx.lineTo(left, top + arm);
+                    ctx.strokeStyle = strokeStyle;
+                    ctx.lineWidth = lineWidth;
+                    ctx.lineCap = 'round';
+                    ctx.stroke();
+                };
+                drawTicks('rgba(255, 255, 255, 0.85)', Math.max(1.2, 1.8 * uiScale));
+                drawTicks(rimColor, Math.max(0.8, 0.95 * uiScale));
+            }
+        }
+
+        // Petit repère d'arc discret en bas de la loupe pour distinguer les poignées de courbure
+        if (kind === 'curve' && !isDraggingThis && !isDraggingOther) {
+            ctx.beginPath();
+            ctx.arc(left, top + radius * 0.52, Math.max(1.8, 2.5 * uiScale), Math.PI * 1.15, Math.PI * 1.85);
+            ctx.strokeStyle = rimColor;
+            ctx.lineWidth = Math.max(1, 1.2 * uiScale);
+            ctx.lineCap = 'round';
+            ctx.stroke();
+        }
+
+        ctx.restore(); // fin du clip circulaire
+
+        // 3. Anneau extérieur net (halo blanc + cerclage bleu verre)
+        ctx.shadowColor = isDraggingThis ? 'rgba(15, 23, 42, 0.30)' : 'rgba(15, 23, 42, 0.18)';
+        ctx.shadowBlur = (isDraggingThis ? 6 : 2.5) * uiScale;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = (isDraggingThis ? 1.5 : 0.5) * uiScale;
+
+        ctx.beginPath();
+        ctx.arc(left, top, radius + 0.65 * uiScale, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.lineWidth = Math.max(0.9, 1.2 * uiScale);
         ctx.stroke();
+
+        ctx.shadowColor = 'transparent';
+        ctx.beginPath();
+        ctx.arc(left, top, radius, 0, Math.PI * 2);
+        ctx.strokeStyle = isDraggingOther ? 'rgba(0, 122, 255, 0.45)' : rimColor;
+        ctx.lineWidth = Math.max(1.2, (isDraggingThis ? 2.1 : 1.7) * uiScale);
+        ctx.stroke();
+
         ctx.restore();
     }
 
-    function renderControlDiamond(ctx, left, top) {
-        const r = 5.5;
-        ctx.save();
-        ctx.translate(left, top);
-        ctx.beginPath();
-        ctx.moveTo(0, -r);
-        ctx.lineTo(r, 0);
-        ctx.lineTo(0, r);
-        ctx.lineTo(-r, 0);
-        ctx.closePath();
-        ctx.fillStyle = '#00c7ff';
-        ctx.fill();
-        ctx.lineWidth = 1.8;
-        ctx.strokeStyle = '#ffffff';
-        ctx.stroke();
-        ctx.restore();
+    function makeZoomControlRenderer({ controlKey = null, kind = 'anchor' } = {}) {
+        return function(ctx, left, top, styleOverride, fabricObject) {
+            renderZoomLoupe(ctx, left, top, fabricObject, { controlKey, kind });
+        };
+    }
+
+    // Rendus des poignées personnalisées (boules de zoom transparentes)
+    function renderAnchorCircle(ctx, left, top, styleOverride, fabricObject) {
+        renderZoomLoupe(ctx, left, top, fabricObject, { kind: 'anchor' });
+    }
+
+    function renderControlDiamond(ctx, left, top, styleOverride, fabricObject) {
+        renderZoomLoupe(ctx, left, top, fabricObject, { kind: 'bezier' });
     }
 
     function renderWidthHandle(ctx, left, top) {
@@ -512,10 +704,10 @@
         const makeEndpointControl = (which) => new fabric.Control({
             cursorStyle: 'crosshair',
             actionName: 'modifyLineEndpoint',
-            sizeX: 16,
-            sizeY: 16,
-            touchSizeX: 20,
-            touchSizeY: 20,
+            sizeX: 20,
+            sizeY: 20,
+            touchSizeX: 26,
+            touchSizeY: 26,
             positionHandler: (dim, finalMatrix, fabricObject) => {
                 const { p1, p2 } = getLineCanvasEndpoints(fabricObject);
                 return canvasPointToViewport(which === 'p1' ? p1 : p2, fabricObject);
@@ -530,7 +722,7 @@
                 }
                 return true;
             },
-            render: renderAnchorCircle
+            render: makeZoomControlRenderer({ controlKey: which, kind: 'anchor' })
         });
 
         const widthControl = new fabric.Control({
@@ -617,13 +809,13 @@
         const cmds = pathObj.path || [];
         const baseMtr = fabric.Object.prototype.controls && fabric.Object.prototype.controls.mtr;
 
-        const makePointControl = (cmdIdx, xIdx, yIdx, isBezierControl) => new fabric.Control({
+        const makePointControl = (cmdIdx, xIdx, yIdx, isBezierControl, controlKey) => new fabric.Control({
             cursorStyle: 'crosshair',
             actionName: isBezierControl ? 'modifyCurveControl' : 'modifyPathVertex',
-            sizeX: 16,
-            sizeY: 16,
-            touchSizeX: 20,
-            touchSizeY: 20,
+            sizeX: 20,
+            sizeY: 20,
+            touchSizeX: 26,
+            touchSizeY: 26,
             positionHandler: (dim, finalMatrix, fabricObject) => {
                 const cmd = fabricObject.path[cmdIdx];
                 if (!cmd) return new fabric.Point(0, 0);
@@ -646,7 +838,7 @@
                 recalibratePathBounds(target);
                 return true;
             },
-            render: isBezierControl ? renderControlDiamond : renderAnchorCircle
+            render: makeZoomControlRenderer({ controlKey, kind: isBezierControl ? 'bezier' : 'anchor' })
         });
 
         let lastAnchorRef = null;
@@ -655,18 +847,18 @@
         cmds.forEach((cmd, idx) => {
             const type = cmd[0];
             if (type === 'M' || type === 'L') {
-                controls[`v_${idx}`] = makePointControl(idx, 1, 2, false);
+                controls[`v_${idx}`] = makePointControl(idx, 1, 2, false, `v_${idx}`);
                 prevAnchorRef = lastAnchorRef;
                 lastAnchorRef = { cmdIdx: idx, xIdx: 1, yIdx: 2 };
             } else if (type === 'Q') {
-                controls[`c_${idx}`] = makePointControl(idx, 1, 2, true);
-                controls[`v_${idx}`] = makePointControl(idx, 3, 4, false);
+                controls[`c_${idx}`] = makePointControl(idx, 1, 2, true, `c_${idx}`);
+                controls[`v_${idx}`] = makePointControl(idx, 3, 4, false, `v_${idx}`);
                 prevAnchorRef = { cmdIdx: idx, xIdx: 1, yIdx: 2 };
                 lastAnchorRef = { cmdIdx: idx, xIdx: 3, yIdx: 4 };
             } else if (type === 'C') {
-                controls[`c1_${idx}`] = makePointControl(idx, 1, 2, true);
-                controls[`c2_${idx}`] = makePointControl(idx, 3, 4, true);
-                controls[`v_${idx}`] = makePointControl(idx, 5, 6, false);
+                controls[`c1_${idx}`] = makePointControl(idx, 1, 2, true, `c1_${idx}`);
+                controls[`c2_${idx}`] = makePointControl(idx, 3, 4, true, `c2_${idx}`);
+                controls[`v_${idx}`] = makePointControl(idx, 5, 6, false, `v_${idx}`);
                 prevAnchorRef = { cmdIdx: idx, xIdx: 3, yIdx: 4 };
                 lastAnchorRef = { cmdIdx: idx, xIdx: 5, yIdx: 6 };
             }
@@ -869,7 +1061,7 @@
                         refreshFilledPattern(poly);
                         return true;
                     },
-                    render: renderAnchorCircle
+                    render: makeZoomControlRenderer({ controlKey: `v_${vIdx}`, kind: 'anchor' })
                 });
 
                 // Poignée milieu de segment seg_i (reliant v_i -> v_{(i+1)%n})
@@ -1014,7 +1206,7 @@
                         refreshFilledPattern(pathObj);
                         return true;
                     },
-                    render: renderAnchorCircle
+                    render: makeZoomControlRenderer({ controlKey: `v_${segIdx}`, kind: 'anchor' })
                 });
 
                 // 2. Contrôle unique du segment k :
@@ -1120,18 +1312,7 @@
                             refreshFilledPattern(pathObj);
                             return true;
                         },
-                        render: (ctx, left, top) => {
-                            // Boule bleue translucide à bord blanc comme l'outil Courbe
-                            ctx.save();
-                            ctx.beginPath();
-                            ctx.arc(left, top, 6.5, 0, Math.PI * 2);
-                            ctx.fillStyle = 'rgba(0, 122, 255, 0.85)';
-                            ctx.fill();
-                            ctx.lineWidth = 2;
-                            ctx.strokeStyle = '#ffffff';
-                            ctx.stroke();
-                            ctx.restore();
-                        }
+                        render: makeZoomControlRenderer({ controlKey: `curve_${segIdx}`, kind: 'curve' })
                     });
                 } else if (showSmallMid || midInfo.len >= 18) {
                     controls[`seg_${segIdx}`] = new fabric.Control({
@@ -1292,17 +1473,7 @@
 
                 return toolsManager.rebuildSkidMarkGroupInPlace(group, { curveOffset: newBend });
             },
-            render: (ctx, left, top) => {
-                ctx.save();
-                ctx.beginPath();
-                ctx.arc(left, top, 6.5, 0, Math.PI * 2);
-                ctx.fillStyle = 'rgba(0, 122, 255, 0.85)';
-                ctx.fill();
-                ctx.lineWidth = 2;
-                ctx.strokeStyle = '#ffffff';
-                ctx.stroke();
-                ctx.restore();
-            }
+            render: makeZoomControlRenderer({ controlKey: 'skidCurveControl', kind: 'curve' })
         });
 
         const controls = {
@@ -1450,25 +1621,7 @@
                 }
                 return ok;
             },
-            render: (ctx, left, top) => {
-                ctx.save();
-                ctx.beginPath();
-                ctx.arc(left, top, 7.5, 0, Math.PI * 2);
-                ctx.fillStyle = 'rgba(0, 122, 255, 0.92)';
-                ctx.fill();
-                ctx.lineWidth = 2;
-                ctx.strokeStyle = '#ffffff';
-                ctx.stroke();
-
-                // Petit arc blanc à l'intérieur pour signifier la courbure
-                ctx.beginPath();
-                ctx.arc(left, top + 1.5, 3.6, Math.PI * 1.15, Math.PI * 1.85);
-                ctx.strokeStyle = '#ffffff';
-                ctx.lineWidth = 1.4;
-                ctx.lineCap = 'round';
-                ctx.stroke();
-                ctx.restore();
-            }
+            render: makeZoomControlRenderer({ controlKey: 'markingCurveControl', kind: 'curve' })
         });
 
         // Pour la flèche et le céder le passage (fins en hauteur), on omet mt/mb afin que la poignée bleue centrale ne chevauche jamais
@@ -1569,11 +1722,30 @@
             if (this._installed || typeof fabric === 'undefined') return;
             this._installed = true;
 
-            // 1. Style global plus compact et propre pour les formes orientées (passages piétons, flèches, etc.)
-            fabric.Object.prototype.cornerSize = 9;
+            // 1. Style global + transformation des poignées bleues standards en boules de zoom transparentes
+            fabric.Object.prototype.cornerSize = 14;
             fabric.Object.prototype.cornerStrokeColor = '#ffffff';
             fabric.Object.prototype.padding = 0;
             fabric.Object.prototype.borderScaleFactor = 1.5;
+
+            const defaultCornerKeys = ['tl', 'tr', 'bl', 'br', 'ml', 'mr', 'mt', 'mb'];
+            const protoControls = fabric.Object.prototype.controls || {};
+            defaultCornerKeys.forEach((k) => {
+                if (protoControls[k]) {
+                    protoControls[k].render = makeZoomControlRenderer({ controlKey: k, kind: 'corner' });
+                }
+            });
+            if (protoControls.mtr) {
+                protoControls.mtr.render = renderRotateHandle;
+            }
+            if (fabric.Textbox && fabric.Textbox.prototype && fabric.Textbox.prototype.controls) {
+                const tbControls = fabric.Textbox.prototype.controls;
+                ['ml', 'mr'].forEach((k) => {
+                    if (tbControls[k]) {
+                        tbControls[k].render = makeZoomControlRenderer({ controlKey: k, kind: 'corner' });
+                    }
+                });
+            }
 
             const deleteControlTemplate = fabric.Object.prototype.controls.deleteControl;
             this._lineControls = createLineControls(deleteControlTemplate);
@@ -1801,6 +1973,10 @@
             patchPolyDrawBorders(fabric.Polyline, false);
 
             console.log('✅ [ShapeSelection] Sélection précise épousant la forme des objets activée');
+        },
+
+        renderZoomLoupe(ctx, left, top, fabricObject, opts) {
+            return renderZoomLoupe(ctx, left, top, fabricObject, opts);
         },
 
         isEditableClosedFilledShape(obj) {

@@ -1649,20 +1649,32 @@ debugCursor() {
         { ...options, fill: 'transparent' });
 
     const controlHandle = new fabric.Circle({
-        radius: 8,
-        fill: 'rgba(0,122,255,0.8)',
-        stroke: 'white',
-        strokeWidth: 2,
+        radius: 12,
+        fill: 'rgba(0, 122, 255, 0.08)',
+        stroke: '#007aff',
+        strokeWidth: 1.8,
         left: control.x,
         top: control.y,
         originX: 'center',
         originY: 'center',
         hasBorders: false,
         hasControls: false,
+        objectCaching: false,
         isControlPoint: true,
         path: path,
         isBeingDragged: false
     });
+    controlHandle._render = function(ctx) {
+        if (window.PlanEditor?.ShapeSelection?.renderZoomLoupe) {
+            window.PlanEditor.ShapeSelection.renderZoomLoupe(ctx, 0, 0, this, {
+                kind: 'curve',
+                canvasPtOverride: { x: this.left, y: this.top },
+                forceExpanded: !!this.isBeingDragged
+            });
+            return;
+        }
+        fabric.Circle.prototype._render.call(this, ctx);
+    };
 
     path.controlHandle = controlHandle;
     canvas.add(path, controlHandle);
