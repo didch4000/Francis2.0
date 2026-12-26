@@ -1432,13 +1432,18 @@
                             📷 Démarrer le relevé AR
                         </button>
                     </div>
-                    <div class="ar-card">
+                    <div class="ar-card ar-import-card" id="ar-import-dropzone">
                         <h3>2. Sur le plan (PC, Android ou iPhone)</h3>
-                        <p>Importez un fichier de relevé AR (<code>.json</code>) pris sur le terrain puis cliquez sur les 2 repères sur votre plan pour placer les véhicules.</p>
-                        <button type="button" id="btn-ar-import-json" class="ar-btn secondary">
-                            📂 Importer un relevé AR (.json)
-                        </button>
-                        <input type="file" id="ar-survey-file-input" accept=".json,application/json,text/plain" style="display: none;">
+                        <p>Importez un relevé AR (<code>.json</code>), <strong>glissez-déposez</strong> le fichier ici ou collez un <strong>lien direct / JSON</strong> reçu depuis le terrain.</p>
+                        <div class="ar-import-actions">
+                            <button type="button" id="btn-ar-import-json" class="ar-btn secondary">
+                                📂 Importer .json
+                            </button>
+                            <button type="button" id="btn-ar-paste-json" class="ar-btn secondary" title="Coller un lien direct (#ar_survey=...) ou un contenu JSON depuis le presse-papiers">
+                                📋 Coller JSON / lien
+                            </button>
+                        </div>
+                        <input type="file" id="ar-survey-file-input" accept=".json,.txt,application/json,text/plain" style="display: none;">
                     </div>
                 </div>
 
@@ -1469,7 +1474,7 @@
                         <button type="button" id="btn-ar-start-align" class="ar-btn primary">🎯 Caler sur le plan (2 clics)</button>
                         <button type="button" id="btn-ar-start-replay" class="ar-btn replay" style="display: none;" disabled>🎬 Reconstituer en AR</button>
                         <button type="button" id="btn-ar-download-json" class="ar-btn secondary">💾 Télécharger .json</button>
-                        <button type="button" id="btn-ar-share-json" class="ar-btn secondary" style="display: none;">📤 Partager</button>
+                        <button type="button" id="btn-ar-share-json" class="ar-btn share-accent">📤 Partager…</button>
                         <button type="button" id="btn-ar-clear-survey" class="ar-btn cancel">Effacer</button>
                     </div>
                 </div>
@@ -2133,6 +2138,7 @@
     <script src="modules/guide.js?v=20261223-120158"></script>
     <!-- 2bis-ar. Relevé véhicules en Réalité Augmentée (WebXR Android & iPhone via Variant Launch) -->
     <script src="modules/ar-models.js?v=20261223-120158"></script>
+    <script src="modules/qr-mini.js?v=20261223-120158"></script>
     <script src="modules/ar-survey.js?v=20261223-120158"></script>
     <!-- 3. Enfin l'initialisation -->
     <script src="app.js?v=20261223-120158"></script>

@@ -2748,6 +2748,26 @@
             }
         }
 
+        _bytesToBase64Url(bytes) {
+            let binary = '';
+            const chunk = 0x8000;
+            for (let i = 0; i < bytes.length; i += chunk) {
+                binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+            }
+            return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        }
+
+        _base64UrlToBytes(encoded) {
+            let b64 = String(encoded || '').trim().replace(/-/g, '+').replace(/_/g, '/');
+            while (b64.length % 4) b64 += '=';
+            const binary = atob(b64);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) {
+                bytes[i] = binary.charCodeAt(i);
+            }
+            return bytes;
+        }
+
         _buildSafariReturnUrl(survey) {
             try {
                 const u = new URL(window.location.href);
@@ -2770,32 +2790,122 @@
                 // Limite de sécurité pour la taille de l'URL sur iOS Safari (~60 Ko)
                 if (json.length > 48000) return null;
                 const bytes = new TextEncoder().encode(json);
-                let binary = '';
-                for (let i = 0; i < bytes.length; i++) {
-                    binary += String.fromCharCode(bytes[i]);
-                }
-                return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+                return this._bytesToBase64Url(bytes);
             } catch (e) {
                 console.warn('⚠️ [AR] Encodage hash relevé impossible:', e);
                 return null;
             }
         }
 
+        async _encodeSurveyToHashAsync(survey) {
+            try {
+                // Omettre les tableaux racine redondants si zones[] est présent (reconstruits par validateSurveyData)
+                let payload = survey;
+                if (survey && Array.isArray(survey.zones) && survey.zones.length > 0) {
+                    payload = {
+                        format: survey.format,
+                        version: survey.version,
+                        ...(survey.name ? { name: survey.name } : {}),
+                        platform: survey.platform,
+                        createdAt: survey.createdAt,
+                        ...(survey.gps ? { gps: survey.gps } : {}),
+                        zones: survey.zones
+                    };
+                }
+                const json = JSON.stringify(payload);
+                const rawBytes = new TextEncoder().encode(json);
+                let best = null;
+                if (rawBytes.length <= 48000) {
+                    best = this._bytesToBase64Url(rawBytes);
+                }
+                if (typeof CompressionStream === 'function') {
+                    try {
+                        const cs = new CompressionStream('deflate-raw');
+                        const writer = cs.writable.getWriter();
+                        writer.write(rawBytes);
+                        writer.close();
+                        const compBuf = await new Response(cs.readable).arrayBuffer();
+                        const compEncoded = 'z:' + this._bytesToBase64Url(new Uint8Array(compBuf));
+                        if (!best || compEncoded.length < best.length) {
+                            best = compEncoded;
+                        }
+                    } catch (_) { /* fallback non compressé */ }
+                }
+                if (!best || best.length > 60000) return null;
+                return best;
+            } catch (e) {
+                console.warn('⚠️ [AR] Encodage compressé impossible:', e);
+                return null;
+            }
+        }
+
+        async _buildDirectShareUrl(survey) {
+            try {
+                const encoded = await this._encodeSurveyToHashAsync(survey);
+                if (!encoded) return null;
+                const u = new URL(window.location.href);
+                u.searchParams.delete('ar_ios');
+                u.searchParams.delete('ar_ok');
+                u.searchParams.delete('ar_mode');
+                u.searchParams.delete('ui');
+                u.hash = 'ar_survey=' + encoded;
+                return u.toString();
+            } catch (e) {
+                return null;
+            }
+        }
+
         _decodeSurveyFromHash(encoded) {
             try {
-                let b64 = String(encoded || '').replace(/-/g, '+').replace(/_/g, '/');
-                while (b64.length % 4) b64 += '=';
-                const binary = atob(b64);
-                const bytes = new Uint8Array(binary.length);
-                for (let i = 0; i < binary.length; i++) {
-                    bytes[i] = binary.charCodeAt(i);
-                }
+                const bytes = this._base64UrlToBytes(encoded);
                 const json = new TextDecoder().decode(bytes);
                 return JSON.parse(json);
             } catch (e) {
                 console.warn('⚠️ [AR] Décodage hash relevé impossible:', e);
                 return null;
             }
+        }
+
+        async _decodeSurveyFromHashAsync(encoded) {
+            try {
+                const raw = String(encoded || '').trim();
+                if (!raw) return null;
+                if (raw.startsWith('z:')) {
+                    if (typeof DecompressionStream !== 'function') {
+                        throw new Error('Navigateur trop ancien pour décompresser ce lien');
+                    }
+                    const bytes = this._base64UrlToBytes(raw.slice(2));
+                    const ds = new DecompressionStream('deflate-raw');
+                    const writer = ds.writable.getWriter();
+                    writer.write(bytes);
+                    writer.close();
+                    const decompBuf = await new Response(ds.readable).arrayBuffer();
+                    const json = new TextDecoder().decode(decompBuf);
+                    return JSON.parse(json);
+                }
+                return this._decodeSurveyFromHash(raw);
+            } catch (e) {
+                console.warn('⚠️ [AR] Décodage hash relevé (async) impossible:', e);
+                return null;
+            }
+        }
+
+        _applyImportedSurveyFromHash(parsed, isReplayHandoff) {
+            const validated = this.validateSurveyData(parsed);
+            if (!validated) return false;
+
+            this.currentSurvey = validated;
+            this._planZoneTransforms = {};
+            this._planAlignedVehicleMap = {};
+            this._pendingIOSReplayMode = Boolean(isReplayHandoff);
+            // Masquer automatiquement le disclaimer si l'utilisateur ouvre un lien de relevé AR partagé
+            const disclaimerModal = document.getElementById('disclaimer-modal');
+            if (disclaimerModal) disclaimerModal.style.display = 'none';
+
+            setTimeout(() => {
+                this.openModal();
+            }, 150);
+            return true;
         }
 
         _tryImportSurveyFromUrlHash() {
@@ -2806,26 +2916,21 @@
                 const rawEncoded = (replayMatch && replayMatch[1]) || (surveyMatch && surveyMatch[1]);
                 if (!rawEncoded) return false;
                 const isReplayHandoff = Boolean(replayMatch && replayMatch[1]);
-                const parsed = this._decodeSurveyFromHash(rawEncoded);
                 // Nettoyer le hash immédiatement pour ne pas recharger à chaque actualisation
                 try {
                     const cleanUrl = window.location.href.split('#')[0];
                     window.history.replaceState(null, '', cleanUrl);
                 } catch (_) { /* ignore */ }
 
-                const validated = this.validateSurveyData(parsed);
-                if (!validated) return false;
+                if (rawEncoded.startsWith('z:')) {
+                    this._decodeSurveyFromHashAsync(rawEncoded).then((parsed) => {
+                        if (parsed) this._applyImportedSurveyFromHash(parsed, isReplayHandoff);
+                    });
+                    return true;
+                }
 
-                this.currentSurvey = validated;
-                this._pendingIOSReplayMode = isReplayHandoff;
-                // Masquer automatiquement le disclaimer si l'utilisateur revient d'un relevé AR iPhone ou lance une reconstitution
-                const disclaimerModal = document.getElementById('disclaimer-modal');
-                if (disclaimerModal) disclaimerModal.style.display = 'none';
-
-                setTimeout(() => {
-                    this.openModal();
-                }, 150);
-                return true;
+                const parsed = this._decodeSurveyFromHash(rawEncoded);
+                return this._applyImportedSurveyFromHash(parsed, isReplayHandoff);
             } catch (e) {
                 return false;
             }
@@ -3025,6 +3130,9 @@
             }
 
             const importedFromHash = this._tryImportSurveyFromUrlHash();
+            window.addEventListener('hashchange', () => {
+                this._tryImportSurveyFromUrlHash();
+            });
             this.checkWebXRSupport().then((supported) => {
                 // Si ouvert via l'App Clip Variant Launch (?ar_ios=1), ouvrir directement la modale AR prête à démarrer
                 if (!importedFromHash && this._isIOS && this._isIOSARLaunch && !this._vlaunchAutoOpened) {
@@ -3293,11 +3401,37 @@
                     if (file) this.loadSurveyFromFile(file);
                 });
             }
+            const btnPasteJson = document.getElementById('btn-ar-paste-json');
+            if (btnPasteJson) {
+                btnPasteJson.addEventListener('click', () => this.openPasteImportPrompt());
+            }
+            const importDropzone = document.getElementById('ar-import-dropzone');
+            if (importDropzone) {
+                const setDrag = (active) => importDropzone.classList.toggle('ar-drop-active', active);
+                importDropzone.addEventListener('dragover', (e) => {
+                    e.preventDefault();
+                    setDrag(true);
+                });
+                importDropzone.addEventListener('dragleave', (e) => {
+                    if (!importDropzone.contains(e.relatedTarget)) setDrag(false);
+                });
+                importDropzone.addEventListener('drop', (e) => {
+                    e.preventDefault();
+                    setDrag(false);
+                    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+                    if (file) {
+                        this.loadSurveyFromFile(file);
+                    } else if (e.dataTransfer) {
+                        const text = e.dataTransfer.getData('text/plain');
+                        if (text) this.importSurveyFromText(text);
+                    }
+                });
+            }
             if (btnDownloadJson) {
                 btnDownloadJson.addEventListener('click', () => this.downloadCurrentSurvey());
             }
             if (btnShareJson) {
-                btnShareJson.addEventListener('click', () => this.shareCurrentSurvey());
+                btnShareJson.addEventListener('click', () => this.openShareModal());
             }
             if (btnStartAlign) {
                 btnStartAlign.addEventListener('click', () => this.startPlanAlignment());
@@ -8707,12 +8841,12 @@
             card.style.cssText = 'background:#1e293b;color:#f8fafc;border:1px solid rgba(148,163,184,0.3);border-radius:14px;max-width:380px;width:100%;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,0.5);text-align:center;';
             card.innerHTML =
                 '<div style="font-size:28px;margin-bottom:6px;">💾</div>' +
-                '<h3 style="margin:0 0 8px 0;font-size:17px;color:#fff;">Sauvegarder le relevé AR ?</h3>' +
+                '<h3 style="margin:0 0 8px 0;font-size:17px;color:#fff;">Sauvegarder ou partager le relevé AR ?</h3>' +
                 '<p style="margin:0 0 6px 0;font-size:13px;color:#38bdf8;font-weight:600;">' + summaryTxt + '</p>' +
                 '<p style="margin:0 0 18px 0;font-size:13px;color:#cbd5e1;line-height:1.45;">' +
                     (isIOSAppClip
                         ? 'Enregistrez ce relevé dans <strong>Fichiers</strong> / <strong>AirDrop</strong> ou transférez-le directement dans <strong>Safari</strong> pour le caler sur votre plan.'
-                        : 'Voulez-vous enregistrer ce relevé terrain (.json) sur votre appareil pour le conserver ou l\'importer sur PC ?') +
+                        : 'Téléchargez le fichier <code>.json</code> ou partagez ce relevé vers votre PC / un collègue (partage système, lien direct, QR Code, e-mail, WhatsApp).') +
                 '</p>' +
                 '<div style="display:flex;flex-direction:column;gap:8px;">' +
                     (isIOSAppClip && canShare
@@ -8723,11 +8857,9 @@
                         : '') +
                     '<button type="button" id="ar-post-save-download" class="ar-btn ' + (isIOSAppClip && canShare ? 'secondary' : 'primary') + '" style="width:100%;padding:11px 14px;font-size:14px;">💾 Télécharger le fichier (.json)</button>' +
                     (!isIOSAppClip && canShare
-                        ? '<button type="button" id="ar-post-save-share" class="ar-btn secondary" style="width:100%;padding:10px 14px;font-size:14px;">📤 Partager le relevé</button>'
+                        ? '<button type="button" id="ar-post-save-share" class="ar-btn secondary" style="width:100%;padding:10px 14px;font-size:14px;">📤 Partage rapide (AirDrop / WhatsApp / Mail…)</button>'
                         : '') +
-                    (this._isIOS
-                        ? '<button type="button" id="ar-post-copy-json" class="ar-btn secondary" style="width:100%;padding:9px 14px;font-size:13px;">📋 Copier le JSON</button>'
-                        : '') +
+                    '<button type="button" id="ar-post-open-share-hub" class="ar-btn secondary" style="width:100%;padding:10px 14px;font-size:13.5px;">🔗 Plus d\'options (Lien direct, QR Code, Mail, JSON…)</button>' +
                     '<button type="button" id="ar-post-save-later" class="ar-btn cancel" style="width:100%;padding:9px 14px;font-size:13px;">Plus tard</button>' +
                 '</div>';
             overlay.appendChild(card);
@@ -8736,20 +8868,16 @@
             const close = () => overlay.remove();
             const btnDl = card.querySelector('#ar-post-save-download');
             const btnShare = card.querySelector('#ar-post-save-share');
-            const btnCopy = card.querySelector('#ar-post-copy-json');
+            const btnShareHub = card.querySelector('#ar-post-open-share-hub');
             const btnLater = card.querySelector('#ar-post-save-later');
             if (btnDl) btnDl.addEventListener('click', () => { this.downloadCurrentSurvey(); close(); });
-            if (btnShare) btnShare.addEventListener('click', () => { this.shareCurrentSurvey(); close(); });
-            if (btnCopy) btnCopy.addEventListener('click', async () => {
-                try {
-                    const json = JSON.stringify(this.currentSurvey, null, 2);
-                    if (navigator.clipboard && navigator.clipboard.writeText) {
-                        await navigator.clipboard.writeText(json);
-                        alert('Relevé JSON copié dans le presse-papiers.');
-                    }
-                } catch (e) {
-                    alert('Impossible de copier automatiquement. Utilisez Partager ou Télécharger.');
-                }
+            if (btnShare) btnShare.addEventListener('click', async () => {
+                const res = await this.shareCurrentSurvey({ fallbackToModal: true });
+                if (res && res.ok) close();
+            });
+            if (btnShareHub) btnShareHub.addEventListener('click', () => {
+                close();
+                this.openShareModal();
             });
             if (btnLater) btnLater.addEventListener('click', close);
             overlay.addEventListener('click', (e) => {
@@ -8920,9 +9048,11 @@
             if (zones.length === 0) return null;
 
             const first = zones[0];
+            const cleanName = (typeof data.name === 'string' && data.name.trim()) ? data.name.trim().slice(0, 80) : '';
             return {
                 format: SURVEY_FORMAT,
                 version: SURVEY_VERSION,
+                ...(cleanName ? { name: cleanName } : {}),
                 platform: data.platform || 'android-webxr',
                 createdAt: data.createdAt || new Date().toISOString(),
                 gps: data.gps || null,
@@ -8936,41 +9066,549 @@
             };
         }
 
+        _sanitizeFilenameBase(raw) {
+            const cleaned = String(raw || '')
+                .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                .replace(/[^a-zA-Z0-9_-]+/g, '-')
+                .replace(/^-+|-+$/g, '')
+                .slice(0, 64);
+            return cleaned;
+        }
+
+        _getSurveyFilename(survey = this.currentSurvey) {
+            if (survey && survey.name) {
+                const safe = this._sanitizeFilenameBase(survey.name);
+                if (safe) return safe.toLowerCase().endsWith('.json') ? safe : `${safe}.json`;
+            }
+            const refDate = (survey && survey.createdAt && !isNaN(new Date(survey.createdAt).getTime()))
+                ? new Date(survey.createdAt)
+                : new Date();
+            const pad = (n) => String(n).padStart(2, '0');
+            const stamp = `${refDate.getFullYear()}-${pad(refDate.getMonth() + 1)}-${pad(refDate.getDate())}-${pad(refDate.getHours())}-${pad(refDate.getMinutes())}`;
+            return `releve-ar-${stamp}.json`;
+        }
+
+        _buildSurveyTextSummary(survey = this.currentSurvey, shareUrl = null) {
+            if (!survey) return '';
+            const zones = (Array.isArray(survey.zones) && survey.zones.length > 0)
+                ? survey.zones
+                : [{ id: 1, anchors: survey.anchors || [], anchorDistanceM: survey.anchorDistanceM || 0, vehicles: survey.vehicles || [], landmarks: survey.landmarks || [], areas: survey.areas || [], markings: survey.markings || [] }];
+            const title = survey.name ? `Relevé AR — ${survey.name}` : 'Relevé terrain AR — Francis 2.0';
+            const dateStr = survey.createdAt ? new Date(survey.createdAt).toLocaleString('fr-FR') : new Date().toLocaleString('fr-FR');
+            const lines = [title, `Date : ${dateStr}`];
+
+            if (survey.gps && Number.isFinite(survey.gps.lat) && Number.isFinite(survey.gps.lon)) {
+                const lat = survey.gps.lat.toFixed(6);
+                const lon = survey.gps.lon.toFixed(6);
+                const acc = survey.gps.accuracyM ? ` (±${survey.gps.accuracyM} m)` : '';
+                lines.push(`Position GPS : ${lat}, ${lon}${acc}`);
+                lines.push(`Carte : https://maps.google.com/?q=${lat},${lon}`);
+            }
+
+            zones.forEach((z, idx) => {
+                const a1 = z.anchors && z.anchors[0];
+                const a2 = z.anchors && z.anchors[1];
+                const baseLabel = (a1 && a2)
+                    ? `${a1.id || 'R1'} (${a1.label || 'Ancrage 1'}) ↔ ${a2.id || 'R2'} (${a2.label || 'Ancrage 2'}) : ${formatM(z.anchorDistanceM)}`
+                    : `Base : ${formatM(z.anchorDistanceM)}`;
+                lines.push(zones.length > 1 ? `\nZone ${idx + 1} — ${baseLabel}` : `\nBase d'ancrage : ${baseLabel}`);
+
+                (z.vehicles || []).forEach((v) => {
+                    lines.push(`- Véhicule ${v.letter} : ${formatM(v.lengthM)} × ${formatM(v.widthM)}`);
+                });
+                (z.landmarks || []).forEach((lm) => {
+                    lines.push(`- Repère : ${lm.label || lm.id}`);
+                });
+                (z.areas || []).forEach((ar) => {
+                    const aM2 = (ar.areaM2 || polygonAreaXZ(ar.points || [])).toFixed(1).replace('.', ',');
+                    lines.push(`- Zone ${ar.label || ar.type} : ${aM2} m²`);
+                });
+                (z.markings || []).forEach((mk) => {
+                    const parts = (Array.isArray(mk.parts) && mk.parts.length > 0)
+                        ? mk.parts
+                        : [{ start: mk.start, end: mk.end }];
+                    const lenM = parts.reduce((acc, p) => acc + distanceXZ(p.start, p.end), 0);
+                    lines.push(`- Marquage ${mk.label || mk.type} : ${formatM(lenM)}`);
+                });
+            });
+
+            if (shareUrl) {
+                lines.push(`\nOuvrir directement dans Francis 2.0 :\n${shareUrl}`);
+            }
+            return lines.join('\n');
+        }
+
+        async _copyTextToClipboard(text) {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                try {
+                    await navigator.clipboard.writeText(text);
+                    return true;
+                } catch (_) { /* fallback textarea ci-dessous */ }
+            }
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.setAttribute('readonly', '');
+                ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+                document.body.appendChild(ta);
+                ta.focus();
+                ta.select();
+                const ok = document.execCommand('copy');
+                document.body.removeChild(ta);
+                return Boolean(ok);
+            } catch (_) {
+                return false;
+            }
+        }
+
         downloadCurrentSurvey() {
-            if (!this.currentSurvey) return;
+            if (!this.currentSurvey) return false;
             const json = JSON.stringify(this.currentSurvey, null, 2);
+            const filename = this._getSurveyFilename(this.currentSurvey);
             const blob = new Blob([json], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
-            const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
             const a = document.createElement('a');
             a.href = url;
-            a.download = `releve-ar-${stamp}.json`;
+            a.download = filename;
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
             // Délai long (10 s) indispensable sur iOS Safari pour ne pas annuler le téléchargement
             setTimeout(() => URL.revokeObjectURL(url), 10000);
+            return filename;
         }
 
-        async shareCurrentSurvey() {
-            if (!this.currentSurvey) return;
+        async shareCurrentSurvey(options = {}) {
+            if (!this.currentSurvey) return { ok: false, error: 'Aucun relevé chargé' };
             const json = JSON.stringify(this.currentSurvey, null, 2);
-            const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
-            const file = new File([json], `releve-ar-${stamp}.json`, { type: 'application/json' });
+            const filename = this._getSurveyFilename(this.currentSurvey);
+            const title = this.currentSurvey.name
+                ? `Relevé AR — ${this.currentSurvey.name}`
+                : 'Relevé AR Francis 2.0';
+            const shortText = `Relevé terrain AR (${this.currentSurvey.vehicles.length} véhicule(s), base ${formatM(this.currentSurvey.anchorDistanceM)})`;
 
-            if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+                // Essai 1 : fichier .json (MIME application/json) puis fallback MIME text/plain (contourne les blocages Android/WhatsApp/Mail)
+                const mimeCandidates = ['application/json', 'text/plain'];
+                for (const mime of mimeCandidates) {
+                    try {
+                        const file = new File([json], filename, { type: mime });
+                        if (typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] })) {
+                            await navigator.share({ title, text: shortText, files: [file] });
+                            return { ok: true, method: 'file:' + mime, filename };
+                        }
+                    } catch (err) {
+                        if (err && err.name === 'AbortError') {
+                            return { ok: false, aborted: true };
+                        }
+                        // Essayer le MIME suivant ou le partage par lien
+                    }
+                }
+
+                // Essai 2 : partage du lien direct + résumé si le partage de fichier est refusé par le navigateur/OS
                 try {
-                    await navigator.share({
-                        title: 'Relevé AR Francis 2.0',
-                        text: `Relevé terrain AR (${this.currentSurvey.vehicles.length} véhicule(s), base ${formatM(this.currentSurvey.anchorDistanceM)})`,
-                        files: [file]
-                    });
-                    return;
+                    const shareUrl = await this._buildDirectShareUrl(this.currentSurvey);
+                    if (shareUrl) {
+                        await navigator.share({ title, text: shortText, url: shareUrl });
+                        return { ok: true, method: 'url' };
+                    }
                 } catch (err) {
-                    if (err && err.name === 'AbortError') return;
+                    if (err && err.name === 'AbortError') {
+                        return { ok: false, aborted: true };
+                    }
                 }
             }
+
+            if (options.fallbackToModal) {
+                this.openShareModal();
+                return { ok: false, openedModal: true };
+            }
             this.downloadCurrentSurvey();
+            return { ok: true, method: 'download', filename };
+        }
+
+        async openShareModal() {
+            if (!this.currentSurvey) return;
+            const existing = document.getElementById('ar-share-modal');
+            if (existing) existing.remove();
+
+            const s = this.currentSurvey;
+            const jsonPretty = JSON.stringify(s, null, 2);
+            const jsonBytes = new TextEncoder().encode(jsonPretty).length;
+            const sizeKb = (jsonBytes / 1024).toFixed(1).replace('.', ',');
+
+            const parts = [];
+            if (s.vehicles && s.vehicles.length) parts.push(`${s.vehicles.length} véhicule${s.vehicles.length > 1 ? 's' : ''}`);
+            if (s.landmarks && s.landmarks.length) parts.push(`${s.landmarks.length} repère${s.landmarks.length > 1 ? 's' : ''}`);
+            if (s.areas && s.areas.length) parts.push(`${s.areas.length} zone${s.areas.length > 1 ? 's' : ''}`);
+            if (s.markings && s.markings.length) parts.push(`${s.markings.length} marquage${s.markings.length > 1 ? 's' : ''}`);
+            const summaryLine = (parts.length ? parts.join(' • ') : 'Relevé prêt') + ` • ${sizeKb} Ko`;
+
+            const canNativeShare = (typeof navigator !== 'undefined' && typeof navigator.share === 'function');
+            const initialFilename = this._getSurveyFilename(s);
+            const initialBaseName = s.name || initialFilename.replace(/\.json$/i, '');
+
+            const overlay = document.createElement('div');
+            overlay.id = 'ar-share-modal';
+            overlay.className = 'ar-share-overlay';
+
+            const card = document.createElement('div');
+            card.className = 'ar-share-card';
+            card.innerHTML = `
+                <div class="ar-share-header">
+                    <div>
+                        <h3>📤 Partager le relevé AR</h3>
+                        <div class="ar-share-subtitle">${escapeHtml(summaryLine)}</div>
+                    </div>
+                    <button type="button" class="ar-share-close" id="ar-share-close-btn" title="Fermer">×</button>
+                </div>
+
+                <div class="ar-share-name-row">
+                    <label for="ar-share-filename-input">Nom / référence du relevé :</label>
+                    <div class="ar-share-name-field">
+                        <input type="text" id="ar-share-filename-input" maxlength="80" placeholder="ex. PV-2026-1234 ou N30-Beaufays" value="${escapeHtml(initialBaseName)}">
+                        <span class="ar-share-ext-badge">.json</span>
+                    </div>
+                </div>
+
+                <div id="ar-share-feedback" class="ar-share-feedback" style="display: none;"></div>
+
+                <div class="ar-share-grid">
+                    ${canNativeShare ? `
+                    <button type="button" id="ar-share-act-native" class="ar-share-tile primary">
+                        <span class="ar-share-tile-ico">📤</span>
+                        <span class="ar-share-tile-title">Partage système (.json)</span>
+                        <span class="ar-share-tile-sub">AirDrop, Quick Share, WhatsApp, Drive, Mail…</span>
+                    </button>` : ''}
+                    <button type="button" id="ar-share-act-download" class="ar-share-tile${canNativeShare ? '' : ' primary'}">
+                        <span class="ar-share-tile-ico">💾</span>
+                        <span class="ar-share-tile-title">Télécharger .json</span>
+                        <span class="ar-share-tile-sub" id="ar-share-dl-sub">${escapeHtml(initialFilename)}</span>
+                    </button>
+                    <button type="button" id="ar-share-act-link" class="ar-share-tile">
+                        <span class="ar-share-tile-ico">🔗</span>
+                        <span class="ar-share-tile-title">Copier le lien direct</span>
+                        <span class="ar-share-tile-sub" id="ar-share-link-sub">Préparation du lien compressé…</span>
+                    </button>
+                    <button type="button" id="ar-share-act-qr" class="ar-share-tile">
+                        <span class="ar-share-tile-ico">📱</span>
+                        <span class="ar-share-tile-title">QR Code (GSM ↔ PC)</span>
+                        <span class="ar-share-tile-sub" id="ar-share-qr-sub">Scanner pour ouvrir sans fichier</span>
+                    </button>
+                    <button type="button" id="ar-share-act-email" class="ar-share-tile">
+                        <span class="ar-share-tile-ico">✉️</span>
+                        <span class="ar-share-tile-title">Envoyer par e-mail</span>
+                        <span class="ar-share-tile-sub">Résumé complet + lien direct</span>
+                    </button>
+                    <button type="button" id="ar-share-act-whatsapp" class="ar-share-tile">
+                        <span class="ar-share-tile-ico">💬</span>
+                        <span class="ar-share-tile-title">Partager sur WhatsApp</span>
+                        <span class="ar-share-tile-sub">Résumé + lien ouvrable en 1 clic</span>
+                    </button>
+                    <button type="button" id="ar-share-act-copy-json" class="ar-share-tile">
+                        <span class="ar-share-tile-ico">{ }</span>
+                        <span class="ar-share-tile-title">Copier le JSON brut</span>
+                        <span class="ar-share-tile-sub">À coller dans l'onglet Import</span>
+                    </button>
+                    <button type="button" id="ar-share-act-copy-summary" class="ar-share-tile">
+                        <span class="ar-share-tile-ico">📝</span>
+                        <span class="ar-share-tile-title">Copier le résumé texte</span>
+                        <span class="ar-share-tile-sub">GPS, base et dimensions (PV / rapport)</span>
+                    </button>
+                </div>
+
+                <div id="ar-share-qr-panel" class="ar-share-qr-panel" style="display: none;">
+                    <div class="ar-share-qr-canvas-wrap">
+                        <canvas id="ar-share-qr-canvas"></canvas>
+                    </div>
+                    <div id="ar-share-qr-info" class="ar-share-qr-info"></div>
+                    <div class="ar-share-qr-actions">
+                        <button type="button" id="ar-share-qr-download" class="ar-btn secondary small">💾 Enregistrer le QR (.png)</button>
+                    </div>
+                </div>
+
+                <p class="ar-share-privacy-note">
+                    🔒 <strong>100 % local et confidentiel</strong> : le lien direct et le QR Code encodent le relevé compressé dans l'URL (après <code>#</code>) sans envoyer aucune donnée sur un serveur.
+                </p>
+            `;
+
+            overlay.appendChild(card);
+            document.body.appendChild(overlay);
+
+            const close = () => overlay.remove();
+            const feedbackEl = card.querySelector('#ar-share-feedback');
+            let feedbackTimer = null;
+            const showFeedback = (msg, kind = 'ok') => {
+                if (!feedbackEl) return;
+                feedbackEl.textContent = msg;
+                feedbackEl.className = 'ar-share-feedback ' + kind;
+                feedbackEl.style.display = 'block';
+                clearTimeout(feedbackTimer);
+                feedbackTimer = setTimeout(() => {
+                    if (feedbackEl) feedbackEl.style.display = 'none';
+                }, 4200);
+            };
+
+            const nameInput = card.querySelector('#ar-share-filename-input');
+            const dlSub = card.querySelector('#ar-share-dl-sub');
+            const linkSub = card.querySelector('#ar-share-link-sub');
+            const qrSub = card.querySelector('#ar-share-qr-sub');
+            const qrPanel = card.querySelector('#ar-share-qr-panel');
+            const qrCanvas = card.querySelector('#ar-share-qr-canvas');
+            const qrInfo = card.querySelector('#ar-share-qr-info');
+            const btnQrDownload = card.querySelector('#ar-share-qr-download');
+
+            let cachedShareUrl = null;
+            let qrRendered = false;
+
+            const refreshEncodedUrl = async () => {
+                cachedShareUrl = await this._buildDirectShareUrl(s);
+                if (linkSub) {
+                    linkSub.textContent = cachedShareUrl
+                        ? `Ouvrable en 1 clic (${cachedShareUrl.length} car.)`
+                        : 'Relevé trop volumineux pour un lien — utilisez .json';
+                }
+                const qrOk = Boolean(cachedShareUrl && cachedShareUrl.length <= 2200 && window.PlanEditor.QRMini);
+                if (qrSub) {
+                    qrSub.textContent = qrOk
+                        ? 'Scanner avec la caméra (hors-ligne)'
+                        : 'Relevé trop dense pour un QR Code — utilisez .json ou lien';
+                }
+                if (qrRendered && qrPanel && qrPanel.style.display !== 'none') {
+                    renderQrIfPossible();
+                }
+            };
+
+            const renderQrIfPossible = () => {
+                if (!qrPanel || !qrCanvas || !qrInfo) return false;
+                if (!cachedShareUrl) {
+                    showFeedback('Ce relevé est trop volumineux pour un QR Code. Utilisez le fichier .json.', 'warn');
+                    return false;
+                }
+                const QR = window.PlanEditor.QRMini;
+                if (!QR) {
+                    showFeedback('Module QR Code indisponible.', 'warn');
+                    return false;
+                }
+                if (cachedShareUrl.length > 2400) {
+                    showFeedback(`Lien trop long pour un QR lisible (${cachedShareUrl.length} car.). Utilisez « Copier le lien direct » ou le fichier .json.`, 'warn');
+                    return false;
+                }
+                const res = QR.renderToCanvas(qrCanvas, cachedShareUrl, {
+                    ecl: cachedShareUrl.length <= 900 ? 'M' : 'L',
+                    pixelSize: 280,
+                    quietZone: 4
+                });
+                if (!res) {
+                    showFeedback('Impossible de générer le QR Code pour ce relevé. Utilisez le fichier .json.', 'warn');
+                    return false;
+                }
+                qrRendered = true;
+                qrPanel.style.display = 'flex';
+                qrInfo.textContent = `QR version ${res.version} (${cachedShareUrl.length} car.) — Scannez avec un smartphone pour ouvrir directement ce relevé dans Francis 2.0.`;
+                return true;
+            };
+
+            if (nameInput) {
+                nameInput.addEventListener('input', () => {
+                    const val = nameInput.value.trim();
+                    if (val) s.name = val;
+                    else delete s.name;
+                    if (dlSub) dlSub.textContent = this._getSurveyFilename(s);
+                    refreshEncodedUrl();
+                });
+            }
+
+            refreshEncodedUrl();
+
+            card.querySelector('#ar-share-close-btn')?.addEventListener('click', close);
+            overlay.addEventListener('click', (e) => {
+                if (window.PlanEditor.isGenuineBackdropClick ? window.PlanEditor.isGenuineBackdropClick(e, overlay) : (e.target === overlay)) close();
+            });
+
+            card.querySelector('#ar-share-act-native')?.addEventListener('click', async () => {
+                const res = await this.shareCurrentSurvey({ fallbackToModal: false });
+                if (res && res.aborted) return;
+                if (res && res.ok) {
+                    showFeedback(res.method === 'url'
+                        ? '✓ Partage du lien direct ouvert.'
+                        : `✓ Fichier ${res.filename || '.json'} partagé.`);
+                } else {
+                    showFeedback('Partage système non supporté sur cet appareil — utilisez Télécharger .json ou Lien direct.', 'warn');
+                }
+            });
+
+            card.querySelector('#ar-share-act-download')?.addEventListener('click', () => {
+                const fn = this.downloadCurrentSurvey();
+                showFeedback(`✓ Fichier téléchargé : ${fn}`);
+            });
+
+            card.querySelector('#ar-share-act-link')?.addEventListener('click', async () => {
+                if (!cachedShareUrl) await refreshEncodedUrl();
+                if (!cachedShareUrl) {
+                    showFeedback('Ce relevé est trop volumineux pour un lien direct. Téléchargez le fichier .json.', 'warn');
+                    return;
+                }
+                const ok = await this._copyTextToClipboard(cachedShareUrl);
+                showFeedback(ok
+                    ? '✓ Lien direct copié ! Envoyez-le par mail, Teams ou WhatsApp pour ouvrir le relevé en 1 clic.'
+                    : 'Impossible de copier automatiquement dans le presse-papiers.', ok ? 'ok' : 'warn');
+            });
+
+            card.querySelector('#ar-share-act-qr')?.addEventListener('click', async () => {
+                if (!cachedShareUrl) await refreshEncodedUrl();
+                if (qrPanel && qrPanel.style.display !== 'none') {
+                    qrPanel.style.display = 'none';
+                    return;
+                }
+                renderQrIfPossible();
+            });
+
+            if (btnQrDownload) {
+                btnQrDownload.addEventListener('click', () => {
+                    if (!qrCanvas || !qrRendered) return;
+                    const a = document.createElement('a');
+                    a.href = qrCanvas.toDataURL('image/png');
+                    a.download = this._getSurveyFilename(s).replace(/\.json$/i, '-qr.png');
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    showFeedback('✓ Image QR Code (.png) enregistrée.');
+                });
+            }
+
+            card.querySelector('#ar-share-act-email')?.addEventListener('click', async () => {
+                if (!cachedShareUrl) await refreshEncodedUrl();
+                const subject = s.name ? `Relevé AR — ${s.name}` : 'Relevé terrain AR — Francis 2.0';
+                const canEmbedLinkInMailto = Boolean(cachedShareUrl && cachedShareUrl.length <= 1500);
+                let body = this._buildSurveyTextSummary(s, canEmbedLinkInMailto ? cachedShareUrl : null);
+                if (!canEmbedLinkInMailto) {
+                    body += '\n\n(Joignez le fichier .json téléchargé ou collez le lien direct copié depuis Francis 2.0.)';
+                }
+                window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+                showFeedback(canEmbedLinkInMailto
+                    ? '✓ Client e-mail ouvert avec le résumé et le lien direct.'
+                    : '✓ Client e-mail ouvert (pensez à joindre le .json ou coller le lien).');
+            });
+
+            card.querySelector('#ar-share-act-whatsapp')?.addEventListener('click', async () => {
+                if (!cachedShareUrl) await refreshEncodedUrl();
+                const canEmbedLink = Boolean(cachedShareUrl && cachedShareUrl.length <= 3500);
+                const text = this._buildSurveyTextSummary(s, canEmbedLink ? cachedShareUrl : null);
+                window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+                showFeedback('✓ Ouverture de WhatsApp avec le résumé et le lien direct.');
+            });
+
+            card.querySelector('#ar-share-act-copy-json')?.addEventListener('click', async () => {
+                const ok = await this._copyTextToClipboard(JSON.stringify(s, null, 2));
+                showFeedback(ok
+                    ? '✓ Contenu JSON copié dans le presse-papiers.'
+                    : 'Impossible de copier automatiquement le JSON.', ok ? 'ok' : 'warn');
+            });
+
+            card.querySelector('#ar-share-act-copy-summary')?.addEventListener('click', async () => {
+                if (!cachedShareUrl) await refreshEncodedUrl();
+                const text = this._buildSurveyTextSummary(s, cachedShareUrl && cachedShareUrl.length <= 3500 ? cachedShareUrl : null);
+                const ok = await this._copyTextToClipboard(text);
+                showFeedback(ok
+                    ? '✓ Résumé texte copié (prêt à coller dans un PV ou un e-mail).'
+                    : 'Impossible de copier automatiquement le résumé.', ok ? 'ok' : 'warn');
+            });
+        }
+
+        async importSurveyFromText(rawText) {
+            const text = String(rawText || '').trim();
+            if (!text) return false;
+            try {
+                let parsed = null;
+                // 1) Lien direct ou fragment contenant ar_survey= / ar_replay=
+                const hashMatch = text.match(/(?:#|&|\b)(?:ar_survey|ar_replay)=([^\s&]+)/);
+                if (hashMatch && hashMatch[1]) {
+                    parsed = await this._decodeSurveyFromHashAsync(hashMatch[1]);
+                } else {
+                    // 2) JSON brut (éventuellement entouré de texte)
+                    const jsonCandidate = text.startsWith('{')
+                        ? text
+                        : (text.indexOf('{') >= 0 && text.lastIndexOf('}') > text.indexOf('{')
+                            ? text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)
+                            : text);
+                    parsed = JSON.parse(jsonCandidate);
+                }
+
+                const validated = this.validateSurveyData(parsed);
+                if (!validated) {
+                    alert('Contenu invalide. Collez un fichier JSON de relevé AR ou un lien direct généré par Francis 2.0.');
+                    return false;
+                }
+                this.currentSurvey = validated;
+                this._planZoneTransforms = {};
+                this._planAlignedVehicleMap = {};
+                this._renderSurveySummary();
+                return true;
+            } catch (err) {
+                console.error('❌ [AR] Import texte/lien impossible:', err);
+                alert('Impossible de lire ce relevé AR. Vérifiez qu\'il s\'agit bien d\'un JSON ou d\'un lien Francis 2.0 complet.');
+                return false;
+            }
+        }
+
+        async openPasteImportPrompt() {
+            // Essayer d'abord le presse-papiers si déjà rempli avec un relevé valide
+            if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+                try {
+                    const clip = (await navigator.clipboard.readText() || '').trim();
+                    if (clip && (clip.includes('ar_survey=') || clip.includes('ar_replay=') || (clip.startsWith('{') && clip.includes('anchors')))) {
+                        const ok = await this.importSurveyFromText(clip);
+                        if (ok) return;
+                    }
+                } catch (_) { /* permission refusée -> ouvrir la boîte manuelle */ }
+            }
+
+            const existing = document.getElementById('ar-paste-import-modal');
+            if (existing) existing.remove();
+
+            const overlay = document.createElement('div');
+            overlay.id = 'ar-paste-import-modal';
+            overlay.className = 'ar-share-overlay';
+
+            const card = document.createElement('div');
+            card.className = 'ar-share-card ar-paste-card';
+            card.innerHTML = `
+                <div class="ar-share-header">
+                    <div>
+                        <h3>📋 Coller un relevé AR</h3>
+                        <div class="ar-share-subtitle">Collez un lien direct (<code>#ar_survey=…</code>) ou le texte <code>.json</code> copié depuis le smartphone.</div>
+                    </div>
+                    <button type="button" class="ar-share-close" id="ar-paste-close-btn" title="Fermer">×</button>
+                </div>
+                <textarea id="ar-paste-textarea" class="ar-paste-textarea" rows="6" placeholder="Collez ici le lien direct Francis 2.0 ou le contenu JSON du relevé…"></textarea>
+                <div class="ar-paste-actions">
+                    <button type="button" id="ar-paste-cancel-btn" class="ar-btn cancel">Annuler</button>
+                    <button type="button" id="ar-paste-confirm-btn" class="ar-btn primary">📥 Importer ce relevé</button>
+                </div>
+            `;
+
+            overlay.appendChild(card);
+            document.body.appendChild(overlay);
+
+            const close = () => overlay.remove();
+            const ta = card.querySelector('#ar-paste-textarea');
+            if (ta) setTimeout(() => ta.focus(), 40);
+
+            card.querySelector('#ar-paste-close-btn')?.addEventListener('click', close);
+            card.querySelector('#ar-paste-cancel-btn')?.addEventListener('click', close);
+            card.querySelector('#ar-paste-confirm-btn')?.addEventListener('click', async () => {
+                const val = ta ? ta.value : '';
+                if (!val.trim()) {
+                    alert('Collez d\'abord un lien direct ou un texte JSON.');
+                    return;
+                }
+                const ok = await this.importSurveyFromText(val);
+                if (ok) close();
+            });
+            overlay.addEventListener('click', (e) => {
+                if (window.PlanEditor.isGenuineBackdropClick ? window.PlanEditor.isGenuineBackdropClick(e, overlay) : (e.target === overlay)) close();
+            });
         }
 
         _renderSurveySummary() {
@@ -9009,7 +9647,8 @@
             const syncedBadge = (this._planZoneTransforms && Object.keys(this._planZoneTransforms).length > 0)
                 ? ' • <span style="color:#4ade80;font-weight:600;">✓ Calé &amp; synchronisé avec le plan</span>'
                 : '';
-            metaEl.innerHTML = `<strong>Relevé prêt</strong> (${dateStr})${syncedBadge}<br>${zoneCountTxt}${gpsStr}`;
+            const titleTxt = s.name ? `Relevé « ${escapeHtml(s.name)} »` : 'Relevé prêt';
+            metaEl.innerHTML = `<strong>${titleTxt}</strong> (${dateStr})${syncedBadge}<br>${zoneCountTxt}${gpsStr}`;
 
             const anchorsListEl = document.getElementById('ar-survey-anchors-list');
             if (anchorsListEl) anchorsListEl.innerHTML = '';
@@ -9166,7 +9805,7 @@
             }
 
             if (btnShare) {
-                btnShare.style.display = (typeof navigator.share === 'function') ? 'inline-flex' : 'none';
+                btnShare.style.display = 'inline-flex';
             }
             this._syncReplayLaunchButton();
         }
