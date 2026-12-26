@@ -513,7 +513,9 @@
                 const drawY = activeLayer.y || 0;
                 const drawAngle = activeLayer.angle || 0;
 
-                for (const layer of state.layers) {
+                // Parcourir state.layers du plus bas (Fond, fin du tableau) au plus haut (Calque Dessin, index 0)
+                for (let i = state.layers.length - 1; i >= 0; i--) {
+                    const layer = state.layers[i];
                     if (!layer || !layer.visible || !layer.fabricCanvas) continue;
                     const opacity = layer.opacity !== undefined ? layer.opacity : 1;
                     if (opacity <= 0) continue;
