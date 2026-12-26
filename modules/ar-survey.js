@@ -8865,9 +8865,10 @@
             const btnCopy = card.querySelector('#ar-post-copy-json');
             const btnLater = card.querySelector('#ar-post-save-later');
             if (btnDl) btnDl.addEventListener('click', () => { this.downloadCurrentSurvey(); close(); });
-            if (btnEmail) btnEmail.addEventListener('click', async () => {
-                const res = await this.sendCurrentSurveyByEmail();
-                if (res && res.ok) close();
+            if (btnEmail) btnEmail.addEventListener('click', () => {
+                this.sendCurrentSurveyByEmail().then((res) => {
+                    if (res && res.ok) close();
+                });
             });
             if (btnCopy) btnCopy.addEventListener('click', async () => {
                 const ok = await this._copyTextToClipboard(JSON.stringify(this.currentSurvey, null, 2));
@@ -9177,20 +9178,35 @@
             return filename;
         }
 
-        async sendCurrentSurveyByEmail() {
-            if (!this.currentSurvey) return { ok: false };
+        sendCurrentSurveyByEmail() {
+            if (!this.currentSurvey) return Promise.resolve({ ok: false });
             const s = this.currentSurvey;
             const json = JSON.stringify(s, null, 2);
             const filename = this._getSurveyFilename(s);
             const subject = s.name ? `Relevé AR — ${s.name}` : 'Relevé terrain AR — Francis 2.0';
             const summary = this._buildSurveyTextSummary(s, null);
 
-            // 1) Sur smartphone (Android Chrome / iPhone Safari) et OS compatibles :
-            //    Web Share API avec fichier -> joint automatiquement le fichier en pièce jointe
-            //    dans Mail / Gmail / Outlook avec l'objet et le résumé préremplis.
-            //    Note : Chrome Android refuse l'extension .json dans navigator.canShare({ files })
-            //    mais autorise .json.txt (text/plain), qui est importé nativement par Francis 2.0.
-            if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
+            const openMailtoDirect = () => {
+                const maxBodyChars = 1400;
+                const trimmedSummary = summary.length > maxBodyChars
+                    ? summary.slice(0, maxBodyChars) + '\n…'
+                    : summary;
+                const body = `${trimmedSummary}\n\nFichier à joindre : ${filename}\n(Téléchargez le fichier .json ou collez le JSON brut depuis Francis 2.0.)`;
+                window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+                return { ok: true, method: 'mailto', filename };
+            };
+
+            const isMobile = Boolean(
+                this._isIOS ||
+                /Android|iPhone|iPad|iPod/i.test((typeof navigator !== 'undefined' && navigator.userAgent) || '')
+            );
+
+            // 1) Sur smartphone (Android Chrome / iPhone Safari) :
+            //    Web Share API avec fichier -> ouvre la feuille de partage avec le fichier
+            //    déjà joint (choisir Gmail / Outlook / Mail).
+            //    Note : Chrome Android refuse .json dans navigator.canShare({ files })
+            //    mais autorise .json.txt (text/plain), importé nativement par Francis 2.0.
+            if (isMobile && typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
                 const candidates = [
                     { name: filename, mime: 'application/json' },
                     { name: filename, mime: 'text/plain' },
@@ -9208,44 +9224,26 @@
                 }
 
                 if (shareableFile) {
-                    try {
-                        await navigator.share({
-                            title: subject,
-                            text: summary,
-                            files: [shareableFile]
-                        });
-                        return { ok: true, method: 'share-file', filename: shareableFile.name };
-                    } catch (err) {
-                        if (err && err.name === 'AbortError') {
-                            return { ok: false, aborted: true };
+                    return navigator.share({
+                        title: subject,
+                        text: summary,
+                        files: [shareableFile]
+                    }).then(
+                        () => ({ ok: true, method: 'share-file', filename: shareableFile.name }),
+                        (err) => {
+                            if (err && err.name === 'AbortError') {
+                                return { ok: false, aborted: true };
+                            }
+                            return openMailtoDirect();
                         }
-                        // En cas d'échec inattendu, continuer sur le fallback mailto + téléchargement
-                    }
+                    );
                 }
             }
 
-            // 2) Fallback (PC / navigateur ne supportant pas les pièces jointes Web Share) :
-            //    déclencher mailto: SYNCHRONEMENT dans le geste utilisateur (sinon Chrome/Safari
-            //    bloquent l'ouverture de l'app mail), puis télécharger le .json à joindre.
-            const maxBodyChars = 1400;
-            const trimmedSummary = summary.length > maxBodyChars
-                ? summary.slice(0, maxBodyChars) + '\n…'
-                : summary;
-            const body = `${trimmedSummary}\n\nFichier téléchargé à joindre : ${filename}`;
-            const mailtoUrl = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-
-            const mailLink = document.createElement('a');
-            mailLink.href = mailtoUrl;
-            mailLink.style.display = 'none';
-            document.body.appendChild(mailLink);
-            mailLink.click();
-            document.body.removeChild(mailLink);
-
-            setTimeout(() => {
-                this.downloadCurrentSurvey();
-            }, 150);
-
-            return { ok: true, method: 'mailto+download', filename };
+            // 2) PC (ou navigateur sans partage de fichiers natif) :
+            //    ouvrir directement l'application mail de façon 100 % synchrone via mailto:
+            //    (sans téléchargement simultané qui peut annuler l'ouverture du client mail).
+            return Promise.resolve(openMailtoDirect());
         }
 
         openShareModal() {
@@ -9305,7 +9303,7 @@
                         <span class="ar-share-tile-ico">✉️</span>
                         <span class="ar-share-tile-body">
                             <span class="ar-share-tile-title">Envoyer par e-mail</span>
-                            <span class="ar-share-tile-sub">Joint le fichier .json (mobile) ou télécharge + ouvre le mail (PC)</span>
+                            <span class="ar-share-tile-sub">Pièce jointe auto sur mobile (choisir l'app mail) • mail prérempli sur PC</span>
                         </span>
                     </button>
                     <button type="button" id="ar-share-act-copy-json" class="ar-share-tile">
@@ -9357,14 +9355,15 @@
                 showFeedback(`✓ Fichier téléchargé : ${fn}`);
             });
 
-            card.querySelector('#ar-share-act-email')?.addEventListener('click', async () => {
-                const res = await this.sendCurrentSurveyByEmail();
-                if (!res || res.aborted) return;
-                if (res.method === 'share-file') {
-                    showFeedback(`✓ Fichier ${res.filename} prêt en pièce jointe dans votre application mail.`);
-                } else {
-                    showFeedback(`✓ ${res.filename} téléchargé et client e-mail ouvert — glissez le fichier en pièce jointe (restriction navigateur PC).`);
-                }
+            card.querySelector('#ar-share-act-email')?.addEventListener('click', () => {
+                this.sendCurrentSurveyByEmail().then((res) => {
+                    if (!res || res.aborted) return;
+                    if (res.method === 'share-file') {
+                        showFeedback(`✓ Fichier ${res.filename} prêt en pièce jointe dans votre application mail.`);
+                    } else {
+                        showFeedback(`✓ Client e-mail ouvert (pensez à joindre le .json téléchargé — les navigateurs PC interdisent les pièces jointes via mailto:).`);
+                    }
+                });
             });
 
             card.querySelector('#ar-share-act-copy-json')?.addEventListener('click', async () => {
