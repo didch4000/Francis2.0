@@ -208,6 +208,8 @@
                 if (shapeOptions) {
                     shapeOptions.style.display = 'flex';
                 }
+                const curveContainer = document.getElementById('shape-curve-container');
+                if (curveContainer) curveContainer.style.display = 'none';
             } else if (skidTools.includes(currentMode)) {
                 // Outil trace de freinage : afficher les options spécifiques (simple/double, écartement, 4 styles)
                 const skidOptions = document.getElementById('skid-options-tools');
@@ -342,7 +344,7 @@
                 if (typeof obj.aiMarkingType === 'string' && obj.aiMarkingType.startsWith('arrow_')) {
                     return 'drawing';
                 }
-                if (obj.aiMarkingType === 'crosswalk' || obj.aiMarkingType === 'yield_marking') {
+                if (obj.isCrossing || obj.isYieldMarking || obj.aiMarkingType === 'crosswalk' || obj.aiMarkingType === 'yield_marking') {
                     return 'shape';
                 }
 
@@ -478,6 +480,18 @@
                     if (dashSpacingSelector) {
                         dashSpacingSelector.value = String(style.dashSpacing);
                     }
+                } else if (panel === 'shape') {
+                    const curveContainer = document.getElementById('shape-curve-container');
+                    const singleTarget = targets.length === 1 ? targets[0] : null;
+                    const curvableKind = singleTarget ? this.getCurvableMarkingKind(singleTarget) : null;
+                    if (curveContainer) {
+                        if (curvableKind) {
+                            curveContainer.style.display = 'inline-flex';
+                            this.syncShapeCurveSlider(singleTarget);
+                        } else {
+                            curveContainer.style.display = 'none';
+                        }
+                    }
                 }
             } finally {
                 this.isSyncingSelectionControls = false;
@@ -553,6 +567,16 @@
                     } else if (!changes.dashed && obj.aiMarkingType.startsWith('dashed_')) {
                         obj.aiMarkingType = obj.aiMarkingType.replace(/^dashed_/, 'solid_');
                     }
+                }
+
+                // Maintenir les métadonnées des marquages courbables synchronisées (couleur / épaisseur)
+                const curvableKind = this.getCurvableMarkingKind(obj);
+                if (curvableKind === 'yield') {
+                    if (changes.color !== undefined) obj.yieldColor = changes.color;
+                    if (changes.strokeWidth !== undefined) obj.yieldStrokeWidth = Math.max(1, Number(changes.strokeWidth));
+                } else if (curvableKind === 'crossing') {
+                    if (changes.color !== undefined) obj.crossingColor = changes.color;
+                    if (changes.strokeWidth !== undefined) obj.crossingStrokeWidth = Math.max(1, Number(changes.strokeWidth));
                 }
 
                 obj.dirty = true;
@@ -1308,6 +1332,8 @@
                 if (shapeOptions) {
                     shapeOptions.style.display = 'flex';
                 }
+                const curveContainer = document.getElementById('shape-curve-container');
+                if (curveContainer) curveContainer.style.display = 'none';
             }
         }
 
@@ -1649,6 +1675,619 @@ debugCursor() {
     document.dispatchEvent(new CustomEvent('update-layers-panel'));
 }
 
+        getCurvableMarkingKind(obj) {
+            if (!obj || obj.type !== 'group' || this._isProtectedSelectionObject(obj)) return null;
+            if (obj.isSkidMark || obj.isARGroundArea || obj.isARRoadMarking) return null;
+            if (obj.isYieldMarking || obj.aiMarkingType === 'yield_marking') return 'yield';
+            if (obj.isCrossing || obj.aiMarkingType === 'crosswalk') return 'crossing';
+            const children = typeof obj.getObjects === 'function' ? obj.getObjects() : (obj._objects || []);
+            if (children.length === 0) return null;
+            if (children.every(c => c && c.type === 'triangle')) return 'yield';
+            if (children.every(c => c && c.type === 'rect')) return 'crossing';
+            return null;
+        }
+
+        ensureCurvableMarkingMetadata(obj) {
+            const kind = this.getCurvableMarkingKind(obj);
+            if (!kind) return null;
+            const children = typeof obj.getObjects === 'function' ? obj.getObjects() : (obj._objects || []);
+            const sample = children[0];
+
+            if (kind === 'yield') {
+                if (!Number.isFinite(Number(obj.yieldLength)) || obj.yieldLength <= 0) {
+                    const tw = sample ? Math.max(4, (sample.width || 12) * Math.abs(sample.scaleX || 1)) : 12;
+                    const th = sample ? Math.max(4, (sample.height || 15) * Math.abs(sample.scaleY || 1)) : 15;
+                    let gap = 5;
+                    if (children.length >= 2) {
+                        const c0 = children[0], c1 = children[1];
+                        const dist = Math.hypot((c1.left || 0) - (c0.left || 0), (c1.top || 0) - (c0.top || 0));
+                        if (dist > tw * 0.5) gap = Math.max(1, dist - tw);
+                    }
+                    const inferredLen = Math.max(tw, Number(obj.width) || (children.length * (tw + gap) - gap));
+                    obj.set({
+                        isYieldMarking: true,
+                        yieldLength: inferredLen,
+                        yieldTriangleWidth: tw,
+                        yieldTriangleHeight: th,
+                        yieldGap: gap,
+                        yieldColor: (sample && sample.stroke) || '#000000',
+                        yieldFill: (sample && sample.fill) || 'transparent',
+                        yieldStrokeWidth: (sample && sample.strokeWidth) || 2,
+                        yieldCurveOffset: Number(obj.yieldCurveOffset) || 0,
+                        yieldChordOffset: obj.yieldChordOffset || { x: 0, y: 0 }
+                    });
+                } else {
+                    obj.isYieldMarking = true;
+                    if (!obj.yieldChordOffset) obj.yieldChordOffset = { x: 0, y: 0 };
+                    if (!Number.isFinite(Number(obj.yieldCurveOffset))) obj.yieldCurveOffset = 0;
+                }
+                return 'yield';
+            }
+
+            if (kind === 'crossing') {
+                if (!Number.isFinite(Number(obj.crossingLength)) || obj.crossingLength <= 0) {
+                    const w0 = sample ? Math.max(3, (sample.width || 15) * Math.abs(sample.scaleX || 1)) : 15;
+                    const h0 = sample ? Math.max(3, (sample.height || 40) * Math.abs(sample.scaleY || 1)) : 40;
+                    let isVertical;
+                    if (children.length >= 2) {
+                        const dx = Math.abs((children[1].left || 0) - (children[0].left || 0));
+                        const dy = Math.abs((children[1].top || 0) - (children[0].top || 0));
+                        isVertical = dy > dx;
+                    } else {
+                        isVertical = (obj.height || h0) > (obj.width || w0);
+                    }
+                    let stripeThickness, depth, length, gap;
+                    if (isVertical) {
+                        stripeThickness = h0;
+                        depth = w0;
+                        gap = children.length >= 2
+                            ? Math.max(2, Math.abs((children[1].top || 0) - (children[0].top || 0)) - stripeThickness)
+                            : 12;
+                        length = Math.max(stripeThickness, Number(obj.height) || (children.length * (stripeThickness + gap) - gap));
+                    } else {
+                        stripeThickness = w0;
+                        depth = h0;
+                        gap = children.length >= 2
+                            ? Math.max(2, Math.abs((children[1].left || 0) - (children[0].left || 0)) - stripeThickness)
+                            : 12;
+                        length = Math.max(stripeThickness, Number(obj.width) || (children.length * (stripeThickness + gap) - gap));
+                    }
+                    obj.set({
+                        isCrossing: true,
+                        crossingLength: length,
+                        crossingDepth: depth,
+                        crossingIsVertical: isVertical,
+                        crossingStripeThickness: stripeThickness,
+                        crossingGap: gap,
+                        crossingColor: (sample && sample.stroke) || '#000000',
+                        crossingFill: (sample && sample.fill) || 'transparent',
+                        crossingStrokeWidth: (sample && sample.strokeWidth) || 2,
+                        crossingCurveOffset: Number(obj.crossingCurveOffset) || 0,
+                        crossingChordOffset: obj.crossingChordOffset || { x: 0, y: 0 }
+                    });
+                } else {
+                    obj.isCrossing = true;
+                    if (!obj.crossingChordOffset) obj.crossingChordOffset = { x: 0, y: 0 };
+                    if (!Number.isFinite(Number(obj.crossingCurveOffset))) obj.crossingCurveOffset = 0;
+                }
+                return 'crossing';
+            }
+
+            return null;
+        }
+
+        _getMarkingChordMidCanvas(obj, chordOffset) {
+            const chordOff = chordOffset || { x: 0, y: 0 };
+            if (typeof obj.calcTransformMatrix === 'function' && typeof fabric !== 'undefined' && fabric.util && fabric.Point) {
+                const pt = fabric.util.transformPoint(new fabric.Point(chordOff.x, chordOff.y), obj.calcTransformMatrix());
+                return { x: pt.x, y: pt.y };
+            }
+            const center = typeof obj.getCenterPoint === 'function'
+                ? obj.getCenterPoint()
+                : { x: obj.left, y: obj.top };
+            const rad = ((obj.angle || 0) * Math.PI) / 180;
+            const sx = (obj.scaleX || 1) * (obj.flipX ? -1 : 1);
+            const sy = (obj.scaleY || 1) * (obj.flipY ? -1 : 1);
+            return {
+                x: center.x + chordOff.x * sx * Math.cos(rad) - chordOff.y * sy * Math.sin(rad),
+                y: center.y + chordOff.x * sx * Math.sin(rad) + chordOff.y * sy * Math.cos(rad)
+            };
+        }
+
+        _computeYieldPartsLayout({
+            length,
+            triangleWidth = 12,
+            triangleHeight = 15,
+            gap = 5,
+            color = '#000000',
+            fill = 'transparent',
+            strokeWidth = 2,
+            curveOffset = 0
+        }) {
+            const safeLen = Math.max(12, Number(length) || 40);
+            const safeTw = Math.max(4, Number(triangleWidth) || 12);
+            const safeTh = Math.max(4, Number(triangleHeight) || 15);
+            const safeGap = Math.max(1, Number(gap) || 5);
+            const safeColor = color || '#000000';
+            const safeFill = fill || 'transparent';
+            const safeStrokeWidth = Math.max(1, Number(strokeWidth) || 2);
+            const maxBend = safeLen * 0.75;
+            const rawCurve = Number(curveOffset) || 0;
+            const clampedCurve = Math.max(-maxBend, Math.min(maxBend, rawCurve));
+            const safeCurve = Math.abs(clampedCurve) < 0.5 ? 0 : clampedCurve;
+
+            const steps = Math.max(24, Math.min(80, Math.ceil(safeLen / 4)));
+            const curvePts = this._sampleSkidCurve(safeLen, safeCurve, 0, steps);
+            const totalArc = curvePts[curvePts.length - 1].arcLen || safeLen;
+            const step = safeTw + safeGap;
+            const count = Math.max(1, Math.floor((totalArc + safeGap + 0.5) / step));
+            const usedArc = count * step - safeGap;
+            const startArc = (totalArc - usedArc) / 2 + safeTw / 2;
+
+            const triangles = [];
+            for (let i = 0; i < count; i++) {
+                const s = startArc + i * step;
+                const pt = this._evalSampledCurveAtArc(curvePts, s);
+                const tangentDeg = Math.atan2(-pt.nx, pt.ny) * (180 / Math.PI);
+                triangles.push(new fabric.Triangle({
+                    width: safeTw,
+                    height: safeTh,
+                    fill: safeFill,
+                    stroke: safeColor,
+                    strokeWidth: safeStrokeWidth,
+                    angle: 180 + tangentDeg,
+                    left: pt.x,
+                    top: pt.y,
+                    originX: 'center',
+                    originY: 'center',
+                    objectCaching: false
+                }));
+            }
+
+            const tempGroup = new fabric.Group(triangles, { objectCaching: false });
+            const boundsCenter = {
+                x: (tempGroup.left || 0) + (tempGroup.width || 0) / 2,
+                y: (tempGroup.top || 0) + (tempGroup.height || 0) / 2
+            };
+            const yieldChordOffset = {
+                x: -boundsCenter.x,
+                y: -boundsCenter.y
+            };
+
+            return {
+                tempGroup,
+                boundsCenter,
+                yieldChordOffset,
+                safeLen,
+                safeTw,
+                safeTh,
+                safeGap,
+                safeColor,
+                safeFill,
+                safeStrokeWidth,
+                safeCurve,
+                maxBend
+            };
+        }
+
+        buildYieldMarkingGroup({
+            centerX,
+            centerY,
+            length,
+            angleDeg = 0,
+            triangleWidth = 12,
+            triangleHeight = 15,
+            gap = 5,
+            color = '#000000',
+            fill = 'transparent',
+            strokeWidth = 2,
+            curveOffset = 0,
+            extraProps = {}
+        }) {
+            const layout = this._computeYieldPartsLayout({
+                length, triangleWidth, triangleHeight, gap, color, fill, strokeWidth, curveOffset
+            });
+            const rad = ((angleDeg || 0) * Math.PI) / 180;
+            const cos = Math.cos(rad);
+            const sin = Math.sin(rad);
+            const groupCenterX = centerX + layout.boundsCenter.x * cos - layout.boundsCenter.y * sin;
+            const groupCenterY = centerY + layout.boundsCenter.x * sin + layout.boundsCenter.y * cos;
+
+            layout.tempGroup.set({
+                left: groupCenterX,
+                top: groupCenterY,
+                originX: 'center',
+                originY: 'center',
+                angle: angleDeg || 0,
+                selectable: true,
+                evented: true,
+                objectCaching: false,
+                isYieldMarking: true,
+                yieldLength: layout.safeLen,
+                yieldTriangleWidth: layout.safeTw,
+                yieldTriangleHeight: layout.safeTh,
+                yieldGap: layout.safeGap,
+                yieldColor: layout.safeColor,
+                yieldFill: layout.safeFill,
+                yieldStrokeWidth: layout.safeStrokeWidth,
+                yieldCurveOffset: layout.safeCurve,
+                yieldChordOffset: layout.yieldChordOffset,
+                name: 'Cédez-le-passage',
+                ...extraProps
+            });
+            layout.tempGroup.setCoords();
+            return layout.tempGroup;
+        }
+
+        rebuildYieldMarkingGroupInPlace(yieldObj, partialUpdates = {}) {
+            if (!yieldObj) return false;
+            if (this.ensureCurvableMarkingMetadata(yieldObj) !== 'yield') return false;
+
+            const chordMid = this._getMarkingChordMidCanvas(yieldObj, yieldObj.yieldChordOffset);
+            const baseLen = yieldObj.yieldLength || yieldObj.width || 40;
+            const absScaleX = Math.abs(yieldObj.scaleX || 1);
+            const absScaleY = Math.abs(yieldObj.scaleY || 1);
+            const effectiveLen = Math.max(12, baseLen * absScaleX);
+            const baseCurve = Number(yieldObj.yieldCurveOffset) || 0;
+            const wasStraight = Math.abs(baseCurve) < 0.5;
+            const effectiveCurve = partialUpdates.curveOffset !== undefined
+                ? partialUpdates.curveOffset
+                : baseCurve * absScaleY;
+            const baseTh = yieldObj.yieldTriangleHeight || 15;
+            const effectiveTh = partialUpdates.triangleHeight !== undefined
+                ? partialUpdates.triangleHeight
+                : (wasStraight ? baseTh * absScaleY : baseTh);
+
+            const sample = (typeof yieldObj.getObjects === 'function' ? yieldObj.getObjects() : (yieldObj._objects || []))[0];
+            const layout = this._computeYieldPartsLayout({
+                length: partialUpdates.length !== undefined ? partialUpdates.length : effectiveLen,
+                triangleWidth: partialUpdates.triangleWidth !== undefined ? partialUpdates.triangleWidth : (yieldObj.yieldTriangleWidth || 12),
+                triangleHeight: effectiveTh,
+                gap: partialUpdates.gap !== undefined ? partialUpdates.gap : (yieldObj.yieldGap || 5),
+                color: partialUpdates.color !== undefined ? partialUpdates.color : (yieldObj.yieldColor || (sample && sample.stroke) || '#000000'),
+                fill: partialUpdates.fill !== undefined ? partialUpdates.fill : (yieldObj.yieldFill || (sample && sample.fill) || 'transparent'),
+                strokeWidth: partialUpdates.strokeWidth !== undefined ? partialUpdates.strokeWidth : (yieldObj.yieldStrokeWidth || (sample && sample.strokeWidth) || 2),
+                curveOffset: effectiveCurve
+            });
+
+            const angleDeg = partialUpdates.angleDeg !== undefined ? partialUpdates.angleDeg : (yieldObj.angle || 0);
+            const rad = (angleDeg * Math.PI) / 180;
+            const cos = Math.cos(rad);
+            const sin = Math.sin(rad);
+            const fx = yieldObj.flipX ? -1 : 1;
+            const fy = yieldObj.flipY ? -1 : 1;
+            const groupCenterX = chordMid.x + (layout.boundsCenter.x * fx) * cos - (layout.boundsCenter.y * fy) * sin;
+            const groupCenterY = chordMid.y + (layout.boundsCenter.x * fx) * sin + (layout.boundsCenter.y * fy) * cos;
+
+            const newChildren = layout.tempGroup._objects || layout.tempGroup.getObjects();
+            newChildren.forEach(c => { c.group = yieldObj; });
+            yieldObj._objects = newChildren;
+
+            yieldObj.set({
+                width: layout.tempGroup.width,
+                height: layout.tempGroup.height,
+                scaleX: 1,
+                scaleY: 1,
+                angle: angleDeg,
+                originX: 'center',
+                originY: 'center',
+                left: groupCenterX,
+                top: groupCenterY,
+                objectCaching: false,
+                isYieldMarking: true,
+                yieldLength: layout.safeLen,
+                yieldTriangleWidth: layout.safeTw,
+                yieldTriangleHeight: layout.safeTh,
+                yieldGap: layout.safeGap,
+                yieldColor: layout.safeColor,
+                yieldFill: layout.safeFill,
+                yieldStrokeWidth: layout.safeStrokeWidth,
+                yieldCurveOffset: layout.safeCurve,
+                yieldChordOffset: layout.yieldChordOffset,
+                dirty: true
+            });
+            if (typeof yieldObj.setCoords === 'function') yieldObj.setCoords();
+            return true;
+        }
+
+        _computeCrossingPartsLayout({
+            length,
+            depth,
+            isVertical = false,
+            stripeThickness = 15,
+            gap = 12,
+            color = '#000000',
+            fill = 'transparent',
+            strokeWidth = 2,
+            curveOffset = 0
+        }) {
+            const safeLen = Math.max(12, Number(length) || 60);
+            const safeDepth = Math.max(8, Number(depth) || 40);
+            const safeThick = Math.max(3, Number(stripeThickness) || 15);
+            const safeGap = Math.max(2, Number(gap) || 12);
+            const safeColor = color || '#000000';
+            const safeFill = fill || 'transparent';
+            const safeStrokeWidth = Math.max(1, Number(strokeWidth) || 2);
+            const maxBend = safeLen * 0.70;
+            const rawCurve = Number(curveOffset) || 0;
+            const clampedCurve = Math.max(-maxBend, Math.min(maxBend, rawCurve));
+            const safeCurve = Math.abs(clampedCurve) < 0.5 ? 0 : clampedCurve;
+
+            const steps = Math.max(24, Math.min(80, Math.ceil(safeLen / 4)));
+            const curvePts = this._sampleSkidCurve(safeLen, safeCurve, 0, steps);
+            const totalArc = curvePts[curvePts.length - 1].arcLen || safeLen;
+            const step = safeThick + safeGap;
+            const count = Math.max(1, Math.floor((totalArc + safeGap + 0.5) / step));
+            const usedArc = count * step - safeGap;
+            const startArc = (totalArc - usedArc) / 2 + safeThick / 2;
+
+            const stripes = [];
+            for (let i = 0; i < count; i++) {
+                const s = startArc + i * step;
+                const pt = this._evalSampledCurveAtArc(curvePts, s);
+                if (isVertical) {
+                    const tangentDeg = Math.atan2(pt.nx, pt.ny) * (180 / Math.PI);
+                    stripes.push(new fabric.Rect({
+                        width: safeDepth,
+                        height: safeThick,
+                        fill: safeFill,
+                        stroke: safeColor,
+                        strokeWidth: safeStrokeWidth,
+                        left: pt.y,
+                        top: pt.x,
+                        angle: tangentDeg,
+                        originX: 'center',
+                        originY: 'center',
+                        objectCaching: false
+                    }));
+                } else {
+                    const tangentDeg = Math.atan2(-pt.nx, pt.ny) * (180 / Math.PI);
+                    stripes.push(new fabric.Rect({
+                        width: safeThick,
+                        height: safeDepth,
+                        fill: safeFill,
+                        stroke: safeColor,
+                        strokeWidth: safeStrokeWidth,
+                        left: pt.x,
+                        top: pt.y,
+                        angle: tangentDeg,
+                        originX: 'center',
+                        originY: 'center',
+                        objectCaching: false
+                    }));
+                }
+            }
+
+            const tempGroup = new fabric.Group(stripes, { objectCaching: false });
+            const boundsCenter = {
+                x: (tempGroup.left || 0) + (tempGroup.width || 0) / 2,
+                y: (tempGroup.top || 0) + (tempGroup.height || 0) / 2
+            };
+            const crossingChordOffset = {
+                x: -boundsCenter.x,
+                y: -boundsCenter.y
+            };
+
+            return {
+                tempGroup,
+                boundsCenter,
+                crossingChordOffset,
+                safeLen,
+                safeDepth,
+                isVertical: !!isVertical,
+                safeThick,
+                safeGap,
+                safeColor,
+                safeFill,
+                safeStrokeWidth,
+                safeCurve,
+                maxBend
+            };
+        }
+
+        buildCrossingGroup({
+            centerX,
+            centerY,
+            length,
+            depth,
+            isVertical = false,
+            angleDeg = 0,
+            stripeThickness = 15,
+            gap = 12,
+            color = '#000000',
+            fill = 'transparent',
+            strokeWidth = 2,
+            curveOffset = 0,
+            extraProps = {}
+        }) {
+            const layout = this._computeCrossingPartsLayout({
+                length, depth, isVertical, stripeThickness, gap, color, fill, strokeWidth, curveOffset
+            });
+            const rad = ((angleDeg || 0) * Math.PI) / 180;
+            const cos = Math.cos(rad);
+            const sin = Math.sin(rad);
+            const groupCenterX = centerX + layout.boundsCenter.x * cos - layout.boundsCenter.y * sin;
+            const groupCenterY = centerY + layout.boundsCenter.x * sin + layout.boundsCenter.y * cos;
+
+            layout.tempGroup.set({
+                left: groupCenterX,
+                top: groupCenterY,
+                originX: 'center',
+                originY: 'center',
+                angle: angleDeg || 0,
+                selectable: true,
+                evented: true,
+                objectCaching: false,
+                isCrossing: true,
+                crossingLength: layout.safeLen,
+                crossingDepth: layout.safeDepth,
+                crossingIsVertical: layout.isVertical,
+                crossingStripeThickness: layout.safeThick,
+                crossingGap: layout.safeGap,
+                crossingColor: layout.safeColor,
+                crossingFill: layout.safeFill,
+                crossingStrokeWidth: layout.safeStrokeWidth,
+                crossingCurveOffset: layout.safeCurve,
+                crossingChordOffset: layout.crossingChordOffset,
+                name: 'Passage piéton',
+                ...extraProps
+            });
+            layout.tempGroup.setCoords();
+            return layout.tempGroup;
+        }
+
+        rebuildCrossingGroupInPlace(crossingObj, partialUpdates = {}) {
+            if (!crossingObj) return false;
+            if (this.ensureCurvableMarkingMetadata(crossingObj) !== 'crossing') return false;
+
+            const isVertical = partialUpdates.isVertical !== undefined
+                ? !!partialUpdates.isVertical
+                : !!crossingObj.crossingIsVertical;
+            const chordMid = this._getMarkingChordMidCanvas(crossingObj, crossingObj.crossingChordOffset);
+            const absScaleX = Math.abs(crossingObj.scaleX || 1);
+            const absScaleY = Math.abs(crossingObj.scaleY || 1);
+            const chordScale = isVertical ? absScaleY : absScaleX;
+            const perpScale = isVertical ? absScaleX : absScaleY;
+
+            const baseLen = crossingObj.crossingLength || (isVertical ? crossingObj.height : crossingObj.width) || 60;
+            const baseDepth = crossingObj.crossingDepth || (isVertical ? crossingObj.width : crossingObj.height) || 40;
+            const baseCurve = Number(crossingObj.crossingCurveOffset) || 0;
+            const wasStraight = Math.abs(baseCurve) < 0.5;
+
+            const effectiveLen = Math.max(12, baseLen * chordScale);
+            const effectiveDepth = partialUpdates.depth !== undefined
+                ? partialUpdates.depth
+                : (wasStraight ? Math.max(8, baseDepth * perpScale) : baseDepth);
+            const effectiveCurve = partialUpdates.curveOffset !== undefined
+                ? partialUpdates.curveOffset
+                : baseCurve * perpScale;
+
+            const sample = (typeof crossingObj.getObjects === 'function' ? crossingObj.getObjects() : (crossingObj._objects || []))[0];
+            const layout = this._computeCrossingPartsLayout({
+                length: partialUpdates.length !== undefined ? partialUpdates.length : effectiveLen,
+                depth: effectiveDepth,
+                isVertical,
+                stripeThickness: partialUpdates.stripeThickness !== undefined ? partialUpdates.stripeThickness : (crossingObj.crossingStripeThickness || 15),
+                gap: partialUpdates.gap !== undefined ? partialUpdates.gap : (crossingObj.crossingGap || 12),
+                color: partialUpdates.color !== undefined ? partialUpdates.color : (crossingObj.crossingColor || (sample && sample.stroke) || '#000000'),
+                fill: partialUpdates.fill !== undefined ? partialUpdates.fill : (crossingObj.crossingFill || (sample && sample.fill) || 'transparent'),
+                strokeWidth: partialUpdates.strokeWidth !== undefined ? partialUpdates.strokeWidth : (crossingObj.crossingStrokeWidth || (sample && sample.strokeWidth) || 2),
+                curveOffset: effectiveCurve
+            });
+
+            const angleDeg = partialUpdates.angleDeg !== undefined ? partialUpdates.angleDeg : (crossingObj.angle || 0);
+            const rad = (angleDeg * Math.PI) / 180;
+            const cos = Math.cos(rad);
+            const sin = Math.sin(rad);
+            const fx = crossingObj.flipX ? -1 : 1;
+            const fy = crossingObj.flipY ? -1 : 1;
+            const groupCenterX = chordMid.x + (layout.boundsCenter.x * fx) * cos - (layout.boundsCenter.y * fy) * sin;
+            const groupCenterY = chordMid.y + (layout.boundsCenter.x * fx) * sin + (layout.boundsCenter.y * fy) * cos;
+
+            const newChildren = layout.tempGroup._objects || layout.tempGroup.getObjects();
+            newChildren.forEach(c => { c.group = crossingObj; });
+            crossingObj._objects = newChildren;
+
+            crossingObj.set({
+                width: layout.tempGroup.width,
+                height: layout.tempGroup.height,
+                scaleX: 1,
+                scaleY: 1,
+                angle: angleDeg,
+                originX: 'center',
+                originY: 'center',
+                left: groupCenterX,
+                top: groupCenterY,
+                objectCaching: false,
+                isCrossing: true,
+                crossingLength: layout.safeLen,
+                crossingDepth: layout.safeDepth,
+                crossingIsVertical: layout.isVertical,
+                crossingStripeThickness: layout.safeThick,
+                crossingGap: layout.safeGap,
+                crossingColor: layout.safeColor,
+                crossingFill: layout.safeFill,
+                crossingStrokeWidth: layout.safeStrokeWidth,
+                crossingCurveOffset: layout.safeCurve,
+                crossingChordOffset: layout.crossingChordOffset,
+                dirty: true
+            });
+            if (typeof crossingObj.setCoords === 'function') crossingObj.setCoords();
+            return true;
+        }
+
+        syncShapeCurveSlider(obj) {
+            const slider = document.getElementById('shape-curve-slider');
+            if (!slider || !obj) return;
+            const kind = this.ensureCurvableMarkingMetadata(obj);
+            if (!kind) return;
+
+            let ratio = 0;
+            if (kind === 'yield') {
+                const len = Math.max(12, (obj.yieldLength || obj.width || 40) * Math.abs(obj.scaleX || 1));
+                const maxBend = len * 0.75;
+                ratio = maxBend > 0 ? ((Number(obj.yieldCurveOffset) || 0) / maxBend) : 0;
+            } else if (kind === 'crossing') {
+                const isVert = !!obj.crossingIsVertical;
+                const len = Math.max(12, (obj.crossingLength || (isVert ? obj.height : obj.width) || 60) * Math.abs(isVert ? (obj.scaleY || 1) : (obj.scaleX || 1)));
+                const maxBend = len * 0.70;
+                ratio = maxBend > 0 ? ((Number(obj.crossingCurveOffset) || 0) / maxBend) : 0;
+            }
+            const pct = Math.max(-100, Math.min(100, Math.round(ratio * 100)));
+            const prevSync = this.isSyncingSelectionControls;
+            this.isSyncingSelectionControls = true;
+            try {
+                slider.value = String(pct);
+            } finally {
+                this.isSyncingSelectionControls = prevSync;
+            }
+        }
+
+        updateSelectedCurvableMarking(partialUpdates = {}, { saveHistory = true } = {}) {
+            if (this.isSyncingSelectionControls) return false;
+            if (this.state.currentMode !== 'select') return false;
+            const canvas = this.state.getActiveCanvas();
+            if (!canvas) return false;
+
+            const activeObject = canvas.getActiveObject();
+            const kind = this.ensureCurvableMarkingMetadata(activeObject);
+            if (!kind) return false;
+
+            let updated = false;
+            if (kind === 'yield') {
+                let curveOffset = partialUpdates.curveOffset;
+                if (curveOffset === undefined && partialUpdates.curvePercent !== undefined) {
+                    const len = Math.max(12, (activeObject.yieldLength || activeObject.width || 40) * Math.abs(activeObject.scaleX || 1));
+                    curveOffset = (Number(partialUpdates.curvePercent) / 100) * (len * 0.75);
+                }
+                updated = this.rebuildYieldMarkingGroupInPlace(activeObject, { ...partialUpdates, curveOffset });
+            } else if (kind === 'crossing') {
+                let curveOffset = partialUpdates.curveOffset;
+                if (curveOffset === undefined && partialUpdates.curvePercent !== undefined) {
+                    const isVert = !!activeObject.crossingIsVertical;
+                    const len = Math.max(12, (activeObject.crossingLength || (isVert ? activeObject.height : activeObject.width) || 60) * Math.abs(isVert ? (activeObject.scaleY || 1) : (activeObject.scaleX || 1)));
+                    curveOffset = (Number(partialUpdates.curvePercent) / 100) * (len * 0.70);
+                }
+                updated = this.rebuildCrossingGroupInPlace(activeObject, { ...partialUpdates, curveOffset });
+            }
+
+            if (!updated) return false;
+
+            if (window.PlanEditor?.ShapeSelection?.prepareObject) {
+                window.PlanEditor.ShapeSelection.prepareObject(activeObject);
+            }
+            this.syncShapeCurveSlider(activeObject);
+            canvas.requestRenderAll();
+
+            if (saveHistory && this.layerManager && this.layerManager.undoRedoManager) {
+                const activeLayer = this.state.getActiveLayer();
+                if (activeLayer) {
+                    this.layerManager.undoRedoManager.saveState(canvas, activeLayer, true);
+                }
+            }
+            return true;
+        }
+
         handleYieldDraw(rect) {
             const canvas = this.state.getActiveCanvas();
             if (!canvas) return;
@@ -1656,47 +2295,37 @@ debugCursor() {
             const width = Math.abs(rect.width);
             if (width < 20) return;
             
-            const left = rect.left, top = rect.top;
             const options = this.canvasManager.getDrawOptions();
-            const triangleWidth = 12; 
+            const triangleWidth = 12;
             const triangleHeight = 15;
             const gap = 5;
-            const triangles = [];
-            
-            const commonProps = { 
-                width: triangleWidth, 
-                height: triangleHeight, 
-                fill: 'transparent', 
-                stroke: options.stroke, 
-                strokeWidth: options.strokeWidth, 
-                angle: 180, 
-                originX: 'center', 
-                originY: 'center' 
-            };
-            
-            let currentX = triangleWidth / 2;
-            while (currentX < width) { 
-                triangles.push(new fabric.Triangle({ 
-                    ...commonProps, 
-                    left: currentX, 
-                    top: triangleHeight / 2 
-                })); 
-                currentX += triangleWidth + gap; 
-            }
-            
-            const yieldGroup = new fabric.Group(triangles, { 
-                left: left, 
-                top: top, 
-                originX: rect.width < 0 ? 'right' : 'left', 
-                originY: rect.height < 0 ? 'bottom' : 'top' 
+
+            const centerX = rect.left + rect.width / 2;
+            const centerY = rect.top + (rect.height < 0 ? -triangleHeight / 2 : triangleHeight / 2);
+
+            const yieldGroup = this.buildYieldMarkingGroup({
+                centerX,
+                centerY,
+                length: width,
+                angleDeg: 0,
+                triangleWidth,
+                triangleHeight,
+                gap,
+                color: options.stroke,
+                fill: 'transparent',
+                strokeWidth: options.strokeWidth,
+                curveOffset: 0
             });
             
             canvas.add(yieldGroup);
             
-            // Sauvegarder l'état après création du STOP
+            // Sauvegarder l'état après création du céder le passage
             this.layerManager.undoRedoManager.saveState(canvas, this.state.getActiveLayer());
             
             this.setMode('select');
+            canvas.setActiveObject(yieldGroup);
+            canvas.requestRenderAll();
+            document.dispatchEvent(new CustomEvent('object-selection-changed'));
         }
 
         handleCrossingDraw(rect) {
@@ -1706,66 +2335,25 @@ debugCursor() {
             const width = Math.abs(rect.width), height = Math.abs(rect.height);
             if (width < 10 || height < 10) return;
             
-            const left = rect.left, top = rect.top;
             const options = this.canvasManager.getDrawOptions();
             const stripeThickness = 15, gap = 12;
-            const stripes = [], isVertical = height > width;
-            
-            const commonProps = { 
-                fill: 'transparent', 
-                stroke: options.stroke, 
-                strokeWidth: options.strokeWidth, 
-                originX: 'left', 
-                originY: 'top' 
-            };
-            
-            if (isVertical) {
-                // Calculer le nombre de rectangles complets possibles
-                const totalAvailable = height;
-                const stripeSpacing = stripeThickness + gap;
-                const maxCompleteStripes = Math.floor((totalAvailable + gap) / stripeSpacing);
-                
-                // Ajuster la hauteur pour centrer les rectangles complets
-                const totalUsedHeight = (maxCompleteStripes * stripeSpacing) - gap;
-                const offsetY = (height - totalUsedHeight) / 2;
-                
-                let currentY = offsetY;
-                for (let i = 0; i < maxCompleteStripes && currentY + stripeThickness <= height; i++) {
-                    stripes.push(new fabric.Rect({ 
-                        ...commonProps, 
-                        width: width, 
-                        height: stripeThickness, 
-                        top: currentY 
-                    }));
-                    currentY += stripeSpacing;
-                }
-            } else {
-                // Calculer le nombre de rectangles complets possibles
-                const totalAvailable = width;
-                const stripeSpacing = stripeThickness + gap;
-                const maxCompleteStripes = Math.floor((totalAvailable + gap) / stripeSpacing);
-                
-                // Ajuster la largeur pour centrer les rectangles complets
-                const totalUsedWidth = (maxCompleteStripes * stripeSpacing) - gap;
-                const offsetX = (width - totalUsedWidth) / 2;
-                
-                let currentX = offsetX;
-                for (let i = 0; i < maxCompleteStripes && currentX + stripeThickness <= width; i++) {
-                    stripes.push(new fabric.Rect({ 
-                        ...commonProps, 
-                        width: stripeThickness, 
-                        height: height, 
-                        left: currentX 
-                    }));
-                    currentX += stripeSpacing;
-                }
-            }
-            
-            const crossingGroup = new fabric.Group(stripes, { 
-                left: left, 
-                top: top, 
-                originX: rect.width < 0 ? 'right' : 'left', 
-                originY: rect.height < 0 ? 'bottom' : 'top' 
+            const isVertical = height > width;
+            const centerX = rect.left + rect.width / 2;
+            const centerY = rect.top + rect.height / 2;
+
+            const crossingGroup = this.buildCrossingGroup({
+                centerX,
+                centerY,
+                length: isVertical ? height : width,
+                depth: isVertical ? width : height,
+                isVertical,
+                angleDeg: 0,
+                stripeThickness,
+                gap,
+                color: options.stroke,
+                fill: 'transparent',
+                strokeWidth: options.strokeWidth,
+                curveOffset: 0
             });
             
             canvas.add(crossingGroup);
@@ -1774,6 +2362,9 @@ debugCursor() {
             this.layerManager.undoRedoManager.saveState(canvas, this.state.getActiveLayer());
             
             this.setMode('select');
+            canvas.setActiveObject(crossingGroup);
+            canvas.requestRenderAll();
+            document.dispatchEvent(new CustomEvent('object-selection-changed'));
         }
 
         getSkidSpacingPx(spacingMeters) {

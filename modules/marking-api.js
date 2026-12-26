@@ -231,7 +231,8 @@
                             gap: { type: 'number', description: 'Espace entre les bandes en pixels.', default: 10 },
                             color: { type: 'string', default: '#000000' },
                             strokeWidth: { type: 'number', default: 2 },
-                            fill: { type: 'string', description: 'Couleur de remplissage des bandes ("transparent" par défaut comme l\'outil natif).', default: 'transparent' }
+                            fill: { type: 'string', description: 'Couleur de remplissage des bandes ("transparent" par défaut comme l\'outil natif).', default: 'transparent' },
+                            curveOffset: { type: 'number', description: 'Flèche de courbure au centre en pixels (0 = droit, positif ou négatif = courbé).', default: 0 }
                         },
                         required: ['x', 'y', 'width', 'height']
                     }
@@ -251,7 +252,8 @@
                             gap: { type: 'number', default: 5 },
                             color: { type: 'string', default: '#000000' },
                             strokeWidth: { type: 'number', default: 2 },
-                            fill: { type: 'string', default: 'transparent' }
+                            fill: { type: 'string', default: 'transparent' },
+                            curveOffset: { type: 'number', description: 'Flèche de courbure au centre en pixels (0 = droit, positif ou négatif = courbé).', default: 0 }
                         },
                         required: ['x', 'y', 'width']
                     }
@@ -1242,68 +1244,95 @@
             const stripeThickness = Math.max(3, Number(args.stripeThickness) || 12);
             const gap = Math.max(2, Number(args.gap) || 10);
             const angle = Number(args.angle) || 0;
+            const curveOffset = Number(args.curveOffset) || 0;
             const dir = args.stripeDirection || 'auto';
             const isVertical = dir === 'horizontal' ? true : (dir === 'vertical' ? false : height > width);
-
-            const stripes = [];
-            const commonProps = {
-                fill,
-                stroke: color,
-                strokeWidth,
-                originX: 'left',
-                originY: 'top'
-            };
-
-            if (isVertical) {
-                const spacing = stripeThickness + gap;
-                const count = Math.max(1, Math.floor((height + gap) / spacing));
-                const used = count * spacing - gap;
-                let currentY = (height - used) / 2;
-                for (let i = 0; i < count; i++) {
-                    stripes.push(new fabric.Rect({
-                        ...commonProps,
-                        left: 0,
-                        top: currentY,
-                        width,
-                        height: stripeThickness
-                    }));
-                    currentY += spacing;
-                }
-            } else {
-                const spacing = stripeThickness + gap;
-                const count = Math.max(1, Math.floor((width + gap) / spacing));
-                const used = count * spacing - gap;
-                let currentX = (width - used) / 2;
-                for (let i = 0; i < count; i++) {
-                    stripes.push(new fabric.Rect({
-                        ...commonProps,
-                        left: currentX,
-                        top: 0,
-                        width: stripeThickness,
-                        height
-                    }));
-                    currentX += spacing;
-                }
-            }
-
             const id = this._generateId('crosswalk');
-            const group = new fabric.Group(stripes, {
-                left: Number(args.x),
-                top: Number(args.y),
-                originX: 'center',
-                originY: 'center',
-                angle,
-                selectable: true,
-                evented: true,
-                id,
-                name: 'Passage piéton',
-                createdByAI: true,
-                aiMarkingType: 'crosswalk'
-            });
+            const toolsManager = window.PlanEditor?.instances?.toolsManager;
+
+            let group;
+            if (toolsManager && typeof toolsManager.buildCrossingGroup === 'function') {
+                group = toolsManager.buildCrossingGroup({
+                    centerX: Number(args.x),
+                    centerY: Number(args.y),
+                    length: isVertical ? height : width,
+                    depth: isVertical ? width : height,
+                    isVertical,
+                    angleDeg: angle,
+                    stripeThickness,
+                    gap,
+                    color,
+                    fill,
+                    strokeWidth,
+                    curveOffset,
+                    extraProps: {
+                        id,
+                        name: 'Passage piéton',
+                        createdByAI: true,
+                        aiMarkingType: 'crosswalk'
+                    }
+                });
+            } else {
+                const stripes = [];
+                const commonProps = {
+                    fill,
+                    stroke: color,
+                    strokeWidth,
+                    originX: 'left',
+                    originY: 'top'
+                };
+
+                if (isVertical) {
+                    const spacing = stripeThickness + gap;
+                    const count = Math.max(1, Math.floor((height + gap) / spacing));
+                    const used = count * spacing - gap;
+                    let currentY = (height - used) / 2;
+                    for (let i = 0; i < count; i++) {
+                        stripes.push(new fabric.Rect({
+                            ...commonProps,
+                            left: 0,
+                            top: currentY,
+                            width,
+                            height: stripeThickness
+                        }));
+                        currentY += spacing;
+                    }
+                } else {
+                    const spacing = stripeThickness + gap;
+                    const count = Math.max(1, Math.floor((width + gap) / spacing));
+                    const used = count * spacing - gap;
+                    let currentX = (width - used) / 2;
+                    for (let i = 0; i < count; i++) {
+                        stripes.push(new fabric.Rect({
+                            ...commonProps,
+                            left: currentX,
+                            top: 0,
+                            width: stripeThickness,
+                            height
+                        }));
+                        currentX += spacing;
+                    }
+                }
+
+                group = new fabric.Group(stripes, {
+                    left: Number(args.x),
+                    top: Number(args.y),
+                    originX: 'center',
+                    originY: 'center',
+                    angle,
+                    selectable: true,
+                    evented: true,
+                    id,
+                    name: 'Passage piéton',
+                    createdByAI: true,
+                    aiMarkingType: 'crosswalk'
+                });
+            }
 
             canvas.add(group);
             this._saveHistory(layer, skipSave);
-            return { id, type: 'crosswalk', stripesCount: stripes.length };
+            const stripesCount = (typeof group.getObjects === 'function' ? group.getObjects() : (group._objects || [])).length;
+            return { id, type: 'crosswalk', stripesCount };
         }
 
         drawYieldMarking(args, { skipSave = false } = {}) {
@@ -1321,57 +1350,83 @@
             const triangleHeight = Math.max(6, Number(args.triangleHeight) || 15);
             const gap = Math.max(2, Number(args.gap) || 5);
             const angle = Number(args.angle) || 0;
-
-            const triangles = [];
-            let currentX = triangleWidth / 2;
-            while (currentX <= width - triangleWidth / 2 + 0.5) {
-                triangles.push(new fabric.Triangle({
-                    width: triangleWidth,
-                    height: triangleHeight,
-                    fill,
-                    stroke: color,
-                    strokeWidth,
-                    angle: 180,
-                    left: currentX,
-                    top: triangleHeight / 2,
-                    originX: 'center',
-                    originY: 'center'
-                }));
-                currentX += triangleWidth + gap;
-            }
-            if (triangles.length === 0) {
-                triangles.push(new fabric.Triangle({
-                    width: triangleWidth,
-                    height: triangleHeight,
-                    fill,
-                    stroke: color,
-                    strokeWidth,
-                    angle: 180,
-                    left: triangleWidth / 2,
-                    top: triangleHeight / 2,
-                    originX: 'center',
-                    originY: 'center'
-                }));
-            }
-
+            const curveOffset = Number(args.curveOffset) || 0;
             const id = this._generateId('yield');
-            const group = new fabric.Group(triangles, {
-                left: Number(args.x),
-                top: Number(args.y),
-                originX: 'center',
-                originY: 'center',
-                angle,
-                selectable: true,
-                evented: true,
-                id,
-                name: 'Cédez-le-passage',
-                createdByAI: true,
-                aiMarkingType: 'yield_marking'
-            });
+            const toolsManager = window.PlanEditor?.instances?.toolsManager;
+
+            let group;
+            if (toolsManager && typeof toolsManager.buildYieldMarkingGroup === 'function') {
+                group = toolsManager.buildYieldMarkingGroup({
+                    centerX: Number(args.x),
+                    centerY: Number(args.y),
+                    length: width,
+                    angleDeg: angle,
+                    triangleWidth,
+                    triangleHeight,
+                    gap,
+                    color,
+                    fill,
+                    strokeWidth,
+                    curveOffset,
+                    extraProps: {
+                        id,
+                        name: 'Cédez-le-passage',
+                        createdByAI: true,
+                        aiMarkingType: 'yield_marking'
+                    }
+                });
+            } else {
+                const triangles = [];
+                let currentX = triangleWidth / 2;
+                while (currentX <= width - triangleWidth / 2 + 0.5) {
+                    triangles.push(new fabric.Triangle({
+                        width: triangleWidth,
+                        height: triangleHeight,
+                        fill,
+                        stroke: color,
+                        strokeWidth,
+                        angle: 180,
+                        left: currentX,
+                        top: triangleHeight / 2,
+                        originX: 'center',
+                        originY: 'center'
+                    }));
+                    currentX += triangleWidth + gap;
+                }
+                if (triangles.length === 0) {
+                    triangles.push(new fabric.Triangle({
+                        width: triangleWidth,
+                        height: triangleHeight,
+                        fill,
+                        stroke: color,
+                        strokeWidth,
+                        angle: 180,
+                        left: triangleWidth / 2,
+                        top: triangleHeight / 2,
+                        originX: 'center',
+                        originY: 'center'
+                    }));
+                }
+
+                group = new fabric.Group(triangles, {
+                    left: Number(args.x),
+                    top: Number(args.y),
+                    originX: 'center',
+                    originY: 'center',
+                    angle,
+                    selectable: true,
+                    evented: true,
+                    id,
+                    name: 'Cédez-le-passage',
+                    createdByAI: true,
+                    aiMarkingType: 'yield_marking'
+                });
+            }
 
             canvas.add(group);
             this._saveHistory(layer, skipSave);
-            return { id, type: 'yield_marking', trianglesCount: triangles.length };
+            const trianglesCount = (typeof group.getObjects === 'function' ? group.getObjects() : (group._objects || [])).length;
+            return { id, type: 'yield_marking', trianglesCount };
         }
 
         listSigns(args = {}) {

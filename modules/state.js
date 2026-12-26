@@ -47,6 +47,8 @@
                 'globalCompositeOperation', // traits de la gomme (effacement destination-out)
                 'isFilled', 'isSign', // zones remplies/hachurées et panneaux SVG
                 'isSkidMark', 'skidStyle', 'skidIsDouble', 'skidSpacingMeters', 'skidColor', 'skidThickness', 'skidLength', 'skidCurveOffset', 'skidChordOffset', // traces de freinage
+                'isYieldMarking', 'yieldLength', 'yieldTriangleWidth', 'yieldTriangleHeight', 'yieldGap', 'yieldColor', 'yieldFill', 'yieldStrokeWidth', 'yieldCurveOffset', 'yieldChordOffset', // céder le passage courbable
+                'isCrossing', 'crossingLength', 'crossingDepth', 'crossingIsVertical', 'crossingStripeThickness', 'crossingGap', 'crossingColor', 'crossingFill', 'crossingStrokeWidth', 'crossingCurveOffset', 'crossingChordOffset', // passage piéton courbable
                 'lockedCorner', 'lockedCornerPos', 'centeredRotation', 'lockMovementX', 'lockMovementY', 'lockScalingX', 'lockScalingY', // verrouillage d'un coin véhicule (pivot de rotation)
                 'createdByAI', 'aiMarkingType' // marquages créés via MCP ou adaptateur IA BYOK
             ];

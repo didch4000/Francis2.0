@@ -679,6 +679,27 @@
                 });
             }
 
+            // Courbure des passages piétons et céder le passage sélectionnés
+            const shapeCurveSlider = document.getElementById('shape-curve-slider');
+            const shapeCurveResetBtn = document.getElementById('btn-shape-curve-reset');
+            if (shapeCurveSlider) {
+                shapeCurveSlider.addEventListener('input', () => {
+                    let pct = parseFloat(shapeCurveSlider.value) || 0;
+                    if (Math.abs(pct) < 3) pct = 0;
+                    this.toolsManager?.updateSelectedCurvableMarking({ curvePercent: pct }, { saveHistory: false });
+                });
+                shapeCurveSlider.addEventListener('change', () => {
+                    let pct = parseFloat(shapeCurveSlider.value) || 0;
+                    if (Math.abs(pct) < 3) pct = 0;
+                    this.toolsManager?.updateSelectedCurvableMarking({ curvePercent: pct }, { saveHistory: true });
+                });
+            }
+            if (shapeCurveResetBtn) {
+                shapeCurveResetBtn.addEventListener('click', () => {
+                    this.toolsManager?.updateSelectedCurvableMarking({ curveOffset: 0 }, { saveHistory: true });
+                });
+            }
+
             // Contrôles spécifiques des traces de freinage (simple / double, écartement, 4 styles)
             const colorPickerSkid = document.getElementById('color-picker-skid');
             const thicknessSelectorSkid = document.getElementById('thickness-selector-skid');
