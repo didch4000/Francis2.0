@@ -275,7 +275,8 @@
                             length: { type: 'number', description: 'Longueur totale de la flèche en pixels.', default: 45 },
                             angle: { type: 'number', description: 'Direction vers laquelle pointe l\'axe principal en degrés (0 = droite, -90 ou 270 = haut, 90 = bas, 180 = gauche).', default: 0 },
                             color: { type: 'string', default: '#000000' },
-                            strokeWidth: { type: 'number', default: 2 }
+                            strokeWidth: { type: 'number', default: 2 },
+                            curveOffset: { type: 'number', description: 'Flèche de courbure au centre en pixels (0 = droit, positif ou négatif = flèche courbée).', default: 0 }
                         },
                         required: ['x', 'y']
                     }
@@ -1568,6 +1569,34 @@
 
         async drawArrow(args, { skipSave = false } = {}) {
             const arrowType = args.arrowType || 'straight';
+            const curveOffset = Number(args.curveOffset) || 0;
+            // Si une courbure est demandée sur une flèche simple, utiliser la flèche courbable native
+            if (Math.abs(curveOffset) >= 0.5 && arrowType === 'straight') {
+                const layer = this._ensureDrawingLayer();
+                const canvas = layer.fabricCanvas;
+                const toolsManager = window.PlanEditor?.instances?.toolsManager;
+                if (toolsManager && typeof toolsManager.buildArrowGroup === 'function') {
+                    const id = this._generateId('arrow');
+                    const group = toolsManager.buildArrowGroup({
+                        centerX: Number(args.x),
+                        centerY: Number(args.y),
+                        length: Math.max(15, Number(args.length) || 45),
+                        angleDeg: Number(args.angle) || 0,
+                        color: args.color || '#000000',
+                        strokeWidth: Math.max(1, Number(args.strokeWidth) || 2),
+                        curveOffset,
+                        extraProps: {
+                            id,
+                            name: 'Flèche courbée',
+                            createdByAI: true,
+                            aiMarkingType: 'arrow_curved'
+                        }
+                    });
+                    canvas.add(group);
+                    this._saveHistory(layer, skipSave);
+                    return { id, type: group.aiMarkingType };
+                }
+            }
             // Par défaut, utiliser les flèches SVG officielles de la bibliothèque de panneaux
             const libraryMap = {
                 'straight': 'Straight',

@@ -700,6 +700,27 @@
                 });
             }
 
+            // Courbure des flèches sélectionnées (dans Options dessin)
+            const drawingCurveSlider = document.getElementById('drawing-curve-slider');
+            const drawingCurveResetBtn = document.getElementById('btn-drawing-curve-reset');
+            if (drawingCurveSlider) {
+                drawingCurveSlider.addEventListener('input', () => {
+                    let pct = parseFloat(drawingCurveSlider.value) || 0;
+                    if (Math.abs(pct) < 3) pct = 0;
+                    this.toolsManager?.updateSelectedCurvableMarking({ curvePercent: pct }, { saveHistory: false });
+                });
+                drawingCurveSlider.addEventListener('change', () => {
+                    let pct = parseFloat(drawingCurveSlider.value) || 0;
+                    if (Math.abs(pct) < 3) pct = 0;
+                    this.toolsManager?.updateSelectedCurvableMarking({ curvePercent: pct }, { saveHistory: true });
+                });
+            }
+            if (drawingCurveResetBtn) {
+                drawingCurveResetBtn.addEventListener('click', () => {
+                    this.toolsManager?.updateSelectedCurvableMarking({ curveOffset: 0 }, { saveHistory: true });
+                });
+            }
+
             // Contrôles spécifiques des traces de freinage (simple / double, écartement, 4 styles)
             const colorPickerSkid = document.getElementById('color-picker-skid');
             const thicknessSelectorSkid = document.getElementById('thickness-selector-skid');

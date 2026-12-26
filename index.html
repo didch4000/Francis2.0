@@ -179,6 +179,11 @@
                         <option value="16">Très Espacé</option>
                     </select>
                 </span>
+                <span id="drawing-curve-container" style="display: none; align-items: center; gap: 6px;">
+                    <label for="drawing-curve-slider" title="Courber la flèche (ou glisser la poignée bleue sur le plan)">Courbure:</label>
+                    <input type="range" id="drawing-curve-slider" min="-100" max="100" step="1" value="0" style="width: 72px;">
+                    <button type="button" id="btn-drawing-curve-reset" class="shape-curve-reset-btn" title="Remettre droit (ou Alt+clic sur la poignée bleue)">↺</button>
+                </span>
             </div>
             <div class="tool-group options-group" id="shape-options-tools" style="display: none;">
                 <strong>Options formes :</strong>

@@ -202,6 +202,8 @@
                 if (drawingOptions) {
                     drawingOptions.style.display = 'flex';
                 }
+                const drawingCurveContainer = document.getElementById('drawing-curve-container');
+                if (drawingCurveContainer) drawingCurveContainer.style.display = 'none';
             } else if (shapeTools.includes(currentMode)) {
                 // Outils formes : afficher seulement couleur et épaisseur (sans pointillés)
                 const shapeOptions = document.getElementById('shape-options-tools');
@@ -341,7 +343,7 @@
                 const children = typeof obj.getObjects === 'function' ? obj.getObjects() : (obj._objects || []);
                 if (children.length === 0) return null;
 
-                if (typeof obj.aiMarkingType === 'string' && obj.aiMarkingType.startsWith('arrow_')) {
+                if (obj.isArrow || (typeof obj.aiMarkingType === 'string' && obj.aiMarkingType.startsWith('arrow_'))) {
                     return 'drawing';
                 }
                 if (obj.isCrossing || obj.isYieldMarking || obj.aiMarkingType === 'crosswalk' || obj.aiMarkingType === 'yield_marking') {
@@ -480,6 +482,17 @@
                     if (dashSpacingSelector) {
                         dashSpacingSelector.value = String(style.dashSpacing);
                     }
+                    const drawingCurveContainer = document.getElementById('drawing-curve-container');
+                    const singleTarget = targets.length === 1 ? targets[0] : null;
+                    const curvableKind = singleTarget ? this.getCurvableMarkingKind(singleTarget) : null;
+                    if (drawingCurveContainer) {
+                        if (curvableKind === 'arrow') {
+                            drawingCurveContainer.style.display = 'inline-flex';
+                            this.syncShapeCurveSlider(singleTarget);
+                        } else {
+                            drawingCurveContainer.style.display = 'none';
+                        }
+                    }
                 } else if (panel === 'shape') {
                     const curveContainer = document.getElementById('shape-curve-container');
                     const singleTarget = targets.length === 1 ? targets[0] : null;
@@ -569,7 +582,7 @@
                     }
                 }
 
-                // Maintenir les métadonnées des marquages courbables synchronisées (couleur / épaisseur)
+                // Maintenir les métadonnées des marquages courbables synchronisées (couleur / épaisseur / pointillés)
                 const curvableKind = this.getCurvableMarkingKind(obj);
                 if (curvableKind === 'yield') {
                     if (changes.color !== undefined) obj.yieldColor = changes.color;
@@ -577,6 +590,16 @@
                 } else if (curvableKind === 'crossing') {
                     if (changes.color !== undefined) obj.crossingColor = changes.color;
                     if (changes.strokeWidth !== undefined) obj.crossingStrokeWidth = Math.max(1, Number(changes.strokeWidth));
+                } else if (curvableKind === 'arrow') {
+                    const shaft = strokeTargets[0];
+                    const nextColor = changes.color !== undefined ? changes.color : (obj.arrowColor || (shaft && shaft.stroke) || '#000000');
+                    const nextWidth = changes.strokeWidth !== undefined ? Math.max(1, Number(changes.strokeWidth)) : (obj.arrowStrokeWidth || (shaft && shaft.strokeWidth) || 2);
+                    const nextDash = shaft ? (Array.isArray(shaft.strokeDashArray) ? shaft.strokeDashArray : null) : (obj.arrowDashArray || null);
+                    this.rebuildArrowGroupInPlace(obj, {
+                        color: nextColor,
+                        strokeWidth: nextWidth,
+                        dashArray: nextDash
+                    });
                 }
 
                 obj.dirty = true;
@@ -1678,10 +1701,12 @@ debugCursor() {
         getCurvableMarkingKind(obj) {
             if (!obj || obj.type !== 'group' || this._isProtectedSelectionObject(obj)) return null;
             if (obj.isSkidMark || obj.isARGroundArea || obj.isARRoadMarking) return null;
+            if (obj.isArrow) return 'arrow';
             if (obj.isYieldMarking || obj.aiMarkingType === 'yield_marking') return 'yield';
             if (obj.isCrossing || obj.aiMarkingType === 'crosswalk') return 'crossing';
             const children = typeof obj.getObjects === 'function' ? obj.getObjects() : (obj._objects || []);
             if (children.length === 0) return null;
+            if (children.length === 3 && children.every(c => c && c.type === 'line')) return 'arrow';
             if (children.every(c => c && c.type === 'triangle')) return 'yield';
             if (children.every(c => c && c.type === 'rect')) return 'crossing';
             return null;
@@ -1692,6 +1717,84 @@ debugCursor() {
             if (!kind) return null;
             const children = typeof obj.getObjects === 'function' ? obj.getObjects() : (obj._objects || []);
             const sample = children[0];
+
+            if (kind === 'arrow') {
+                if (!obj.isArrow || !Number.isFinite(Number(obj.arrowLength)) || obj.arrowLength <= 0) {
+                    // Flèche héritée (3 lignes créées avant la courbure) : déduire départ/arrivée depuis le corps (children[0])
+                    const shaft = sample;
+                    let length = Math.max(15, Number(obj.width) || 60);
+                    let angleDeg = Number(obj.angle) || 0;
+                    let chordMid = typeof obj.getCenterPoint === 'function'
+                        ? obj.getCenterPoint()
+                        : { x: obj.left || 0, y: obj.top || 0 };
+
+                    if (shaft && shaft.type === 'line' && typeof shaft.calcLinePoints === 'function' && typeof obj.calcTransformMatrix === 'function') {
+                        const lp = shaft.calcLinePoints();
+                        const m = fabric.util.multiplyTransformMatrices(
+                            obj.calcTransformMatrix(),
+                            shaft.calcOwnMatrix()
+                        );
+                        const p1 = fabric.util.transformPoint(new fabric.Point(lp.x1, lp.y1), m);
+                        const p2 = fabric.util.transformPoint(new fabric.Point(lp.x2, lp.y2), m);
+                        const dx = p2.x - p1.x;
+                        const dy = p2.y - p1.y;
+                        const dist = Math.hypot(dx, dy);
+                        if (dist >= 5) {
+                            length = dist;
+                            angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+                            chordMid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+                        }
+                    }
+
+                    const color = (shaft && shaft.stroke) || '#000000';
+                    const strokeWidth = Math.max(1, Number(shaft && shaft.strokeWidth) || 2);
+                    const dashArray = (shaft && Array.isArray(shaft.strokeDashArray) && shaft.strokeDashArray.length > 0)
+                        ? shaft.strokeDashArray.slice()
+                        : null;
+
+                    const layout = this._computeArrowPartsLayout({
+                        length,
+                        color,
+                        strokeWidth,
+                        dashArray,
+                        curveOffset: 0
+                    });
+                    const rad = (angleDeg * Math.PI) / 180;
+                    const cos = Math.cos(rad);
+                    const sin = Math.sin(rad);
+                    const groupCenterX = chordMid.x + layout.boundsCenter.x * cos - layout.boundsCenter.y * sin;
+                    const groupCenterY = chordMid.y + layout.boundsCenter.x * sin + layout.boundsCenter.y * cos;
+                    const newChildren = layout.tempGroup._objects || layout.tempGroup.getObjects();
+                    newChildren.forEach(c => { c.group = obj; });
+                    obj._objects = newChildren;
+                    obj.set({
+                        width: layout.tempGroup.width,
+                        height: layout.tempGroup.height,
+                        scaleX: 1,
+                        scaleY: 1,
+                        angle: angleDeg,
+                        originX: 'center',
+                        originY: 'center',
+                        left: groupCenterX,
+                        top: groupCenterY,
+                        objectCaching: false,
+                        isArrow: true,
+                        arrowLength: layout.safeLen,
+                        arrowColor: layout.safeColor,
+                        arrowStrokeWidth: layout.safeStrokeWidth,
+                        arrowDashArray: layout.safeDashArray,
+                        arrowCurveOffset: 0,
+                        arrowChordOffset: layout.arrowChordOffset,
+                        dirty: true
+                    });
+                    if (typeof obj.setCoords === 'function') obj.setCoords();
+                } else {
+                    obj.isArrow = true;
+                    if (!obj.arrowChordOffset) obj.arrowChordOffset = { x: 0, y: 0 };
+                    if (!Number.isFinite(Number(obj.arrowCurveOffset))) obj.arrowCurveOffset = 0;
+                }
+                return 'arrow';
+            }
 
             if (kind === 'yield') {
                 if (!Number.isFinite(Number(obj.yieldLength)) || obj.yieldLength <= 0) {
@@ -2216,14 +2319,220 @@ debugCursor() {
             return true;
         }
 
+        _computeArrowPartsLayout({
+            length,
+            color = '#000000',
+            strokeWidth = 2,
+            dashArray = null,
+            curveOffset = 0
+        }) {
+            const safeLen = Math.max(8, Number(length) || 40);
+            const halfL = safeLen / 2;
+            const safeColor = color || '#000000';
+            const safeStrokeWidth = Math.max(1, Number(strokeWidth) || 2);
+            const safeDashArray = Array.isArray(dashArray) && dashArray.length > 0 && dashArray.some(v => Number(v) > 0)
+                ? dashArray.map(v => Number(v))
+                : null;
+            const maxBend = safeLen * 0.75;
+            const rawCurve = Number(curveOffset) || 0;
+            const clampedCurve = Math.max(-maxBend, Math.min(maxBend, rawCurve));
+            const safeCurve = Math.abs(clampedCurve) < 0.5 ? 0 : clampedCurve;
+            const fmt = (n) => Number(n.toFixed(2));
+
+            let shaft;
+            if (safeCurve === 0) {
+                shaft = new fabric.Line([-halfL, 0, halfL, 0], {
+                    stroke: safeColor,
+                    strokeWidth: safeStrokeWidth,
+                    strokeDashArray: safeDashArray,
+                    strokeLineCap: 'round',
+                    fill: 'transparent',
+                    objectCaching: false
+                });
+            } else {
+                // Courbe quadratique passant exactement par (-halfL, 0) -> (0, safeCurve) -> (+halfL, 0)
+                const ctrlY = 2 * safeCurve;
+                shaft = new fabric.Path(`M ${fmt(-halfL)} 0 Q 0 ${fmt(ctrlY)} ${fmt(halfL)} 0`, {
+                    stroke: safeColor,
+                    strokeWidth: safeStrokeWidth,
+                    strokeDashArray: safeDashArray,
+                    strokeLineCap: 'round',
+                    strokeLineJoin: 'round',
+                    fill: 'transparent',
+                    objectCaching: false
+                });
+            }
+
+            // Tangente exacte à la pointe (t = 1) : B'(1) = (safeLen, -4 * safeCurve)
+            const tipAngle = Math.atan2(-4 * safeCurve, safeLen);
+            const headLength = Math.max(15, safeStrokeWidth * 5);
+            const headAngle = Math.PI / 6; // 30°
+
+            const headLeft = new fabric.Line([
+                halfL,
+                0,
+                halfL - headLength * Math.cos(tipAngle - headAngle),
+                -headLength * Math.sin(tipAngle - headAngle)
+            ], {
+                stroke: safeColor,
+                strokeWidth: safeStrokeWidth,
+                strokeLineCap: 'round',
+                fill: 'transparent',
+                objectCaching: false
+            });
+
+            const headRight = new fabric.Line([
+                halfL,
+                0,
+                halfL - headLength * Math.cos(tipAngle + headAngle),
+                -headLength * Math.sin(tipAngle + headAngle)
+            ], {
+                stroke: safeColor,
+                strokeWidth: safeStrokeWidth,
+                strokeLineCap: 'round',
+                fill: 'transparent',
+                objectCaching: false
+            });
+
+            const tempGroup = new fabric.Group([shaft, headLeft, headRight], { objectCaching: false });
+            const boundsCenter = {
+                x: (tempGroup.left || 0) + (tempGroup.width || 0) / 2,
+                y: (tempGroup.top || 0) + (tempGroup.height || 0) / 2
+            };
+            const arrowChordOffset = {
+                x: -boundsCenter.x,
+                y: -boundsCenter.y
+            };
+
+            return {
+                tempGroup,
+                boundsCenter,
+                arrowChordOffset,
+                safeLen,
+                safeColor,
+                safeStrokeWidth,
+                safeDashArray,
+                safeCurve,
+                maxBend
+            };
+        }
+
+        buildArrowGroup({
+            centerX,
+            centerY,
+            length,
+            angleDeg = 0,
+            color = '#000000',
+            strokeWidth = 2,
+            dashArray = null,
+            curveOffset = 0,
+            extraProps = {}
+        }) {
+            const layout = this._computeArrowPartsLayout({
+                length, color, strokeWidth, dashArray, curveOffset
+            });
+            const rad = ((angleDeg || 0) * Math.PI) / 180;
+            const cos = Math.cos(rad);
+            const sin = Math.sin(rad);
+            const groupCenterX = centerX + layout.boundsCenter.x * cos - layout.boundsCenter.y * sin;
+            const groupCenterY = centerY + layout.boundsCenter.x * sin + layout.boundsCenter.y * cos;
+
+            layout.tempGroup.set({
+                left: groupCenterX,
+                top: groupCenterY,
+                originX: 'center',
+                originY: 'center',
+                angle: angleDeg || 0,
+                selectable: true,
+                evented: true,
+                objectCaching: false,
+                isArrow: true,
+                arrowLength: layout.safeLen,
+                arrowColor: layout.safeColor,
+                arrowStrokeWidth: layout.safeStrokeWidth,
+                arrowDashArray: layout.safeDashArray,
+                arrowCurveOffset: layout.safeCurve,
+                arrowChordOffset: layout.arrowChordOffset,
+                name: 'Flèche',
+                ...extraProps
+            });
+            layout.tempGroup.setCoords();
+            return layout.tempGroup;
+        }
+
+        rebuildArrowGroupInPlace(arrowObj, partialUpdates = {}) {
+            if (!arrowObj) return false;
+            if (this.ensureCurvableMarkingMetadata(arrowObj) !== 'arrow') return false;
+
+            const chordMid = this._getMarkingChordMidCanvas(arrowObj, arrowObj.arrowChordOffset);
+            const baseLen = arrowObj.arrowLength || arrowObj.width || 40;
+            const absScaleX = Math.abs(arrowObj.scaleX || 1);
+            const absScaleY = Math.abs(arrowObj.scaleY || 1);
+            const effectiveLen = Math.max(8, baseLen * absScaleX);
+            const baseCurve = Number(arrowObj.arrowCurveOffset) || 0;
+            const effectiveCurve = partialUpdates.curveOffset !== undefined
+                ? partialUpdates.curveOffset
+                : baseCurve * absScaleY;
+
+            const sample = (typeof arrowObj.getObjects === 'function' ? arrowObj.getObjects() : (arrowObj._objects || []))[0];
+            const layout = this._computeArrowPartsLayout({
+                length: partialUpdates.length !== undefined ? partialUpdates.length : effectiveLen,
+                color: partialUpdates.color !== undefined ? partialUpdates.color : (arrowObj.arrowColor || (sample && sample.stroke) || '#000000'),
+                strokeWidth: partialUpdates.strokeWidth !== undefined ? partialUpdates.strokeWidth : (arrowObj.arrowStrokeWidth || (sample && sample.strokeWidth) || 2),
+                dashArray: partialUpdates.dashArray !== undefined ? partialUpdates.dashArray : (arrowObj.arrowDashArray !== undefined ? arrowObj.arrowDashArray : (sample && sample.strokeDashArray) || null),
+                curveOffset: effectiveCurve
+            });
+
+            const angleDeg = partialUpdates.angleDeg !== undefined ? partialUpdates.angleDeg : (arrowObj.angle || 0);
+            const rad = (angleDeg * Math.PI) / 180;
+            const cos = Math.cos(rad);
+            const sin = Math.sin(rad);
+            const fx = arrowObj.flipX ? -1 : 1;
+            const fy = arrowObj.flipY ? -1 : 1;
+            const groupCenterX = chordMid.x + (layout.boundsCenter.x * fx) * cos - (layout.boundsCenter.y * fy) * sin;
+            const groupCenterY = chordMid.y + (layout.boundsCenter.x * fx) * sin + (layout.boundsCenter.y * fy) * cos;
+
+            const newChildren = layout.tempGroup._objects || layout.tempGroup.getObjects();
+            newChildren.forEach(c => { c.group = arrowObj; });
+            arrowObj._objects = newChildren;
+
+            arrowObj.set({
+                width: layout.tempGroup.width,
+                height: layout.tempGroup.height,
+                scaleX: 1,
+                scaleY: 1,
+                angle: angleDeg,
+                originX: 'center',
+                originY: 'center',
+                left: groupCenterX,
+                top: groupCenterY,
+                objectCaching: false,
+                isArrow: true,
+                arrowLength: layout.safeLen,
+                arrowColor: layout.safeColor,
+                arrowStrokeWidth: layout.safeStrokeWidth,
+                arrowDashArray: layout.safeDashArray,
+                arrowCurveOffset: layout.safeCurve,
+                arrowChordOffset: layout.arrowChordOffset,
+                dirty: true
+            });
+            if (typeof arrowObj.setCoords === 'function') arrowObj.setCoords();
+            return true;
+        }
+
         syncShapeCurveSlider(obj) {
-            const slider = document.getElementById('shape-curve-slider');
-            if (!slider || !obj) return;
+            if (!obj) return;
             const kind = this.ensureCurvableMarkingMetadata(obj);
             if (!kind) return;
+            const slider = document.getElementById(kind === 'arrow' ? 'drawing-curve-slider' : 'shape-curve-slider');
+            if (!slider) return;
 
             let ratio = 0;
-            if (kind === 'yield') {
+            if (kind === 'arrow') {
+                const len = Math.max(8, (obj.arrowLength || obj.width || 40) * Math.abs(obj.scaleX || 1));
+                const maxBend = len * 0.75;
+                ratio = maxBend > 0 ? ((Number(obj.arrowCurveOffset) || 0) / maxBend) : 0;
+            } else if (kind === 'yield') {
                 const len = Math.max(12, (obj.yieldLength || obj.width || 40) * Math.abs(obj.scaleX || 1));
                 const maxBend = len * 0.75;
                 ratio = maxBend > 0 ? ((Number(obj.yieldCurveOffset) || 0) / maxBend) : 0;
@@ -2254,7 +2563,14 @@ debugCursor() {
             if (!kind) return false;
 
             let updated = false;
-            if (kind === 'yield') {
+            if (kind === 'arrow') {
+                let curveOffset = partialUpdates.curveOffset;
+                if (curveOffset === undefined && partialUpdates.curvePercent !== undefined) {
+                    const len = Math.max(8, (activeObject.arrowLength || activeObject.width || 40) * Math.abs(activeObject.scaleX || 1));
+                    curveOffset = (Number(partialUpdates.curvePercent) / 100) * (len * 0.75);
+                }
+                updated = this.rebuildArrowGroupInPlace(activeObject, { ...partialUpdates, curveOffset });
+            } else if (kind === 'yield') {
                 let curveOffset = partialUpdates.curveOffset;
                 if (curveOffset === undefined && partialUpdates.curvePercent !== undefined) {
                     const len = Math.max(12, (activeObject.yieldLength || activeObject.width || 40) * Math.abs(activeObject.scaleX || 1));
