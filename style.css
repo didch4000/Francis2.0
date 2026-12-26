@@ -10376,6 +10376,88 @@ body.ui-modern .ar-share-card {
     font-size: 12.5px;
     line-height: 1.4;
     margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.ar-share-feedback-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 9px;
+    border-radius: 7px;
+    background: rgba(14, 165, 233, 0.28);
+    border: 1px solid rgba(125, 211, 252, 0.55);
+    color: #e0f2fe;
+    font-weight: 600;
+    font-size: 12px;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.ar-share-feedback-link:hover {
+    background: rgba(14, 165, 233, 0.44);
+    color: #ffffff;
+}
+
+.ar-share-cloud-section {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.ar-share-cloud-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #e2e8f0;
+    margin-bottom: 3px;
+}
+
+.ar-share-cloud-hint {
+    font-size: 11.5px;
+    color: #94a3b8;
+    line-height: 1.35;
+    margin-bottom: 9px;
+}
+
+.ar-share-cloud-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.ar-share-cloud-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 10px 8px;
+    border-radius: 11px;
+    border: 1px solid rgba(148, 163, 184, 0.24);
+    background: rgba(51, 65, 85, 0.52);
+    color: #f8fafc;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+    text-align: center;
+}
+
+.ar-share-cloud-btn:hover {
+    background: rgba(71, 85, 105, 0.82);
+    border-color: rgba(125, 211, 252, 0.55);
+}
+
+.ar-share-cloud-btn:active {
+    transform: scale(0.98);
+}
+
+.ar-share-cloud-btn svg {
+    flex-shrink: 0;
 }
 
 .ar-share-feedback.ok {

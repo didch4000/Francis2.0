@@ -8853,6 +8853,7 @@
                         ? '<a id="ar-post-open-safari" href="' + escapeHtml(safariReturnUrl) + '" target="_blank" rel="noopener" class="ar-btn primary" style="width:100%;padding:11px 14px;font-size:14px;text-decoration:none;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;">🌐 Ouvrir dans Safari (caler sur le plan)</a>'
                         : '') +
                     '<button type="button" id="ar-post-save-download" class="ar-btn ' + (safariReturnUrl ? 'secondary' : 'primary') + '" style="width:100%;padding:11px 14px;font-size:14px;">💾 Télécharger .json</button>' +
+                    '<button type="button" id="ar-post-save-cloud" class="ar-btn secondary" style="width:100%;padding:10px 14px;font-size:14px;">☁️ OneDrive / Google Drive / iCloud</button>' +
                     '<a id="ar-post-save-email" href="' + escapeHtml(mailtoUrl) + '" class="ar-btn secondary" style="width:100%;padding:10px 14px;font-size:14px;text-decoration:none;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;">✉️ Envoyer par e-mail</a>' +
                     '<button type="button" id="ar-post-copy-json" class="ar-btn secondary" style="width:100%;padding:10px 14px;font-size:14px;">{ } Copier le JSON brut</button>' +
                     '<button type="button" id="ar-post-save-later" class="ar-btn cancel" style="width:100%;padding:9px 14px;font-size:13px;">Plus tard</button>' +
@@ -8862,10 +8863,25 @@
 
             const close = () => overlay.remove();
             const btnDl = card.querySelector('#ar-post-save-download');
+            const btnCloud = card.querySelector('#ar-post-save-cloud');
             const btnEmail = card.querySelector('#ar-post-save-email');
             const btnCopy = card.querySelector('#ar-post-copy-json');
             const btnLater = card.querySelector('#ar-post-save-later');
             if (btnDl) btnDl.addEventListener('click', () => { this.downloadCurrentSurvey(); close(); });
+            if (btnCloud) btnCloud.addEventListener('click', () => {
+                if (this._canNativeShareSurveyFile()) {
+                    this.shareCurrentSurveyToCloud('cloud').then((res) => {
+                        if (res && res.ok) close();
+                        else if (res && !res.aborted) {
+                            close();
+                            this.openShareModal();
+                        }
+                    });
+                } else {
+                    close();
+                    this.openShareModal();
+                }
+            });
             if (btnEmail) btnEmail.addEventListener('click', () => { setTimeout(close, 300); });
             if (btnCopy) btnCopy.addEventListener('click', async () => {
                 const ok = await this._copyTextToClipboard(JSON.stringify(this.currentSurvey, null, 2));
@@ -9217,6 +9233,131 @@
             return true;
         }
 
+        _getShareableSurveyFile(survey = this.currentSurvey) {
+            if (!survey || typeof navigator === 'undefined' || typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') {
+                return null;
+            }
+            const json = JSON.stringify(survey, null, 2);
+            const filename = this._getSurveyFilename(survey);
+            // Sur iOS Safari : .json (application/json ou text/plain) est accepté (Enregistrer dans Fichiers / iCloud / OneDrive / Drive).
+            // Sur Android Chrome : .json est filtré par Chromium Web Share, mais .json.txt (text/plain) est accepté
+            // par Google Drive et OneDrive — et importé nativement par Francis 2.0 sans renommage.
+            const candidates = [
+                { name: filename, mime: 'application/json' },
+                { name: filename, mime: 'text/plain' },
+                { name: `${filename}.txt`, mime: 'text/plain' }
+            ];
+            for (const c of candidates) {
+                try {
+                    const f = new File([json], c.name, { type: c.mime });
+                    if (navigator.canShare({ files: [f] })) {
+                        return f;
+                    }
+                } catch (_) { /* essayer le candidat suivant */ }
+            }
+            return null;
+        }
+
+        _canNativeShareSurveyFile() {
+            const isMobile = Boolean(
+                this._isIOS ||
+                /Android|iPhone|iPad|iPod/i.test((typeof navigator !== 'undefined' && navigator.userAgent) || '')
+            );
+            if (!isMobile || !this.currentSurvey) return false;
+            return Boolean(this._getShareableSurveyFile(this.currentSurvey));
+        }
+
+        shareCurrentSurveyToCloud(provider = 'cloud') {
+            if (!this.currentSurvey) return Promise.resolve({ ok: false });
+            const s = this.currentSurvey;
+            const json = JSON.stringify(s, null, 2);
+            const filename = this._getSurveyFilename(s);
+            const title = s.name ? `Relevé AR — ${s.name}` : 'Relevé AR Francis 2.0';
+
+            const CLOUD_META = {
+                onedrive: {
+                    label: 'OneDrive',
+                    url: 'https://onedrive.live.com/',
+                    mobileHint: 'Choisissez « OneDrive » dans le menu de partage.'
+                },
+                gdrive: {
+                    label: 'Google Drive',
+                    url: 'https://drive.google.com/drive/my-drive',
+                    mobileHint: 'Choisissez « Drive » dans le menu de partage.'
+                },
+                icloud: {
+                    label: 'iCloud Drive',
+                    url: 'https://www.icloud.com/iclouddrive/',
+                    mobileHint: 'Choisissez « Enregistrer dans Fichiers » puis « iCloud Drive ».'
+                },
+                cloud: {
+                    label: 'Cloud',
+                    url: null,
+                    mobileHint: 'Choisissez OneDrive, Google Drive ou Fichiers (iCloud Drive).'
+                }
+            };
+            const meta = CLOUD_META[provider] || CLOUD_META.cloud;
+
+            const isMobile = Boolean(
+                this._isIOS ||
+                /Android|iPhone|iPad|iPod/i.test((typeof navigator !== 'undefined' && navigator.userAgent) || '')
+            );
+
+            // 1) Sur smartphone (Android / iPhone) : feuille de partage système native avec uniquement { files, title }
+            //    (sans `text`, que certaines apps Cloud comme Google Drive / OneDrive rejettent en même temps qu'un fichier).
+            if (isMobile) {
+                const file = this._getShareableSurveyFile(s);
+                if (file) {
+                    return navigator.share({ files: [file], title }).then(
+                        () => ({ ok: true, method: 'native-share', filename: file.name, meta }),
+                        (err) => {
+                            if (err && err.name === 'AbortError') {
+                                return { ok: false, aborted: true, meta };
+                            }
+                            // 2e essai minimaliste ({ files } seul) si le titre pose souci
+                            return navigator.share({ files: [file] }).then(
+                                () => ({ ok: true, method: 'native-share', filename: file.name, meta }),
+                                (err2) => {
+                                    if (err2 && err2.name === 'AbortError') {
+                                        return { ok: false, aborted: true, meta };
+                                    }
+                                    this.downloadCurrentSurvey();
+                                    return { ok: true, method: 'download-fallback', filename, meta };
+                                }
+                            );
+                        }
+                    );
+                }
+            }
+
+            // 2) Sur PC (Chrome / Edge) : boîte « Enregistrer sous… » (mémorise le dossier OneDrive / Google Drive / iCloud Drive choisi)
+            if (typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function') {
+                return window.showSaveFilePicker({
+                    id: `francis-ar-${provider}`,
+                    suggestedName: filename,
+                    types: [{
+                        description: 'Relevé AR Francis 2.0 (.json)',
+                        accept: { 'application/json': ['.json'] }
+                    }]
+                }).then(async (handle) => {
+                    const writable = await handle.createWritable();
+                    await writable.write(json);
+                    await writable.close();
+                    return { ok: true, method: 'save-picker', filename: handle.name || filename, meta };
+                }, (err) => {
+                    if (err && err.name === 'AbortError') {
+                        return { ok: false, aborted: true, meta };
+                    }
+                    this.downloadCurrentSurvey();
+                    return { ok: true, method: 'download-fallback', filename, meta };
+                });
+            }
+
+            // 3) Fallback universel (Firefox / Safari Desktop) : téléchargement direct du .json + lien vers le portail Cloud web
+            this.downloadCurrentSurvey();
+            return Promise.resolve({ ok: true, method: 'download-fallback', filename, meta });
+        }
+
         openShareModal() {
             if (!this.currentSurvey) return;
             const existing = document.getElementById('ar-share-modal');
@@ -9238,6 +9379,13 @@
             const initialBaseName = s.name || initialFilename.replace(/\.json$/i, '');
             const initialMailtoUrl = this._buildSurveyMailtoUrl(s);
             const emailHasInlineJson = initialMailtoUrl.includes('JSON%20FRANCIS%20AR');
+            const isMobileNativeCloud = this._canNativeShareSurveyFile();
+            const hasSavePicker = (typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function');
+            const cloudHint = isMobileNativeCloud
+                ? 'Ouvre le partage natif du smartphone avec le fichier prêt à envoyer vers votre Cloud.'
+                : (hasSavePicker
+                    ? 'Choisissez votre dossier local OneDrive / Google Drive / iCloud Drive (mémorisé) ou ouvrez le portail web.'
+                    : 'Télécharge le .json et propose l\'accès direct au portail Cloud pour le déposer.');
 
             const overlay = document.createElement('div');
             overlay.id = 'ar-share-modal';
@@ -9287,6 +9435,25 @@
                         </span>
                     </button>
                 </div>
+
+                <div class="ar-share-cloud-section">
+                    <div class="ar-share-cloud-title">☁️ Enregistrer / partager dans le Cloud</div>
+                    <div class="ar-share-cloud-hint">${escapeHtml(cloudHint)}</div>
+                    <div class="ar-share-cloud-grid">
+                        <button type="button" id="ar-share-cloud-onedrive" class="ar-share-cloud-btn onedrive">
+                            <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="#0364b8" d="M10.5 7.2a5.3 5.3 0 0 1 9.1 2.7 3.7 3.7 0 0 1-.4 7.3H6.2a4.2 4.2 0 0 1-.8-8.3 5.3 5.3 0 0 1 5.1-1.7z"/><path fill="#28a8ea" d="M14.6 10.1a4.2 4.2 0 0 1 4.6 7.1H6.2a4.2 4.2 0 0 1-.8-8.3 5.2 5.2 0 0 1 4.6 1.5l4.6-.3z" opacity="0.85"/></svg>
+                            <span>OneDrive</span>
+                        </button>
+                        <button type="button" id="ar-share-cloud-gdrive" class="ar-share-cloud-btn gdrive">
+                            <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="#0066da" d="M8.6 3.5h6.8l6.3 11H15z"/><path fill="#00ac47" d="M2.3 14.5 8.6 3.5l3.4 5.9-6.3 11z"/><path fill="#ffba00" d="M5.7 20.4h12.6l3.4-5.9H9.1z"/></svg>
+                            <span>Google Drive</span>
+                        </button>
+                        <button type="button" id="ar-share-cloud-icloud" class="ar-share-cloud-btn icloud">
+                            <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="#60a5fa" d="M7.2 18.5h10.3a4 4 0 0 0 .8-7.9A5.4 5.4 0 0 0 7.9 9.2a4.4 4.4 0 0 0-.7 9.3z"/></svg>
+                            <span>iCloud Drive</span>
+                        </button>
+                    </div>
+                </div>
             `;
 
             overlay.appendChild(card);
@@ -9295,15 +9462,27 @@
             const close = () => overlay.remove();
             const feedbackEl = card.querySelector('#ar-share-feedback');
             let feedbackTimer = null;
-            const showFeedback = (msg, kind = 'ok') => {
+            const showFeedback = (msg, kind = 'ok', linkObj = null) => {
                 if (!feedbackEl) return;
-                feedbackEl.textContent = msg;
+                feedbackEl.innerHTML = '';
+                const span = document.createElement('span');
+                span.textContent = msg;
+                feedbackEl.appendChild(span);
+                if (linkObj && linkObj.url) {
+                    const a = document.createElement('a');
+                    a.href = linkObj.url;
+                    a.target = '_blank';
+                    a.rel = 'noopener noreferrer';
+                    a.className = 'ar-share-feedback-link';
+                    a.textContent = linkObj.label || 'Ouvrir';
+                    feedbackEl.appendChild(a);
+                }
                 feedbackEl.className = 'ar-share-feedback ' + kind;
-                feedbackEl.style.display = 'block';
+                feedbackEl.style.display = 'flex';
                 clearTimeout(feedbackTimer);
                 feedbackTimer = setTimeout(() => {
                     if (feedbackEl) feedbackEl.style.display = 'none';
-                }, 4200);
+                }, linkObj ? 12000 : 4500);
             };
 
             const nameInput = card.querySelector('#ar-share-filename-input');
@@ -9352,6 +9531,34 @@
                     ? '✓ Contenu JSON copié dans le presse-papiers.'
                     : 'Impossible de copier automatiquement le JSON.', ok ? 'ok' : 'warn');
             });
+
+            const bindCloudBtn = (btnId, provider) => {
+                card.querySelector(btnId)?.addEventListener('click', () => {
+                    this.shareCurrentSurveyToCloud(provider).then((res) => {
+                        if (!res || res.aborted) return;
+                        const label = (res.meta && res.meta.label) || 'Cloud';
+                        const webUrl = res.meta && res.meta.url;
+                        if (res.method === 'native-share') {
+                            showFeedback(`✓ Fichier ${res.filename} partagé vers ${label}.`);
+                        } else if (res.method === 'save-picker') {
+                            showFeedback(
+                                `✓ Enregistré (${res.filename}).`,
+                                'ok',
+                                webUrl ? { url: webUrl, label: `🌐 Ouvrir ${label} Web` } : null
+                            );
+                        } else {
+                            showFeedback(
+                                `✓ ${res.filename} téléchargé — déposez-le dans ${label} :`,
+                                'ok',
+                                webUrl ? { url: webUrl, label: `🌐 Ouvrir ${label}` } : null
+                            );
+                        }
+                    });
+                });
+            };
+            bindCloudBtn('#ar-share-cloud-onedrive', 'onedrive');
+            bindCloudBtn('#ar-share-cloud-gdrive', 'gdrive');
+            bindCloudBtn('#ar-share-cloud-icloud', 'icloud');
         }
 
         async importSurveyFromText(rawText) {
