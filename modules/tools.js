@@ -24,11 +24,11 @@
             });
 
             document.addEventListener('handle-crossing-draw', (e) => {
-                this.handleCrossingDraw(e.detail.rect);
+                this.handleCrossingDraw(e.detail.rect, e.detail.start, e.detail.end);
             });
 
             document.addEventListener('handle-yield-draw', (e) => {
-                this.handleYieldDraw(e.detail.rect);
+                this.handleYieldDraw(e.detail.rect, e.detail.start, e.detail.end);
             });
 
             document.addEventListener('handle-scale', (e) => {
@@ -2288,26 +2288,46 @@ debugCursor() {
             return true;
         }
 
-        handleYieldDraw(rect) {
+        handleYieldDraw(rect, start = null, end = null) {
             const canvas = this.state.getActiveCanvas();
             if (!canvas) return;
-            
-            const width = Math.abs(rect.width);
-            if (width < 20) return;
-            
+
+            const rawWidth = rect && Number.isFinite(rect.width)
+                ? rect.width
+                : (start && end ? (end.x - start.x) : 0);
+            const rawHeight = rect && Number.isFinite(rect.height)
+                ? rect.height
+                : (start && end ? (end.y - start.y) : 0);
+            const left = rect && Number.isFinite(rect.left)
+                ? rect.left
+                : (start ? start.x : 0);
+            const top = rect && Number.isFinite(rect.top)
+                ? rect.top
+                : (start ? start.y : 0);
+
+            const absW = Math.abs(rawWidth);
+            const absH = Math.abs(rawHeight);
+            const span = Math.max(absW, absH);
+            if (span < 10) return;
+
+            const isVertical = absH > absW;
             const options = this.canvasManager.getDrawOptions();
             const triangleWidth = 12;
             const triangleHeight = 15;
             const gap = 5;
 
-            const centerX = rect.left + rect.width / 2;
-            const centerY = rect.top + (rect.height < 0 ? -triangleHeight / 2 : triangleHeight / 2);
+            const centerX = isVertical
+                ? left + (absW < triangleHeight ? (rawWidth < 0 ? -triangleHeight / 2 : triangleHeight / 2) : rawWidth / 2)
+                : left + rawWidth / 2;
+            const centerY = isVertical
+                ? top + rawHeight / 2
+                : top + (absH < triangleHeight ? (rawHeight < 0 ? -triangleHeight / 2 : triangleHeight / 2) : rawHeight / 2);
 
             const yieldGroup = this.buildYieldMarkingGroup({
                 centerX,
                 centerY,
-                length: width,
-                angleDeg: 0,
+                length: span,
+                angleDeg: isVertical ? 90 : 0,
                 triangleWidth,
                 triangleHeight,
                 gap,
@@ -2328,18 +2348,31 @@ debugCursor() {
             document.dispatchEvent(new CustomEvent('object-selection-changed'));
         }
 
-        handleCrossingDraw(rect) {
+        handleCrossingDraw(rect, start = null, end = null) {
             const canvas = this.state.getActiveCanvas();
             if (!canvas) return;
-            
-            const width = Math.abs(rect.width), height = Math.abs(rect.height);
+
+            const rawWidth = rect && Number.isFinite(rect.width)
+                ? rect.width
+                : (start && end ? (end.x - start.x) : 0);
+            const rawHeight = rect && Number.isFinite(rect.height)
+                ? rect.height
+                : (start && end ? (end.y - start.y) : 0);
+            const left = rect && Number.isFinite(rect.left)
+                ? rect.left
+                : (start ? start.x : 0);
+            const top = rect && Number.isFinite(rect.top)
+                ? rect.top
+                : (start ? start.y : 0);
+
+            const width = Math.abs(rawWidth), height = Math.abs(rawHeight);
             if (width < 10 || height < 10) return;
             
             const options = this.canvasManager.getDrawOptions();
             const stripeThickness = 15, gap = 12;
             const isVertical = height > width;
-            const centerX = rect.left + rect.width / 2;
-            const centerY = rect.top + rect.height / 2;
+            const centerX = left + rawWidth / 2;
+            const centerY = top + rawHeight / 2;
 
             const crossingGroup = this.buildCrossingGroup({
                 centerX,

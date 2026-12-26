@@ -1292,12 +1292,12 @@ finishDrawing(canvas, endPoint, saveCurrentState) {
             break;
         case 'crossing':
             document.dispatchEvent(new CustomEvent('handle-crossing-draw', { 
-                detail: { rect: this.state.guideShape } 
+                detail: { rect: this.state.guideShape, start: startPoint, end: endPoint } 
             }));
             break;
         case 'yield':
             document.dispatchEvent(new CustomEvent('handle-yield-draw', { 
-                detail: { rect: this.state.guideShape } 
+                detail: { rect: this.state.guideShape, start: startPoint, end: endPoint } 
             }));
             break;
         case 'scale':
