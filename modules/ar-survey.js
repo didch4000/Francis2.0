@@ -8865,7 +8865,10 @@
             const btnCopy = card.querySelector('#ar-post-copy-json');
             const btnLater = card.querySelector('#ar-post-save-later');
             if (btnDl) btnDl.addEventListener('click', () => { this.downloadCurrentSurvey(); close(); });
-            if (btnEmail) btnEmail.addEventListener('click', () => { this.sendCurrentSurveyByEmail(); close(); });
+            if (btnEmail) btnEmail.addEventListener('click', async () => {
+                const res = await this.sendCurrentSurveyByEmail();
+                if (res && res.ok) close();
+            });
             if (btnCopy) btnCopy.addEventListener('click', async () => {
                 const ok = await this._copyTextToClipboard(JSON.stringify(this.currentSurvey, null, 2));
                 if (ok) {
@@ -9174,15 +9177,48 @@
             return filename;
         }
 
-        sendCurrentSurveyByEmail() {
-            if (!this.currentSurvey) return false;
+        async sendCurrentSurveyByEmail() {
+            if (!this.currentSurvey) return { ok: false };
             const s = this.currentSurvey;
+            const json = JSON.stringify(s, null, 2);
             const filename = this._getSurveyFilename(s);
             const subject = s.name ? `Relevé AR — ${s.name}` : 'Relevé terrain AR — Francis 2.0';
-            const body = this._buildSurveyTextSummary(s, null)
-                + `\n\nFichier à joindre : ${filename}\n(Téléchargez le fichier .json ou collez le JSON brut depuis Francis 2.0.)`;
-            window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-            return true;
+            const summary = this._buildSurveyTextSummary(s, null);
+
+            // 1) Sur smartphone (Android / iPhone) et navigateurs compatibles :
+            //    Web Share API avec fichier -> joint automatiquement le .json en pièce jointe
+            //    dans Mail / Gmail / Outlook avec l'objet et le résumé préremplis.
+            if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+                const mimeCandidates = ['application/json', 'text/plain'];
+                for (const mime of mimeCandidates) {
+                    try {
+                        const file = new File([json], filename, { type: mime });
+                        if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
+                            await navigator.share({
+                                title: subject,
+                                text: summary,
+                                files: [file]
+                            });
+                            return { ok: true, method: 'share-file', filename };
+                        }
+                    } catch (err) {
+                        if (err && err.name === 'AbortError') {
+                            return { ok: false, aborted: true };
+                        }
+                    }
+                }
+            }
+
+            // 2) Fallback PC / navigateur ne supportant pas les pièces jointes natives :
+            //    le protocole mailto: interdit l'ajout automatique d'un fichier local.
+            //    On télécharge donc automatiquement le .json puis on ouvre le client mail prérempli.
+            this.downloadCurrentSurvey();
+            const body = summary
+                + `\n\nFichier téléchargé à joindre : ${filename}`;
+            setTimeout(() => {
+                window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+            }, 250);
+            return { ok: true, method: 'mailto+download', filename };
         }
 
         openShareModal() {
@@ -9242,7 +9278,7 @@
                         <span class="ar-share-tile-ico">✉️</span>
                         <span class="ar-share-tile-body">
                             <span class="ar-share-tile-title">Envoyer par e-mail</span>
-                            <span class="ar-share-tile-sub">Ouvre le client mail avec le résumé du relevé</span>
+                            <span class="ar-share-tile-sub">Joint le fichier .json (mobile) ou télécharge + ouvre le mail (PC)</span>
                         </span>
                     </button>
                     <button type="button" id="ar-share-act-copy-json" class="ar-share-tile">
@@ -9294,9 +9330,14 @@
                 showFeedback(`✓ Fichier téléchargé : ${fn}`);
             });
 
-            card.querySelector('#ar-share-act-email')?.addEventListener('click', () => {
-                this.sendCurrentSurveyByEmail();
-                showFeedback('✓ Client e-mail ouvert (pensez à joindre le fichier .json téléchargé).');
+            card.querySelector('#ar-share-act-email')?.addEventListener('click', async () => {
+                const res = await this.sendCurrentSurveyByEmail();
+                if (!res || res.aborted) return;
+                if (res.method === 'share-file') {
+                    showFeedback(`✓ Fichier ${res.filename} prêt en pièce jointe dans votre application mail.`);
+                } else {
+                    showFeedback(`✓ ${res.filename} téléchargé et client e-mail ouvert — glissez le fichier en pièce jointe (restriction navigateur PC).`);
+                }
             });
 
             card.querySelector('#ar-share-act-copy-json')?.addEventListener('click', async () => {
