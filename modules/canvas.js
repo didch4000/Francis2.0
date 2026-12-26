@@ -960,7 +960,7 @@
 
     if (this.state.currentMode === 'fill') {
         if (!this.isPointInsideCanvas(canvas, pointer)) return;
-        document.dispatchEvent(new CustomEvent('handle-fill', { detail: { pointer, target: o.target } }));
+        document.dispatchEvent(new CustomEvent('handle-fill', { detail: { pointer, target: o.target, sourceCanvas: canvas } }));
         return;
     }
 

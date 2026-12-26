@@ -48,7 +48,7 @@
             });
 
             document.addEventListener('handle-fill', (e) => {
-                this.handleFill(e.detail.pointer, e.detail.target);
+                this.handleFill(e.detail.pointer, e.detail.target, e.detail.sourceCanvas || null);
             });
 
             document.addEventListener('auto-select-tool', () => {
@@ -88,6 +88,13 @@
             }
             
             const activeLayer = this.state.getActiveLayer();
+            if (newMode === 'fill') {
+                const drawingLayer = this._getDrawingLayerForFill();
+                if (drawingLayer && (!activeLayer || activeLayer.id !== drawingLayer.id)) {
+                    this.layerManager.setActiveLayer(drawingLayer.id);
+                    canvas = drawingLayer.fabricCanvas;
+                }
+            }
             if (newMode === 'layer-move') {
                 if (activeLayer && activeLayer.name === this.state.DRAWING_LAYER_NAME) {
                     newMode = 'pan'; 
@@ -2707,127 +2714,189 @@ debugCursor() {
             }
         }
 
-        // Outils de remplissage
-        handleFill(pointer, clickedTarget = null) {
-            const canvas = this.state.getActiveCanvas();
-            if (!canvas) return;
-            
-            // Vérifier si on clique sur une zone déjà remplie
-            const objectAtPoint = canvas.findTarget(pointer, false);
+        // Retourne le Calque de dessin (ou le crée / prend le calque actif en dernier recours)
+        _getDrawingLayerForFill() {
+            if (!this.state || !Array.isArray(this.state.layers)) return null;
+            let drawingLayer = this.state.layers.find(
+                l => l.name === this.state.DRAWING_LAYER_NAME || l.name === 'Calque de dessin'
+            );
+            if (!drawingLayer && this.layerManager && typeof this.layerManager.ensureDrawingLayer === 'function') {
+                drawingLayer = this.layerManager.ensureDrawingLayer();
+            }
+            return drawingLayer || this.state.getActiveLayer() || null;
+        }
+
+        // Convertit un point du repère d'un calque source vers le repère du calque cible (x, y, angle)
+        _mapPointBetweenLayers(pt, fromLayer, toLayer) {
+            if (!pt || !fromLayer || !toLayer || fromLayer.id === toLayer.id) {
+                return { x: pt.x, y: pt.y };
+            }
+            // 1) Repère local fromLayer -> repère scène global
+            let gx = pt.x + (fromLayer.x || 0);
+            let gy = pt.y + (fromLayer.y || 0);
+            if (fromLayer.angle && fromLayer.fabricCanvas) {
+                const fcx = (fromLayer.x || 0) + fromLayer.fabricCanvas.width / 2;
+                const fcy = (fromLayer.y || 0) + fromLayer.fabricCanvas.height / 2;
+                const frad = (fromLayer.angle * Math.PI) / 180;
+                const dx = gx - fcx;
+                const dy = gy - fcy;
+                gx = fcx + dx * Math.cos(frad) - dy * Math.sin(frad);
+                gy = fcy + dx * Math.sin(frad) + dy * Math.cos(frad);
+            }
+            // 2) Repère scène global -> repère local toLayer
+            let lx = gx;
+            let ly = gy;
+            if (toLayer.angle && toLayer.fabricCanvas) {
+                const tcx = (toLayer.x || 0) + toLayer.fabricCanvas.width / 2;
+                const tcy = (toLayer.y || 0) + toLayer.fabricCanvas.height / 2;
+                const trad = -(toLayer.angle * Math.PI) / 180;
+                const dx = gx - tcx;
+                const dy = gy - tcy;
+                lx = tcx + dx * Math.cos(trad) - dy * Math.sin(trad);
+                ly = tcy + dx * Math.sin(trad) + dy * Math.cos(trad);
+            }
+            return {
+                x: lx - (toLayer.x || 0),
+                y: ly - (toLayer.y || 0)
+            };
+        }
+
+        // Outils de remplissage : le remplissage (solide ou rayure) est TOUJOURS ajouté
+        // sur le Calque de dessin, et délimité par tous les calques sous-jacents visibles
+        // ainsi que par les tracés du Calque de dessin.
+        handleFill(pointer, clickedTarget = null, sourceCanvas = null) {
+            const drawingLayer = this._getDrawingLayerForFill();
+            if (!drawingLayer || !drawingLayer.fabricCanvas) return;
+
+            const canvas = drawingLayer.fabricCanvas;
+            const sourceLayer = sourceCanvas
+                ? this.state.layers.find(l => l.fabricCanvas === sourceCanvas)
+                : this.state.getActiveLayer();
+            const mappedPt = (sourceLayer && sourceLayer.id !== drawingLayer.id)
+                ? this._mapPointBetweenLayers(pointer, sourceLayer, drawingLayer)
+                : { x: pointer.x, y: pointer.y };
+
+            const width = canvas.width;
+            const height = canvas.height;
+            const x = Math.floor(mappedPt.x);
+            const y = Math.floor(mappedPt.y);
+
+            if (x < 0 || x >= width || y < 0 || y >= height) return;
+
+            // S'assurer que le Calque de dessin est actif pour que l'utilisateur puisse ensuite manipuler/éditer le remplissage
+            const activeLayer = this.state.getActiveLayer();
+            if (!activeLayer || activeLayer.id !== drawingLayer.id) {
+                this.layerManager.setActiveLayer(drawingLayer.id);
+            }
+
+            // Vérifier si on clique sur une zone déjà remplie du Calque de dessin
+            const objectAtPoint = canvas.findTarget(mappedPt, false);
             if (objectAtPoint && (objectAtPoint.isFilled || (objectAtPoint.type === 'group' && objectAtPoint.isFilled))) {
-                // Vérifier si le point cliqué est réellement à l'intérieur de l'objet rempli
-                const localPointer = objectAtPoint.toLocalPoint(pointer, 'center', 'center');
+                const localPointer = objectAtPoint.toLocalPoint(new fabric.Point(mappedPt.x, mappedPt.y), 'center', 'center');
                 if (objectAtPoint.containsPoint(localPointer)) {
                     alert("Cette zone est déjà remplie. Impossible de remplir une zone déjà remplie.\n\nSi vous voulez modifier une zone déjà remplie, sélectionnez-la et modifiez ses caractéristiques.");
                     return;
                 }
             }
 
-            const x = Math.floor(pointer.x);
-            const y = Math.floor(pointer.y);
-            const width = canvas.width;
-            const height = canvas.height;
-            
             // Récupérer la tolérance depuis le curseur de l'interface
             const toleranceSlider = document.getElementById('fill-tolerance-slider');
-            let tolerance = toleranceSlider ? parseInt(toleranceSlider.value) : 30;
+            const tolerance = toleranceSlider ? parseInt(toleranceSlider.value, 10) : 30;
 
+            // 1) Canvas composite des calques sous-jacents visibles (dans le repère exact du Calque de dessin)
             const offscreenCanvas = document.createElement('canvas');
             offscreenCanvas.width = width;
             offscreenCanvas.height = height;
             const offscreenCtx = offscreenCanvas.getContext('2d', { willReadFrequently: true });
-            
-            // Nouvelle approche: modifier les objets puis copier les canvas entiers
-            
-            let totalObjects = 0;
-            const allOriginalProps = [];
-            
-            // Première passe: modifier tous les objets et sauvegarder leurs propriétés
-            this.state.layers.forEach((layer, layerIndex) => {
-                if (layer.visible && this.isBackgroundOrDrawingLayer(layer)) {
-                    const layerCanvas = layer.fabricCanvas;
-                    const objects = layerCanvas.getObjects();
-                    const visibleObjects = objects.filter(obj => obj.visible && !obj.isProjectionElement);
-                    
-                    
-                    const layerOriginalProps = [];
-                    
-                    visibleObjects.forEach((obj, objIndex) => {
-                        
-                        // Sauvegarder les propriétés originales
-                        layerOriginalProps.push({
-                            obj: obj,
-                            fill: obj.fill,
-                            stroke: obj.stroke,
-                            strokeWidth: obj.strokeWidth
-                        });
-                        
-                        // Modifier temporairement pour le rendu
-                        obj.set({ fill: 'transparent', stroke: 'black', strokeWidth: 1 });
-                        totalObjects++;
-                    });
-                    
-                    allOriginalProps.push({
-                        layer: layer,
-                        props: layerOriginalProps
-                    });
-                    
-                    // Forcer le re-rendu du calque
-                    layerCanvas.renderAll();
-                    
+
+            // Fond blanc neutre sous les calques transparents (ex. PICC seul)
+            offscreenCtx.fillStyle = '#ffffff';
+            offscreenCtx.fillRect(0, 0, width, height);
+
+            const drawX = drawingLayer.x || 0;
+            const drawY = drawingLayer.y || 0;
+            const drawAngle = drawingLayer.angle || 0;
+            const drawingLayerIndex = this.state.layers.indexOf(drawingLayer);
+
+            // Parcourir du plus bas au plus haut les calques sous-jacents visibles (index > drawingLayerIndex)
+            for (let i = this.state.layers.length - 1; i >= 0; i--) {
+                const layer = this.state.layers[i];
+                if (!layer || layer === drawingLayer || !layer.fabricCanvas) continue;
+                if (drawingLayerIndex >= 0 && i < drawingLayerIndex) continue;
+                if (!layer.visible) continue;
+                const opacity = (layer.opacity !== undefined) ? layer.opacity : 1;
+                if (opacity <= 0) continue;
+
+                offscreenCtx.save();
+                try {
+                    // Transformer du repère scène vers le repère local du Calque de dessin
+                    if (drawAngle) {
+                        const dcx = width / 2;
+                        const dcy = height / 2;
+                        offscreenCtx.translate(dcx, dcy);
+                        offscreenCtx.rotate((-drawAngle * Math.PI) / 180);
+                        offscreenCtx.translate(-dcx, -dcy);
+                    }
+                    offscreenCtx.translate(-drawX, -drawY);
+
+                    // Appliquer la transformation du calque sous-jacent (identique à layers.js / export.js)
+                    const lx = layer.x || 0;
+                    const ly = layer.y || 0;
+                    const lAngle = layer.angle || 0;
+                    const lfc = layer.fabricCanvas;
+                    if (lAngle) {
+                        const lcx = lx + lfc.width / 2;
+                        const lcy = ly + lfc.height / 2;
+                        offscreenCtx.translate(lcx, lcy);
+                        offscreenCtx.rotate((lAngle * Math.PI) / 180);
+                        offscreenCtx.translate(-lcx, -lcy);
+                    }
+
+                    offscreenCtx.globalAlpha = opacity;
+                    offscreenCtx.globalCompositeOperation = 'source-over';
+                    offscreenCtx.drawImage(lfc.getElement(), lx, ly, lfc.width, lfc.height);
+                } catch (e) {
+                    console.error(`Erreur copie calque sous-jacent "${layer.name}" pour remplissage:`, e);
                 }
-            });
-            
-            // Deuxième passe: copier tous les canvas sur le canvas temporaire (ordre inverse pour rendu correct)
-            this.state.layers.slice().reverse().forEach((layer, layerIndex) => {
-                if (layer.visible && this.isBackgroundOrDrawingLayer(layer)) {
-                    const layerCanvas = layer.fabricCanvas;
-                    
-                    // Appliquer les transformations du calque
-                    offscreenCtx.save();
-                    offscreenCtx.translate(layer.x || 0, layer.y || 0);
-                    if (layer.angle) {
-                        offscreenCtx.rotate((layer.angle * Math.PI) / 180);
+                offscreenCtx.restore();
+            }
+
+            // 2) Construire le masque de barrière infranchissable du Calque de dessin (hors cotes de projection)
+            const barrierCanvas = document.createElement('canvas');
+            barrierCanvas.width = width;
+            barrierCanvas.height = height;
+            const barrierCtx = barrierCanvas.getContext('2d', { willReadFrequently: true });
+            const hiddenProjObjects = [];
+
+            try {
+                canvas.getObjects().forEach((obj) => {
+                    if (obj.visible && obj.isProjectionElement) {
+                        obj.visible = false;
+                        hiddenProjObjects.push(obj);
                     }
-                    if (layer.opacity !== undefined && layer.opacity < 1) {
-                        offscreenCtx.globalAlpha = layer.opacity;
-                    }
-                    
-                    // Copier le canvas entier
-                    try {
-                        const canvasElement = layerCanvas.getElement();
-                        
-                        // S'assurer que le mode de composition est correct
-                        offscreenCtx.globalCompositeOperation = 'source-over';
-                        offscreenCtx.drawImage(canvasElement, 0, 0);
-                    } catch (e) {
-                        console.error(`Erreur copie calque ${layerIndex}:`, e);
-                    }
-                    
-                    offscreenCtx.restore();
-                }
-            });
-            
-            // Troisième passe: restaurer toutes les propriétés originales
-            allOriginalProps.forEach(layerData => {
-                layerData.props.forEach(propData => {
-                    propData.obj.set({
-                        fill: propData.fill,
-                        stroke: propData.stroke,
-                        strokeWidth: propData.strokeWidth
-                    });
                 });
-                layerData.layer.fabricCanvas.renderAll();
-            });
-            
-            canvas.renderAll();
+                if (hiddenProjObjects.length > 0) {
+                    canvas.renderAll();
+                }
+                barrierCtx.drawImage(canvas.getElement(), 0, 0, width, height);
+            } finally {
+                if (hiddenProjObjects.length > 0) {
+                    hiddenProjObjects.forEach((obj) => { obj.visible = true; });
+                    canvas.renderAll();
+                }
+            }
+
+            // Tout pixel visible (alpha > 25) du Calque de dessin agit comme barrière stricte
+            const barrierRgba = barrierCtx.getImageData(0, 0, width, height).data;
+            const barrierMask = new Uint8Array(width * height);
+            for (let p = 0, aIdx = 3; p < barrierMask.length; p++, aIdx += 4) {
+                if (barrierRgba[aIdx] > 25) {
+                    barrierMask[p] = 1;
+                }
+            }
 
             const maskColor = { r: 255, g: 0, b: 255, a: 255 };
-            
-            // Vérifier la couleur au point de clic avant le flood fill
-            const preFloodData = offscreenCtx.getImageData(x, y, 1, 1).data;
-            
-            const filled = this.floodFill(offscreenCtx, x, y, maskColor, tolerance);
+            const filled = this.floodFill(offscreenCtx, x, y, maskColor, tolerance, barrierMask);
 
             if (!filled) {
                 alert("Impossible de remplir cette zone. Assurez-vous de cliquer dans une zone vide et non sur une ligne.\n\nSi c'est le cas, ajustez le curseur de tolérance.");
@@ -3350,15 +3419,16 @@ debugCursor() {
             }
             const perimeterCoverage = bCount > 0 ? coveredCount / bCount : 0;
 
-            // Si moins de 2 primitives ou couverture trop faible, utiliser le polygone RDP propre
-            // tout en fusionnant le contour et en retirant les éventuels segments absorbés
+            // Si la zone n'est pas majoritairement fermée par des tracés vectoriels du Calque de dessin
+            // (par ex. délimitée par les calques sous-jacents PICC / Fond / Vue du ciel), on garde le
+            // polygone RDP pur sans contour artificiel ni suppression de lignes existantes.
             if (matchedPrims.length < 2 || perimeterCoverage < 0.55) {
                 return {
                     pathData: fallbackPath,
-                    objectsToRemove,
-                    hasMergedSegments: objectsToRemove.length > 0,
-                    stroke: objectsToRemove.length > 0 ? (inheritedStroke || '#000000') : null,
-                    strokeWidth: objectsToRemove.length > 0 ? (inheritedStrokeWidth || 2) : 0,
+                    objectsToRemove: [],
+                    hasMergedSegments: false,
+                    stroke: null,
+                    strokeWidth: 0,
                     inPlaceTarget: null
                 };
             }
@@ -3466,10 +3536,8 @@ debugCursor() {
 
         // Fonctions utilitaires pour le remplissage
         isBackgroundOrDrawingLayer(layer) {
-            // Ne considérer QUE le calque de fond (Plan rogné) et le calque de dessin
-            return layer.name === this.state.DRAWING_LAYER_NAME || 
-                   layer.name === 'Calque de dessin' ||
-                   layer.name === 'Plan rogné';
+            // Tout calque visible (Calque de dessin + calques sous-jacents visibles : Fond, PICC, Vue du ciel, images...)
+            return Boolean(layer && layer.visible && (layer.opacity === undefined || layer.opacity > 0));
         }
 
         isObjectPartOfContour(obj, boundaryPoints) {
@@ -3584,66 +3652,122 @@ debugCursor() {
             return pathData;
         }
 
-        floodFill(ctx, startX, startY, fillColor, tolerance = 30) {
-            const imageData = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
-            const { width, height, data } = imageData;
-            const startIdx = (startY * width + startX) * 4;
+        floodFill(ctx, startX, startY, fillColor, tolerance = 30, barrierMask = null) {
+            const width = ctx.canvas.width;
+            const height = ctx.canvas.height;
+            if (startX < 0 || startX >= width || startY < 0 || startY >= height) return false;
 
-            const targetColor = [data[startIdx], data[startIdx + 1], data[startIdx + 2], data[startIdx + 3]];
-            
-            // Fonction pour vérifier si un pixel est "remplissable" (blanc ou presque blanc)
-            const isPixelFillable = (r, g, b, a) => {
-                // Accepter les pixels transparents (alpha = 0)
-                if (a === 0) return true;
-                
-                // Accepter les pixels presque blancs (tolérance pour l'antialiasing)
-                const threshold = tolerance; // Tolérance dynamique
-                return (r >= 255 - threshold && g >= 255 - threshold && b >= 255 - threshold);
-            };
-            
-            // Vérifier si le pixel de départ est remplissable
-            if (!isPixelFillable(targetColor[0], targetColor[1], targetColor[2], targetColor[3])) {
+            const startPos = startY * width + startX;
+            if (barrierMask && barrierMask[startPos] === 1) {
                 return false;
             }
 
-            const queue = [[startX, startY]];
-            
-            while (queue.length > 0) {
-                const [x, y] = queue.shift();
-                if (x < 0 || x >= width || y < 0 || y >= height) continue;
+            const srcData = ctx.getImageData(0, 0, width, height).data;
+            const startIdx = startPos * 4;
+            const r0 = srcData[startIdx];
+            const g0 = srcData[startIdx + 1];
+            const b0 = srcData[startIdx + 2];
+            const a0 = srcData[startIdx + 3];
+            const tol = Math.max(0, Number.isFinite(tolerance) ? tolerance : 30);
 
-                const idx = (y * width + x) * 4;
-                
-                // Skip si déjà rempli avec la couleur magenta
-                if (data[idx] === fillColor.r && data[idx + 1] === fillColor.g && data[idx + 2] === fillColor.b) continue;
+            const outImage = ctx.createImageData(width, height);
+            const outData = outImage.data;
+            const visited = new Uint8Array(width * height);
+            const queue = new Int32Array(width * height);
+            let head = 0;
+            let tail = 0;
 
-                // Vérifier si le pixel actuel est remplissable
-                if (isPixelFillable(data[idx], data[idx + 1], data[idx + 2], data[idx + 3])) {
-                    
-                    data[idx] = fillColor.r;
-                    data[idx + 1] = fillColor.g;
-                    data[idx + 2] = fillColor.b;
-                    data[idx + 3] = fillColor.a;
+            visited[startPos] = 1;
+            queue[tail++] = startPos;
+            let filledCount = 0;
 
-                    queue.push([x + 1, y]);
-                    queue.push([x - 1, y]);
-                    queue.push([x, y + 1]);
-                    queue.push([x, y - 1]);
+            while (head < tail) {
+                const pos = queue[head++];
+                const idx = pos * 4;
+
+                outData[idx] = fillColor.r;
+                outData[idx + 1] = fillColor.g;
+                outData[idx + 2] = fillColor.b;
+                outData[idx + 3] = fillColor.a;
+                filledCount++;
+
+                const x = pos % width;
+                const y = (pos - x) / width;
+
+                // 4 voisins orthogonaux
+                if (x + 1 < width) {
+                    const nPos = pos + 1;
+                    if (!visited[nPos] && (!barrierMask || barrierMask[nPos] === 0)) {
+                        const nIdx = nPos * 4;
+                        if (Math.abs(srcData[nIdx] - r0) <= tol &&
+                            Math.abs(srcData[nIdx + 1] - g0) <= tol &&
+                            Math.abs(srcData[nIdx + 2] - b0) <= tol &&
+                            Math.abs(srcData[nIdx + 3] - a0) <= tol) {
+                            visited[nPos] = 1;
+                            queue[tail++] = nPos;
+                        }
+                    }
+                }
+                if (x > 0) {
+                    const nPos = pos - 1;
+                    if (!visited[nPos] && (!barrierMask || barrierMask[nPos] === 0)) {
+                        const nIdx = nPos * 4;
+                        if (Math.abs(srcData[nIdx] - r0) <= tol &&
+                            Math.abs(srcData[nIdx + 1] - g0) <= tol &&
+                            Math.abs(srcData[nIdx + 2] - b0) <= tol &&
+                            Math.abs(srcData[nIdx + 3] - a0) <= tol) {
+                            visited[nPos] = 1;
+                            queue[tail++] = nPos;
+                        }
+                    }
+                }
+                if (y + 1 < height) {
+                    const nPos = pos + width;
+                    if (!visited[nPos] && (!barrierMask || barrierMask[nPos] === 0)) {
+                        const nIdx = nPos * 4;
+                        if (Math.abs(srcData[nIdx] - r0) <= tol &&
+                            Math.abs(srcData[nIdx + 1] - g0) <= tol &&
+                            Math.abs(srcData[nIdx + 2] - b0) <= tol &&
+                            Math.abs(srcData[nIdx + 3] - a0) <= tol) {
+                            visited[nPos] = 1;
+                            queue[tail++] = nPos;
+                        }
+                    }
+                }
+                if (y > 0) {
+                    const nPos = pos - width;
+                    if (!visited[nPos] && (!barrierMask || barrierMask[nPos] === 0)) {
+                        const nIdx = nPos * 4;
+                        if (Math.abs(srcData[nIdx] - r0) <= tol &&
+                            Math.abs(srcData[nIdx + 1] - g0) <= tol &&
+                            Math.abs(srcData[nIdx + 2] - b0) <= tol &&
+                            Math.abs(srcData[nIdx + 3] - a0) <= tol) {
+                            visited[nPos] = 1;
+                            queue[tail++] = nPos;
+                        }
+                    }
                 }
             }
-            ctx.putImageData(imageData, 0, 0);
+
+            if (filledCount === 0) return false;
+            ctx.putImageData(outImage, 0, 0);
             return true;
         }
 
         traceBoundary(ctx, maskColor) {
             const imageData = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
             const { width, height, data } = imageData;
+            const isMask = (idx) =>
+                data[idx] === maskColor.r &&
+                data[idx + 1] === maskColor.g &&
+                data[idx + 2] === maskColor.b &&
+                data[idx + 3] === maskColor.a;
             let startPoint = null;
 
             for (let y = 0; y < height && !startPoint; y++) {
                 for (let x = 0; x < width && !startPoint; x++) {
                     const idx = (y * width + x) * 4;
-                    if (data[idx] === maskColor.r && data[idx + 1] === maskColor.g && data[idx + 2] === maskColor.b) {
+                    if (isMask(idx)) {
                         startPoint = { x, y };
                     }
                 }
@@ -3667,7 +3791,7 @@ debugCursor() {
 
                     if (nextX >= 0 && nextX < width && nextY >= 0 && nextY < height) {
                         const idx = (nextY * width + nextX) * 4;
-                        if (data[idx] === maskColor.r) {
+                        if (isMask(idx)) {
                             currentPoint = { x: nextX, y: nextY };
                             direction = lookDir;
                             if(currentPoint.x !== boundary[boundary.length - 1].x || currentPoint.y !== boundary[boundary.length - 1].y) {
